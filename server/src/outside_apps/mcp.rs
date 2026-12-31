@@ -30,7 +30,7 @@ const INSTRUCTIONS: &str = "Ghostex runs coding agents (Claude Code, Codex and o
 pub(super) struct Wrong {
     status: StatusCode,
     pub(super) code: i64,
-    message: String,
+    pub(super) message: String,
     pub(super) data: Option<Value>,
 }
 

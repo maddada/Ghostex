@@ -10,7 +10,8 @@ use super::label::{labelled, plain_text, Words, TEXT_CHARS_MAX};
 use super::look::text;
 use super::reach::{Reach, NO_PROJECT};
 use super::send;
-use super::store::OutsideApp;
+use super::store::{Level, OutsideApp};
+use super::tools::still_in;
 use crate::domain::DomainRepository;
 use crate::server::AppState;
 
@@ -206,6 +207,10 @@ fn open_chat(
     agent: Option<&str>,
     title: &str,
 ) -> Result<Value, String> {
+    let runtime = &state.outside_apps.runtime;
+    #[cfg(test)]
+    runtime.begins_to_read();
+    let app = &still_in(runtime, &app.id, Level::Start)?;
     let reach = Reach::of(state, app)?;
     let project = reach
         .project(project.unwrap_or_default())

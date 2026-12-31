@@ -97,6 +97,7 @@
 - **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
 - **Live pages don't ask again what you already answered,** thanks to @suatkocar.
 - **A note beside picked answers goes with them, and a snoozed question always comes back,** thanks to @suatkocar.
+- **The end of the Inbox shows whole titles,** in the chat box and in the panel. The last one could stand there cut in half.
 
 ### 🌊 Sidebar and Flow
 

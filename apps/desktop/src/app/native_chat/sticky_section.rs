@@ -7,22 +7,89 @@
 //! User, of the Inbox's "In progress 5" header: "please make this sticky to the top of inbox when i
 //! scroll in it". Every Inbox section header (Pings, Statuses, In progress, Snoozed, Recent) sticks
 //! on the chat box's fill; the phone's Inbox does the same (WorkCards.tsx).
+//!
+//! CDXC:Inbox 2026-12-31 DECISION:
+//! User, of the phone's Inbox at its end, where the titles below had pushed "Review" half out: "see how it's cutting off review when I scroll", "When I reach the bottom in this case, I think we need to fix it so it doesn't keep scrolling me." The list never ends with a header half pushed out: under its rows it gets just the room for that section to leave whole (`StickyEnd`). The phone: apps/mobile/app/src/chat/native/cards/dockEnd.ts.
+
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    Pixels, ScrollHandle, Window, point, px,
+    Pixels, ScrollHandle, Styled as _, Window, canvas, point, px,
 };
+
+/// Where a section's header starts to be pushed out, and where it is gone, in the window as laid out
+/// in this frame.
+type Leaves = (f32, f32);
+
+/// Layouts come rounded to the screen's pixels.
+const ROUNDING: f32 = 0.5;
+
+/// The room to add under a list that scrolls, whose top edge stands at `end` once it is scrolled to
+/// its end. `end` and the sections are measured from the same place, wherever that is.
+fn room_at_end(end: f32, sections: &[Leaves]) -> f32 {
+    sections
+        .iter()
+        .find(|(pushed, gone)| end > pushed + ROUNDING && end < gone - ROUNDING)
+        .map_or(0.0, |(_, gone)| gone - end)
+}
+
+/// The end of one list of sticky sections, kept between frames.
+#[derive(Clone, Default)]
+pub(in crate::app::native_chat) struct StickyEnd(Rc<RefCell<EndState>>);
+
+#[derive(Default)]
+struct EndState {
+    sections: Vec<Leaves>,
+    room: f32,
+}
+
+impl StickyEnd {
+    /// Goes under the list's last row, with `padding` the list's own under that. The sections
+    /// before it say where they are as they are laid out, so a change of the room is drawn one
+    /// frame later.
+    pub(super) fn element(&self, scroll: &ScrollHandle, padding: f32) -> AnyElement {
+        let (state, scroll) = (self.0.clone(), scroll.clone());
+        let drawn = state.borrow().room;
+        canvas(
+            move |bounds, window, _| {
+                let mut state = state.borrow_mut();
+                let sections = std::mem::take(&mut state.sections);
+                // Never by the scroll's offset: what scrolls the list in this same prepaint
+                // (opened_into_view.rs) has already moved it on, while the bounds have not.
+                let scrolls = scroll.max_offset().y.as_f32() - drawn > ROUNDING;
+                let end = (bounds.top() - scroll.bounds().size.height).as_f32() + padding;
+                let room = if scrolls {
+                    room_at_end(end, &sections)
+                } else {
+                    0.0
+                };
+                if (room - state.room).abs() > ROUNDING {
+                    state.room = room;
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .w_full()
+        .h(px(drawn))
+        .flex_shrink_0()
+        .into_any_element()
+    }
+}
 
 /// `header` over `body`, stuck to the top of the list that `scroll` tracks.
 pub(super) fn sticky_section(
     header: AnyElement,
     body: Vec<AnyElement>,
     scroll: ScrollHandle,
+    end: StickyEnd,
 ) -> StickySection {
     StickySection {
         header,
         body,
         scroll,
+        end,
         header_layout: None,
         body_layouts: Vec::new(),
     }
@@ -32,6 +99,7 @@ pub(super) struct StickySection {
     header: AnyElement,
     body: Vec<AnyElement>,
     scroll: ScrollHandle,
+    end: StickyEnd,
     header_layout: Option<LayoutId>,
     body_layouts: Vec<LayoutId>,
 }
@@ -95,6 +163,8 @@ impl Element for StickySection {
         let header_height = self
             .header_layout
             .map_or(px(0.0), |id| window.layout_bounds(id).size.height);
+        let gone = bounds.bottom();
+        (self.end.0.borrow_mut().sections).push(((gone - header_height).as_f32(), gone.as_f32()));
         let room = (bounds.size.height - header_height).max(px(0.0));
         let lift = (self.scroll.bounds().top() - bounds.top())
             .max(px(0.0))
@@ -150,5 +220,68 @@ impl Element for StickySection {
             }
         });
         self.header.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sections one after the other, each a header `title` tall over its rows (0: folded).
+    fn list(title: f32, rows: &[f32]) -> (Vec<Leaves>, f32) {
+        let mut y = 4.0;
+        let mut sections = Vec::new();
+        for height in rows {
+            y += title + height;
+            sections.push((y - title, y));
+        }
+        (sections, y + 4.0)
+    }
+
+    #[test]
+    fn the_list_never_ends_with_a_header_half_pushed_out() {
+        for title in [21.0, 42.0, 63.0] {
+            for rows in [0.0, 30.0, 420.0, 4200.0] {
+                for open in 0..6 {
+                    let heights: Vec<f32> = (0..6)
+                        .map(|at| if at == open { rows } else { 0.0 })
+                        .collect();
+                    let (sections, content) = list(title, &heights);
+                    for view in (40..900).step_by(7) {
+                        let end = content - view as f32;
+                        if end <= 0.0 {
+                            continue;
+                        }
+                        let room = room_at_end(end, &sections);
+                        assert!((0.0..title).contains(&room));
+                        let end = end + room;
+                        let cut = (sections.iter())
+                            .any(|(pushed, gone)| end > pushed + ROUNDING && end < gone - ROUNDING);
+                        assert!(!cut, "{title} {rows} {open} {view}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_that_ends_with_its_header_whole_gets_no_room() {
+        let (sections, _) = list(42.0, &[84.0, 0.0, 0.0]);
+        assert_eq!(room_at_end(80.0, &sections), 0.0);
+        // Half of the first header is out: the room that takes it away whole.
+        assert_eq!(room_at_end(109.0, &sections), 21.0);
+        assert_eq!(room_at_end(100.0, &[]), 0.0);
+    }
+
+    #[test]
+    fn the_room_is_the_same_wherever_the_list_is_scrolled_to() {
+        let (sections, _) = list(42.0, &[84.0, 0.0, 0.0]);
+        for moved in [-3000.0, -109.0, -17.0, 0.0, 260.0] {
+            let sections: Vec<Leaves> = (sections.iter())
+                .map(|(pushed, gone)| (pushed + moved, gone + moved))
+                .collect();
+            assert_eq!(room_at_end(109.0 + moved, &sections), 21.0);
+            assert_eq!(room_at_end(80.0 + moved, &sections), 0.0);
+        }
     }
 }

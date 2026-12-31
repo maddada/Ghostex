@@ -27,7 +27,7 @@ fn rig() -> Rig {
     let app = serde_json::from_value(app).unwrap();
     let added = runtime.store.change(|apps| {
         apps.on = true;
-        apps.add(app, 1).is_some()
+        apps.add(app, now_ms()).is_some()
     });
     assert_eq!(added, Ok(true));
     let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
@@ -304,7 +304,7 @@ async fn a_no_that_comes_too_late_doesnt_hide_that_it_was_sent() {
 
 #[tokio::test]
 async fn what_ends_the_apps_right_ends_what_it_sent() {
-    for end in ["remove", "off", "door off", "lower", "projects"] {
+    for end in ["remove", "off", "sign out", "door off", "lower", "projects"] {
         let rig = rig();
         assert!(rig.hold("m1", "Hello"));
         rig.ask("m1");
@@ -314,6 +314,7 @@ async fn what_ends_the_apps_right_ends_what_it_sent() {
         match end {
             "remove" => drop(store.close(Closing::Remove(app))),
             "off" => drop(store.close(Closing::AppOff(app))),
+            "sign out" => drop(store.close(Closing::SignOut(app))),
             "door off" => drop(store.close(Closing::Off)),
             "lower" => {
                 let lower = |apps: &mut super::super::store::OutsideApps| {
