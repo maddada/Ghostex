@@ -9,6 +9,7 @@ fn peer(id: &str) -> Principal {
     Principal::Peer {
         server_id: id.into(),
         name: "Laptop".into(),
+        user_acted: None,
     }
 }
 

@@ -485,7 +485,10 @@ impl SessionChatQueueRuntime {
             let slow_start = starting_for.and_then(slow_agent);
             let wait = (words.is_some() || slow_start.is_some()).then(|| {
                 crate::session_chat_queue::QueueWait {
-                    words: words.map(|text| (text.to_string(), reason.label().to_string())),
+                    words: words.map(|text| {
+                        let text = reason.naming().unwrap_or_else(|| text.to_string());
+                        (text, reason.label().to_string())
+                    }),
                     send_now: words.is_some() && reason.offers_send_now(),
                     slow_start,
                 }

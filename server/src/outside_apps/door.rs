@@ -117,6 +117,9 @@ pub(crate) struct Runtime {
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The gxserver the tools work in, once it runs.
     state: OnceLock<Weak<AppState>>,
+    /// What happens once while the next thing is read for an app.
+    #[cfg(test)]
+    while_reading: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -137,6 +140,27 @@ impl Runtime {
             visits: super::visits::Visits::default(),
             turns: Mutex::default(),
             state: OnceLock::new(),
+            #[cfg(test)]
+            while_reading: Mutex::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn while_reading(&self, happens: impl FnOnce() + Send + 'static) {
+        *locked(&self.while_reading) = Some(Box::new(happens));
+    }
+
+    /// Whether what `while_reading` was given has happened.
+    #[cfg(test)]
+    pub(super) fn has_read(&self) -> bool {
+        locked(&self.while_reading).is_none()
+    }
+
+    #[cfg(test)]
+    pub(super) fn begins_to_read(&self) {
+        let mut held = locked(&self.while_reading);
+        if let Some(happens) = held.take() {
+            happens();
         }
     }
 

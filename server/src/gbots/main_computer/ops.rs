@@ -32,10 +32,17 @@ fn text<'a>(params: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
+pub(crate) const REFUSAL: &str = "Only you pick the main computer and move GBots, from Ghostex on your computer or phone, or from a terminal outside Ghostex.";
+
+/// All of them but `main`, which only reads.
+pub(crate) fn is_users_step(op: &str) -> bool {
+    handles(op) && op != "main"
+}
+
 fn forbidden() -> DomainStateError {
     DomainStateError {
         code: "forbidden",
-        message: "Only you pick the main computer and move GBots, from Ghostex on your computer or phone.".to_string(),
+        message: REFUSAL.to_string(),
     }
 }
 
@@ -130,7 +137,7 @@ pub(crate) fn run(
     op: &str,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    if op != "main" && !asker.is_user() {
+    if is_users_step(op) && !asker.is_user() {
         return Err(forbidden());
     }
     let main = status::main_computer(state);

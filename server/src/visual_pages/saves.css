@@ -1,0 +1,24 @@
+.gx-save {
+  display: block;
+  width: fit-content;
+  margin: 6px 0 0;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: 500 13px/1.4 var(--font-sans);
+  cursor: pointer;
+}
+.gx-save:hover {
+  background: var(--muted);
+}
+.gx-save:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media print {
+  .gx-save {
+    display: none;
+  }
+}

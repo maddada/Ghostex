@@ -498,6 +498,7 @@ pub(super) async fn route_control_http(
                 endpoint.path,
                 request_id,
                 &body_json,
+                caller.is_users_own_caller(),
             )
         }
         path if crate::connected_computers::CONNECTED_COMPUTER_ENDPOINTS.contains(&path) => {

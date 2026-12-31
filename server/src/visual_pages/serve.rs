@@ -61,6 +61,7 @@ pub(crate) async fn serve(
     query: Option<String>,
     host: Option<String>,
     linked_port: Option<u16>,
+    in_app: bool,
 ) -> RoutedResponse {
     let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
@@ -88,8 +89,7 @@ pub(crate) async fn serve(
         .or_else(|| served_host(host.as_deref()));
     let assets = wants_assets && host.is_some();
     let policy = served_policy(&id, host, assets);
-    let content_security_policy =
-        format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
+    let content_security_policy = format!("{}; {policy}", super::saves::sandbox(in_app));
     let read_only = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
@@ -125,6 +125,7 @@ pub(crate) async fn serve(
             page_script,
             read_only,
             answers_to_thread,
+            in_app,
             assets,
             policy: policy.clone(),
             broadcast,
@@ -162,6 +163,7 @@ pub(crate) async fn serve(
             note,
             PageAsked {
                 page_script,
+                in_app,
                 assets,
                 broadcast,
             },
@@ -205,9 +207,14 @@ pub(crate) async fn serve(
 #[derive(Clone, Copy)]
 struct PageAsked {
     page_script: bool,
+    /// In the app, where the page may start a download (saves.rs).
+    in_app: bool,
     assets: bool,
     broadcast: bool,
 }
+
+/// Tells the page's own script (saves.js) that the app shows it.
+const APP_PAGE_SCRIPT: &str = "<script>window.__gxAppPage=true</script>";
 
 /// The stored `page` as this response sends it: its large pictures split out, its text masked, and
 /// today's built-in block with `policy` and `record` in it.
@@ -237,7 +244,13 @@ fn page_body(
     } else {
         super::shared::with_video_prefix(page, prefix)
     };
-    let body = render(page, record, asked.page_script, policy, note);
+    let mut body = render(page, record, asked.page_script, policy, note);
+    if asked.in_app {
+        body = match String::from_utf8(body) {
+            Ok(html) => in_head(html, APP_PAGE_SCRIPT).into_bytes(),
+            Err(error) => error.into_bytes(),
+        };
+    }
     if asked.broadcast {
         super::broadcast_mask::with_marker(body)
     } else {
@@ -737,6 +750,7 @@ mod tests {
             None,
             PageAsked {
                 page_script: false,
+                in_app: false,
                 assets: true,
                 broadcast,
             },

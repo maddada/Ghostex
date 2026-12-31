@@ -272,9 +272,9 @@ impl NativeChatView {
         let tip = match state.as_str() {
             "read" => "Seen".to_string(),
             "answered" => "Answered".to_string(),
-            "later" => "Kept for later".to_string(),
+            "later" => "Skipped".to_string(),
             "snoozed" => "Snoozed".to_string(),
-            "dismissed" => "Dismissed".to_string(),
+            "dismissed" => "Discarded".to_string(),
             _ if !thread.is_empty() => format!("{title} · {thread}"),
             _ => title.clone(),
         };

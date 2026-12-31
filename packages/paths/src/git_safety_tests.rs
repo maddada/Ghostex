@@ -502,3 +502,297 @@ fn only_filters_from_known_tools_stay_on() {
         assert!(!is_known_filter(command), "{command}");
     }
 }
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [
+        0x6745_2301,
+        0xefcd_ab89,
+        0x98ba_dcfe,
+        0x1032_5476,
+        0xc3d2_e1f0,
+    ];
+    let mut padded = data.to_vec();
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    for chunk in padded.as_chunks::<64>().0 {
+        let mut w = [0u32; 80];
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5a82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ed9_eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc),
+                _ => (b ^ c ^ d, 0xca62_c1d6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (slot, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
+        *slot = word.to_be_bytes();
+    }
+    out
+}
+
+fn resign_index(index: &mut [u8]) {
+    let body_len = index.len() - 20;
+    let sum = sha1(&index[..body_len]);
+    index[body_len..].copy_from_slice(&sum);
+}
+
+fn entry_offset_in_v2_v3(index: &[u8], wanted: &[u8]) -> usize {
+    let count = u32::from_be_bytes([index[8], index[9], index[10], index[11]]) as usize;
+    let mut pos = 12usize;
+    for _ in 0..count {
+        let flags = u16::from_be_bytes([index[pos + 60], index[pos + 61]]);
+        let header_len = if flags & 0x4000 != 0 { 64 } else { 62 };
+        let name_len = index[pos + header_len..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap();
+        if &index[pos + header_len..pos + header_len + name_len] == wanted {
+            return pos;
+        }
+        pos += (header_len + name_len + 8) & !7;
+    }
+    panic!("index entry not found");
+}
+
+#[test]
+fn normal_project_and_normal_submodule_index_checks() {
+    let lab = Lab::new();
+    let project = lab.repository("project");
+    let exe = project.join("docs/run.sh");
+    fs::write(&exe, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("a.md", project.join("docs/a-link.md")).unwrap();
+    fs::write(project.join("docs/link.md"), "plain\n").unwrap();
+    lab.commit(&project);
+
+    let git_dir = project.join(".git");
+    let config = config_text(std::slice::from_ref(&git_dir)).unwrap();
+    let raw = fs::read(git_dir.join("index")).unwrap();
+    assert_eq!(sha1(&raw[..raw.len() - 20]), raw[raw.len() - 20..]);
+    assert!(!may_have_submodules(&git_dir, &config));
+
+    // Version 3 (extended flags) and version 4 (prefix-compressed paths).
+    fs::write(project.join("docs/intent.md"), "draft\n").unwrap();
+    lab.plain(&project, &["add", "-N", "docs/intent.md"]);
+    assert!(!may_have_submodules(&git_dir, &config));
+    lab.plain(&project, &["update-index", "--index-version", "4"]);
+    assert!(!may_have_submodules(&git_dir, &config));
+
+    // Split index references a second file through the `link` extension.
+    lab.plain(&project, &["update-index", "--split-index"]);
+    assert!(may_have_submodules(&git_dir, &config));
+
+    // Index with EOIE/IEOT extensions falls back to listing entries.
+    let mut with_eoie = raw[..raw.len() - 20].to_vec();
+    with_eoie.extend_from_slice(b"EOIE");
+    with_eoie.extend_from_slice(&24u32.to_be_bytes());
+    with_eoie.extend_from_slice(&[0u8; 24]);
+    with_eoie.extend_from_slice(&[0u8; 20]);
+    resign_index(&mut with_eoie);
+    assert!(index_may_have_submodules(&with_eoie));
+
+    // Normal submodule (0o160000).
+    let inner = lab.repository("inner");
+    let with_sub = lab.repository("with-sub");
+    lab.plain(
+        &with_sub,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            inner.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    let sub_git_dir = with_sub.join(".git");
+    let sub_config = config_text(std::slice::from_ref(&sub_git_dir)).unwrap();
+    assert!(may_have_submodules(&sub_git_dir, &sub_config));
+}
+
+#[test]
+fn other_gitlink_mode_spellings_are_checked() {
+    for mode in [0o160000, 0o160644, 0o160755, 0o160001, 0o167777, 0o20160000] {
+        assert!(is_submodule_mode(mode), "{mode:#o}");
+    }
+    for mode in [0o100644, 0o100755, 0o120000, 0o040000, 0o140000, 0o170000] {
+        assert!(!is_submodule_mode(mode), "{mode:#o}");
+    }
+
+    let lab = Lab::new();
+    let inner = lab.repository("inner");
+    fs::write(inner.join(".gitattributes"), "*.md filter=in\n").unwrap();
+    lab.commit(&inner);
+
+    let project = lab.repository("project");
+    lab.plain(
+        &project,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            inner.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    lab.commit(&project);
+    lab.plain(
+        &project.join("sub"),
+        &["config", "filter.in.clean", &lab.program("sub-filter")],
+    );
+    lab.started();
+
+    let git_dir = project.join(".git");
+    let config = config_text(std::slice::from_ref(&git_dir)).unwrap();
+    let index_path = git_dir.join("index");
+    let base_index = fs::read(&index_path).unwrap();
+    let sub_pos = entry_offset_in_v2_v3(&base_index, b"sub");
+
+    for (step, mode) in [0o160644u32, 0o160755, 0o20160000].into_iter().enumerate() {
+        let mut patched = base_index.clone();
+        patched[sub_pos + 24..sub_pos + 28].copy_from_slice(&mode.to_be_bytes());
+        resign_index(&mut patched);
+        fs::write(&index_path, &patched).unwrap();
+
+        assert!(may_have_submodules(&git_dir, &config), "{mode:#o}");
+
+        fs::write(project.join("sub/docs/a.md"), format!("p{step}!\n")).unwrap();
+        let _ = quiet(
+            Command::new("git")
+                .args(["status", "--porcelain"])
+                .current_dir(&project),
+        )
+        .output()
+        .unwrap();
+        assert_eq!(lab.started(), ["sub-filter"], "plain git {mode:#o}");
+
+        fs::write(project.join("sub/docs/a.md"), format!("o{step}!\n")).unwrap();
+        let (worked, _) = lab.ours(&project, &["status", "--porcelain"]);
+        assert!(worked, "ours {mode:#o}");
+        assert_eq!(lab.started(), Vec::<String>::new(), "ours {mode:#o}");
+    }
+}
+
+#[test]
+fn index_check_answers_maybe_for_mismatched_name_length() {
+    let lab = Lab::new();
+    let project = lab.repository("project");
+    fs::write(project.join("docs/b.md"), "two\n").unwrap();
+    lab.commit(&project);
+
+    let index_path = project.join(".git/index");
+    let base_index = fs::read(&index_path).unwrap();
+    assert!(!index_may_have_submodules(&base_index));
+
+    let entry_pos = entry_offset_in_v2_v3(&base_index, b"docs/a.md");
+    let orig_flags = u16::from_be_bytes([base_index[entry_pos + 60], base_index[entry_pos + 61]]);
+    for fake_len in [2u16, 12, 0x0fff] {
+        let mut patched = base_index.clone();
+        let flags = (orig_flags & !0x0fff) | fake_len;
+        patched[entry_pos + 60..entry_pos + 62].copy_from_slice(&flags.to_be_bytes());
+        resign_index(&mut patched);
+        assert!(index_may_have_submodules(&patched), "v2 len={fake_len:#x}");
+    }
+
+    lab.plain(&project, &["update-index", "--index-version", "4"]);
+    let v4_index = fs::read(&index_path).unwrap();
+    assert!(!index_may_have_submodules(&v4_index));
+    let mut patched_v4 = v4_index.clone();
+    let v4_flags = u16::from_be_bytes([patched_v4[12 + 60], patched_v4[12 + 61]]);
+    let bad_flags = (v4_flags & !0x0fff) | 2;
+    patched_v4[12 + 60..12 + 62].copy_from_slice(&bad_flags.to_be_bytes());
+    resign_index(&mut patched_v4);
+    assert!(index_may_have_submodules(&patched_v4), "v4 mismatched len");
+}
+
+#[test]
+fn sha256_repository_submodules_are_checked() {
+    let lab = Lab::new();
+    let init_sha256 = |name: &str| {
+        let folder = lab.path(name);
+        fs::create_dir_all(folder.join("docs")).unwrap();
+        lab.plain(
+            &folder,
+            &["init", "-q", "-b", "main", "--object-format=sha256"],
+        );
+        fs::write(folder.join("docs/a.md"), "one\n").unwrap();
+        lab.commit(&folder);
+        folder
+    };
+
+    let inner = init_sha256("inner-sha256");
+    fs::write(inner.join(".gitattributes"), "*.md filter=in\n").unwrap();
+    lab.commit(&inner);
+
+    let project = init_sha256("project-sha256");
+    let git_dir = project.join(".git");
+    let config = config_text(std::slice::from_ref(&git_dir)).unwrap();
+    let raw_index = fs::read(git_dir.join("index")).unwrap();
+    assert!(may_have_submodules(&git_dir, &config));
+    assert!(index_may_have_submodules(&raw_index));
+
+    lab.plain(
+        &project,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            inner.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    lab.commit(&project);
+    lab.plain(
+        &project.join("sub"),
+        &["config", "filter.in.clean", &lab.program("sub-filter")],
+    );
+    lab.started();
+
+    fs::write(project.join("sub/docs/a.md"), "two\n").unwrap();
+    let _ = quiet(
+        Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(&project),
+    )
+    .output()
+    .unwrap();
+    assert_eq!(lab.started(), ["sub-filter"]);
+
+    fs::write(project.join("sub/docs/a.md"), "new\n").unwrap();
+    let (worked, _) = lab.ours(&project, &["status", "--porcelain"]);
+    assert!(worked);
+    assert_eq!(lab.started(), Vec::<String>::new());
+}

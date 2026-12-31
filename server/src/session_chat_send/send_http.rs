@@ -227,20 +227,26 @@ pub(crate) async fn handle_send_session_chat_message_http(
         request_id,
         &body,
         |state, endpoint_path, request_id, body| async move {
-            send_session_chat_message_attempt(&state, endpoint_path, request_id, &body, false).await
+            send_session_chat_message_attempt(&state, endpoint_path, request_id, &body, NOT_RAISING)
+                .await
         },
     )
     .await;
     attach_send_route_info(routed, route_info).await
 }
 
+/// For a message gxserver sends itself: it never raises what the chat may do without asking.
+pub(super) const NOT_RAISING: Option<&str> = Some(crate::acp::channel::RAISE_REFUSED);
+
+/// `raise_refusal`: what the sender hears when the Shift+Tab key would raise what the chat may do
+/// without asking; `None` for one that may.
 #[crate::one_copy]
 pub(super) async fn send_session_chat_message_attempt(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> RoutedResponse {
     // A `/compact` Ghostex sends names why (chat_compactions.rs).
     let cause = body
@@ -254,7 +260,7 @@ pub(super) async fn send_session_chat_message_attempt(
             endpoint_path,
             request_id,
             body,
-            is_user_device,
+            raise_refusal,
         )),
     )
     .await
@@ -282,7 +288,7 @@ async fn send_message_attempt(
     endpoint_path: String,
     request_id: String,
     body: &Value,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -424,7 +430,7 @@ async fn send_message_attempt(
                         state,
                         &target.project_id,
                         &target.session_id,
-                        is_user_device,
+                        raise_refusal,
                     )
                     .await
                     {
@@ -709,6 +715,26 @@ async fn send_message_attempt(
             Some("accountRecovery"),
         );
     }
+    // A sleeping chat whose saved account was removed from Ghostex and has no other usable saved
+    // account cannot wake until the user clicks "Use this computer's login" or switches accounts
+    // (CDXC:AgentProviders 2026-12-30, Q3646). Hold the message cleanly instead of failing wake.
+    if !interrupt
+        && crate::presentation::effective_lifecycle_state(&target.session) == "sleeping"
+        && crate::accounts::removed_account::blocks_without_replacement_for_state(
+            state,
+            &target.session,
+        )
+    {
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            Some("accountRecovery"),
+        );
+    }
     let waits_for_account =
         !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
@@ -816,12 +842,17 @@ async fn send_message_attempt(
             .session
             .pointer("/runtimeSettings/accountRecovery/trigger")
             .and_then(Value::as_str);
+        let switch_phase = target
+            .session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str);
         let sign_in_blocked = crate::session_chat_options::cached_session_chat_terminal_notice(
             state,
             &target.project_id,
             &target.session_id,
         )
-        .is_some_and(|notice| notice.sign_in_error())
+        .is_some_and(|notice| notice.sign_in_error() || notice.account_removed_blocking())
+            || matches!(switch_phase, Some("switching" | "resuming"))
             || recovery_status == Some("retrying")
             || (recovery_trigger == Some("loginExpired")
                 && matches!(

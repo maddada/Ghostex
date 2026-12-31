@@ -127,6 +127,9 @@ class Participant:
     def call(self, target):
         return self.ask("call", target=target.server)
 
+    def relay(self, target, path, agent=False, **params):
+        return self.ask("relay", target=target.server, path=path, params=params, agent=agent)
+
 
 class Refused(Exception):
     pass
@@ -186,6 +189,25 @@ def exercise(a, b, c, d):
     b.ask("blockDirect", on=True)
     assert reaches(b, c, "Backup")
     passed("With the direct way blocked, the hub passes it on")
+    b.ask("blockDirect", on=False)
+
+    project = b.relay(c, "/api/listProjects")["body"]["result"]["projects"][0]["projectId"]
+    for way in ("Direct", "Backup"):
+        b.ask("blockDirect", on=way == "Backup")
+        # The token file counts as an agent for "Only when I'm away", so the start says it is light.
+        start = dict(projectId=project, kind="agent", agentId="claude", title=way,
+                     startCheck=dict(light=True))
+        at_a_level = dict(start, launchSettings=dict(acceptAllMode="enabled"))
+        mine = b.relay(c, "/api/createSession", **at_a_level)
+        assert (mine["status"], mine["route"]) == (200, way), mine
+        assert b.relay(c, "/api/createSession", agent=True, **at_a_level)["status"] == 403
+        # B passes this one on, and C keeps the mark only from the user.
+        marked = dict(start, runtimeSettings=dict(gbot=dict(botId="B1")))
+        for agent in (False, True):
+            made = b.relay(c, "/api/createSession", agent=agent, **marked)
+            assert (made["status"], made["route"]) == (200, way), made
+            assert ("gbot" in made["body"]["result"]["session"]["runtimeSettings"]) != agent, made
+        passed(f"{way}: a level counts from the user, a start without one from anybody")
     b.ask("blockDirect", on=False)
 
     c.change("access", server="SMc", on=False)

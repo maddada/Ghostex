@@ -345,10 +345,10 @@ pub(super) fn settle(state: &mut ChatState, request_id: u64, refused: bool) -> b
     true
 }
 
-/// A suggestion card's Later: away until this time tomorrow, under Snoozed meanwhile.
+/// A suggestion card's Tomorrow: away until this time tomorrow, under Snoozed meanwhile.
 pub(super) fn later(row: &Value) -> Value {
     json!({
-        "label": ghostex_gx_protocol::suggestion_types::LATER,
+        "label": ghostex_gx_protocol::suggestion_types::TOMORROW,
         "command": { "type": "snoozeQuestion", "id": id_of(row), "hours": 24 },
     })
 }

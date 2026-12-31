@@ -158,6 +158,17 @@ fn sidebar_agent_button_value(
             Value::String(accept_all_mode.clone()),
         );
     }
+    // Read by Settings > Agent Permissions, which lists the agents with a level of their own.
+    if let Some((key, level)) = crate::agents::permission_level::agent_level_shown(
+        agent_id,
+        (!icon.is_empty()).then_some(icon),
+        stored_agent
+            .and_then(|agent| agent.accept_all_mode.as_deref())
+            .unwrap_or_default(),
+        command,
+    ) {
+        button.insert(key.to_string(), Value::String(level.as_str().to_string()));
+    }
     button.insert("agentId".to_string(), Value::String(agent_id.to_string()));
     button.insert("command".to_string(), Value::String(command.to_string()));
     if !icon.is_empty() {

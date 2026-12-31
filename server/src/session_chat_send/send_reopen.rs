@@ -93,7 +93,8 @@ pub(crate) async fn handle_send_session_chat_message_from(
             // replay it answers), before it is typed: its quotes check the record
             // (sender_mark.rs `note_accepted_user_send`); a refused or failed send withdraws it.
             let noted = super::sender_mark::note_accepted_user_send(&state.paths, &body);
-            let is_user_device = attempt_caller.is_user_device();
+            let raise_refusal =
+                crate::connected_computers::user_acted::raise_refusal(&attempt_caller);
             let response = match &compaction {
                 Some(compaction) => {
                     send_after_compaction(
@@ -102,7 +103,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
                         request_id,
                         &body,
                         compaction,
-                        is_user_device,
+                        raise_refusal.as_deref(),
                     )
                     .await
                 }
@@ -112,7 +113,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
                         endpoint_path,
                         request_id,
                         &body,
-                        is_user_device,
+                        raise_refusal.as_deref(),
                     )
                     .await
                 }
@@ -248,7 +249,7 @@ async fn send_after_compaction(
     request_id: String,
     body: &Value,
     compaction: &crate::carry_on_compaction::WorkerCompaction,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -276,7 +277,7 @@ async fn send_after_compaction(
         endpoint_path.clone(),
         uuid::Uuid::new_v4().to_string(),
         &json!({ "params": compact }),
-        false,
+        super::send_http::NOT_RAISING,
     )
     .await;
     // A worker that would not take the command gets the message the usual way.
@@ -286,7 +287,7 @@ async fn send_after_compaction(
             endpoint_path,
             request_id,
             body,
-            is_user_device,
+            raise_refusal,
         )
         .await;
     }

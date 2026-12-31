@@ -151,7 +151,7 @@ fn dismiss_of(row: &Value) -> Value {
         return Value::Null;
     }
     let label = match text(row, "dismissLabel") {
-        "" => "Dismiss",
+        "" => "Discard",
         label => label,
     };
     json!({ "label": label, "command": row["dismiss"] })
@@ -850,11 +850,14 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if own["reply"].is_object() {
-            reply_of(
+            let mut reply = reply_of(
                 id,
                 text(&own["reply"], "name"),
                 text(&own["reply"], "title"),
-            )
+            );
+            // Add to Chat: what goes into the box of its chat. An older client writes in place.
+            reply["pill"] = own["reply"]["pill"].clone();
+            reply
         } else {
             Value::Null
         },

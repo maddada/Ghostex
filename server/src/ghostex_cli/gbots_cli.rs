@@ -57,7 +57,7 @@ USAGE
 const HELP_TAIL: &str = "
   <bot> is a GBot's name or id. Colours: periwinkle, sky, mint, gold, coral, lavender, pink, rose.
   Icons are Ghostex icon names (robot, search, pencil, …). Only you and Ghostex AI add, change
-  and remove GBots and departments; adding a GBot from a terminal asks for your approval first.
+  and remove GBots and departments.
   Ghostex AI and a department's lead hand a GBot work, and a lead changes its own members'
   instructions; any other GBot or coordinator may only ask it a question. Turn on GBots in
   Settings > Extensions. Add --computer <name> to run a command on another computer.

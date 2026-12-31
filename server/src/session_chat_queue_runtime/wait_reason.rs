@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::accounts::limit_hold::RowWaitsFor;
+use crate::accounts::{apart::Stays, limit_hold::RowWaitsFor};
 
 /// A row's reason shows once it has waited this long: shorter waits are a normal turn ending.
 pub(super) const WAIT_REASON_SHOWN_AFTER_MS: i64 = 60_000;
@@ -69,6 +69,10 @@ pub(super) enum WaitReason {
     AccountRecovery,
     /// The chat stands at its usage limit (accounts/limit_hold.rs).
     AtLimit(RowWaitsFor),
+    /// The chat's saved account was removed from Ghostex (accounts/removed_account.rs).
+    RemovedAccount,
+    /// The same, and its conversation was kept apart, so this computer's login is no way out.
+    RemovedKeptApart(Stays),
     MissingLogin,
     StartFailed,
     /// The agent exited again and Ghostex may not restart it on its own yet: its card offers
@@ -94,6 +98,23 @@ pub(super) enum WaitReason {
 }
 
 impl WaitReason {
+    pub(super) fn removed(stays: Stays) -> Self {
+        match stays {
+            Stays::No => Self::RemovedAccount,
+            stays => Self::RemovedKeptApart(stays),
+        }
+    }
+
+    /// The sentence that names an account, where there is one to name.
+    pub(super) fn naming(&self) -> Option<String> {
+        match self {
+            Self::RemovedKeptApart(Stays::With(account)) => {
+                Some(format!("Switch to {account} to send this."))
+            }
+            _ => None,
+        }
+    }
+
     /// The sentence the row shows.
     pub(super) fn text(&self) -> &'static str {
         match self {
@@ -115,6 +136,16 @@ impl WaitReason {
             }
             // The mockup's words for a message held behind the chat's sign-in card
             // (session_chat_agent_sign_in.rs).
+            Self::RemovedAccount => {
+                "Use this computer’s login or switch accounts to send this."
+            }
+            Self::RemovedKeptApart(Stays::WithRemoved) => {
+                "Add the account again in Settings > Accounts to send this."
+            }
+            // One that can be named is ([`Self::naming`]).
+            Self::RemovedKeptApart(_) => {
+                "This conversation belongs to an account that keeps its chats apart."
+            }
             Self::MissingLogin => "Sign in to send this.",
             Self::StartFailed => "The agent couldn’t start. Start it again to send this.",
             Self::AgentExited => "Restart the agent to send this.",
@@ -158,6 +189,7 @@ impl WaitReason {
             Self::AtLimit(RowWaitsFor::Stopped) => "Stopped",
             Self::AtLimit(RowWaitsFor::Continue) => "Waiting for Continue",
             Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Retry",
+            Self::RemovedAccount | Self::RemovedKeptApart(_) => "Account removed",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn’t start",
             Self::AgentExited => "Agent stopped",
@@ -184,6 +216,7 @@ impl WaitReason {
             Self::ModelChange => "modelChange",
             Self::AccountRecovery => "accountRecovery",
             Self::AtLimit(_) => "atLimit",
+            Self::RemovedAccount | Self::RemovedKeptApart(_) => "removedAccount",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
             Self::AgentExited => "agentExited",
@@ -208,7 +241,9 @@ impl WaitReason {
     pub(super) fn shown_at_once(&self) -> bool {
         matches!(
             self,
-            Self::MissingLogin
+            Self::RemovedAccount
+                | Self::RemovedKeptApart(_)
+                | Self::MissingLogin
                 | Self::AccountRecovery
                 | Self::AtLimit(_)
                 | Self::AgentUpdating

@@ -646,6 +646,7 @@ wrap_request_handler! {
             target_disposition: WindowOpenDisposition,
             _user_gesture: c_int,
         ) -> c_int {
+            let opener = browser.as_deref().cloned();
             if dispatch_external_app_popup(browser, target_url) {
                 return 1;
             }
@@ -668,6 +669,7 @@ wrap_request_handler! {
                 return 0;
             };
             if let Some(requested_url) = browser_popup_target_url_for_shell(target_url) {
+                note_tab_opened_by_page(opener.as_ref(), &requested_url);
                 (self.popup_open_handler)(requested_url, placement);
             }
             1
@@ -762,6 +764,7 @@ wrap_request_handler! {
             user_gesture: c_int,
             _is_redirect: c_int,
         ) -> c_int {
+            let opener = browser.as_deref().cloned();
             let (mut browser, mut frame, mut request) = (browser, frame, request);
             // An HTML file's app links run in its sub-frame, so this comes before the frame check.
             if cancel_external_app_navigation(
@@ -796,6 +799,7 @@ wrap_request_handler! {
                     && (request_url.starts_with("http://") || request_url.starts_with("https://"))
                     && let Some(handler) = self.bridge_event_handler.as_ref()
                 {
+                    note_tab_opened_by_page(opener.as_ref(), &request_url);
                     handler(ProjectWorkareaBridgeEvent::RefusedPageNavigation(request_url));
                 }
                 return 1;
@@ -810,6 +814,7 @@ wrap_request_handler! {
             if (request_url.starts_with("http://") || request_url.starts_with("https://"))
                 && let Some(handler) = self.bridge_event_handler.as_ref()
             {
+                note_tab_opened_by_page(opener.as_ref(), &request_url);
                 handler(ProjectWorkareaBridgeEvent::RefusedPageNavigation(request_url));
             }
             1

@@ -1006,7 +1006,7 @@ impl InboxPage {
             return false;
         }
         if bound("catchUpReply", keys) && secret::takes_reply(&row) {
-            self.open_run_reply(&on, InboxWrite::Reply, window, cx);
+            self.press_run_reply(&on, &row, window, cx);
             return true;
         }
         let link = text(&row["link"], "url");
