@@ -51,6 +51,9 @@ pub fn document_with(
             let mut decorated = decorate_notice(raw, notice, state.session.agent.as_deref());
             if let Some(object) = decorated.as_object_mut() {
                 crate::questions::trust_card::decorate(object);
+                if state.core.screenshot_mode {
+                    crate::questions::removed_account::unname(object);
+                }
                 crate::questions::account_wait::decorate(
                     object,
                     state.core.hide_account_emails,
