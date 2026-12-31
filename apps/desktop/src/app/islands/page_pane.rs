@@ -17,6 +17,7 @@ use crate::app::broadcast_cover::CoverKey;
 use crate::app::browser_page_crash::crash_card;
 use crate::app::consts::BROWSER_KEY_CONTEXT;
 use crate::app::element::cef_surface::CefSurface;
+use crate::app::element::page_frame::{retry_while_app_borrowed, sweep_retired_without_window};
 use crate::app::helpers::web_runtime::web_runtime_install_prompt;
 use crate::app::model::runtime_state::PROJECT_WORKAREA_PAGE_SKELETON_MAX;
 use crate::app::model::{GpuiBrowserMediaPermissionPrompt, PageCrash};
@@ -92,7 +93,10 @@ impl PagePane {
     /// anything to show.
     #[cfg(not(target_os = "macos"))]
     pub(super) fn loads_since(&self) -> Option<Instant> {
-        self.first_load.as_ref().map(|(since, _)| *since)
+        let (since, _) = self.first_load.as_ref()?;
+        // Should the word that it is over be lost, it ends all the same.
+        let most = PROJECT_WORKAREA_PAGE_SKELETON_MAX + 4 * LOOK;
+        (since.elapsed() < most).then_some(*since)
     }
 
     /// What a page loaded is painted a moment after the load is over, so that has to be over at two
@@ -116,19 +120,25 @@ impl PagePane {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, cx| {
-                this.first_load = None;
-                // One that was hidden by then holds the last it drew, which can be its empty ground.
-                let hidden = |page: &Entity<CefSurface>| {
-                    let hidden = page.read(cx).hidden_for();
-                    hidden.is_some_and(|hidden| hidden >= LOOK)
-                };
-                if let Some(page) = this.page().cloned().filter(hidden) {
-                    page.update(cx, |page, _| page.let_go_of_hidden_frame());
-                }
-                cx.notify();
-            });
+            let executor = cx.background_executor().clone();
+            let end = || this.update(cx, Self::first_load_is_over).is_ok();
+            retry_while_app_borrowed(executor, end).await;
         })
+    }
+
+    fn first_load_is_over(&mut self, cx: &mut Context<Self>) {
+        self.first_load = None;
+        // One that was hidden by then holds the last it drew, which can be its empty ground.
+        let hidden = |page: &Entity<CefSurface>| {
+            let hidden = page.read(cx).hidden_for();
+            hidden.is_some_and(|hidden| hidden >= LOOK)
+        };
+        if let Some(page) = self.page().cloned().filter(hidden)
+            && page.update(cx, |page, _| page.let_go_of_hidden_frame())
+        {
+            sweep_retired_without_window(cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
