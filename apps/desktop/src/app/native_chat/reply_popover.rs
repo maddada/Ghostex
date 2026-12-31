@@ -262,7 +262,7 @@ pub(super) struct QuestionReply {
     send: Option<Value>,
     /// What Add to prompt puts before the words for a `send` Reply: Read message's Mention gives
     /// the message's pill (gx-chat-core extras/being_built_reading.rs).
-    pill: Option<String>,
+    pub(super) pill: Option<String>,
     /// Its words can only be sent, not put in the chat box: they go to a command that waits for
     /// them, maybe in another chat (a secret request's, gx-chat-core extras/secret_requests.rs).
     send_only: bool,
