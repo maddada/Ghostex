@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 
 /** What becomes of a try, from the moment it left. */
 private sealed interface Fate
-/** Its first packet got lost. The system's own repeats are left out, so only a further try can get through. */
+/** Its first packet got lost. The system repeats it ([SYSTEM_REPEATS_AFTER_MS]), and [Computers.fate] is asked again. */
 private data object Lost : Fate
 private class Answers(val afterMs: Long) : Fate
 private class Refuses(val afterMs: Long) : Fate
@@ -22,6 +22,8 @@ private class Refuses(val afterMs: Long) : Fate
 /** Computers that exist only here: [fate] says what becomes of a try at an address, by the time since the dial began. */
 private class Computers(private val fate: (InetAddress, Long) -> Fate) {
   val tries = CopyOnWriteArrayList<InetAddress>()
+  /** When each try left, in ms since the dial began. */
+  val times = CopyOnWriteArrayList<Long>()
   val open = CopyOnWriteArrayList<Socket>()
   @Volatile var mostOpen = 0
   private val from = System.nanoTime()
@@ -34,16 +36,25 @@ private class Computers(private val fate: (InetAddress, Long) -> Fate) {
     override fun connect(endpoint: SocketAddress, timeout: Int) {
       val address = (endpoint as InetSocketAddress).address
       tries.add(address)
+      times.add(ms())
       open.add(this)
       mostOpen = maxOf(mostOpen, open.size)
-      when (val fate = fate(address, ms())) {
+      var waited = 0L
+      var met = fate(address, ms())
+      for (after in SYSTEM_REPEATS_AFTER_MS) {
+        if (met !is Lost || after >= timeout) break
+        pass(after - waited)
+        waited = after
+        met = fate(address, ms())
+      }
+      when (met) {
         is Lost -> {
-          pass(timeout.toLong())
+          pass(timeout - waited)
           throw SocketTimeoutException("connect timed out")
         }
-        is Answers -> pass(fate.afterMs)
+        is Answers -> pass(met.afterMs)
         is Refuses -> {
-          pass(fate.afterMs)
+          pass(met.afterMs)
           throw ConnectException("Connection refused")
         }
       }
@@ -63,6 +74,9 @@ private class Computers(private val fate: (InetAddress, Long) -> Fate) {
     GhostexTcpDial({ Try() }, { addresses.toList() }, askAgainMs)
 }
 
+/** The phone's system sends a first packet that got no answer again, this long after it. */
+private val SYSTEM_REPEATS_AFTER_MS = listOf(1_000L, 3_000L, 7_000L)
+
 private val pc = InetAddress.getByName("100.64.0.1")
 private val other = InetAddress.getByName("100.64.0.2")
 
@@ -74,6 +88,21 @@ internal fun tcpDialChecks(case: (String, () -> Unit) -> Unit) {
     computers.dial(pc).connect("pc", 22, 8_000)
     took(computers.ms(), 2_000L..2_300L)
     check(computers.open.size == 1) { "${computers.open.size} tries are left open" }
+  }
+  case("a computer that hears again after 1.1 s is reached at 1.2 s") {
+    val computers = Computers { _, at -> if (at < 1_100) Lost else Answers(20) }
+    computers.dial(pc).connect("pc", 22, 8_000)
+    took(computers.ms(), 1_200L..1_400L)
+  }
+  case("one that hears again after 0.9 s is reached at 1 s, by the system's repeat of the first try") {
+    val computers = Computers { _, at -> if (at < 900) Lost else Answers(20) }
+    computers.dial(pc).connect("pc", 22, 8_000)
+    took(computers.ms(), 1_000L..1_150L)
+  }
+  case("an answer that takes 1.4 s to the second try is still heard") {
+    val computers = Computers { _, at -> if (at < 300) Lost else Answers(1_400) }
+    computers.dial(pc).connect("pc", 22, 8_000)
+    took(computers.ms(), 1_900L..1_990L)
   }
   case("on a very slow link the first try stays and wins, with at most four open") {
     val computers = Computers { _, _ -> Answers(3_200) }
@@ -100,8 +129,11 @@ internal fun tcpDialChecks(case: (String, () -> Unit) -> Unit) {
     val computers = Computers { _, _ -> Lost }
     val error = runCatching { computers.dial(pc).connect("pc", 22, 6_500) }.exceptionOrNull()
     check(error is SocketTimeoutException) { "ended with $error" }
-    took(computers.ms(), 6_500L..6_900L)
-    check(computers.tries.size == 10) { "${computers.tries.size} tries" }
+    took(computers.ms(), 6_490L..6_900L)
+    val planned = listOf(0L, 500L, 1_200L, 1_500L, 2_000L, 2_500L, 3_000L, 3_500L, 4_000L, 4_500L)
+    check(computers.times.size == planned.size && computers.times.zip(planned).all { (at, plan) -> at - plan in 0L..120L }) {
+      "asked at ${computers.times}"
+    }
     check(computers.mostOpen == 4) { "${computers.mostOpen} were open at once" }
     check(computers.open.isEmpty()) { "${computers.open.size} tries are left open" }
   }
@@ -118,7 +150,7 @@ internal fun tcpDialChecks(case: (String, () -> Unit) -> Unit) {
     val computers = Computers { _, _ -> Lost }
     val error = runCatching { computers.dial(pc, askAgainMs = 0).connect("pc", 22, 2_000) }.exceptionOrNull()
     check(error is SocketTimeoutException) { "ended with $error" }
-    took(computers.ms(), 2_000L..2_300L)
+    took(computers.ms(), 1_990L..2_300L)
     check(computers.tries.size == 2) { "${computers.tries.size} tries" }
   }
 }
