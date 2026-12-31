@@ -59,6 +59,7 @@ pub(crate) mod middle;
 mod middle_click;
 mod new_chat;
 mod new_pane_menu;
+pub(crate) use new_pane_menu::{set_view_pinned_in_settings, view_pinned};
 mod open;
 mod overview;
 mod page_bar;
