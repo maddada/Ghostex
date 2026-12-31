@@ -479,9 +479,10 @@ impl GhostexGpuiApp {
                         })
                 })
                 .await;
+            // Before the answer is looked at, so a check that failed has ended too.
+            super::app_update_remote_control::note_update_check_finished();
             let _ = this.update_in(cx, |this, window, cx| {
                 this.update_checking = false;
-                super::app_update_remote_control::note_update_check_finished();
                 match result {
                     Ok(windows_updater::WindowsUpdateCheck::UpdateAvailable(update)) => {
                         let ready_update = this
@@ -541,6 +542,7 @@ impl GhostexGpuiApp {
                         }
                     }
                     Err(_) if !interactive => {
+                        super::app_update_remote_control::note_update_check_finished();
                         super::app_update_remote_control::note_remote_install_failed(
                             "Could not check for updates on this computer.",
                         );
@@ -603,17 +605,12 @@ impl GhostexGpuiApp {
 
     #[cfg(target_os = "windows")]
     pub(crate) fn download_windows_update(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.update_downloading {
-            return;
-        }
-        if self.windows_ready_update.is_some() {
-            crate::app::updates::note_own_update_step_ended();
+        if self.update_downloading || self.windows_ready_update.is_some() {
             return;
         }
         let (Some(updater), Some(update)) =
             (self.windows_updater.clone(), self.windows_update.clone())
         else {
-            crate::app::updates::note_own_update_step_ended();
             return;
         };
         self.set_gpui_update_downloading(true, cx);

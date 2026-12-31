@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::GhostexGpuiApp;
+use crate::app::model::GpuiAppModalKind;
 use crate::app::remote_conn::app_update::UpdateQuestion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,14 @@ fn set(own: OwnUpdate) {
     *OWN_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = own;
 }
 
+/// `Declined` instead of `from`; anything else stays.
+fn declined_from(from: OwnUpdate) {
+    let mut own = OWN_UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+    if *own == from {
+        *own = OwnUpdate::Asked(UpdateQuestion::Declined);
+    }
+}
+
 pub(super) fn own_update_question() -> Option<UpdateQuestion> {
     match *OWN_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) {
         OwnUpdate::Runs => None,
@@ -29,12 +38,9 @@ pub(super) fn own_update_question() -> Option<UpdateQuestion> {
     }
 }
 
-/// A check or a download ended. The window that follows one that went well says `Open` right after, and keeps it: every other workspace window reports the same end once more, later, and so does a check in the background.
+/// A check or a download ended. The window that follows one that went well says `Open` right after, and keeps that: the other workspace windows repeat the end a moment later, and a background check can end while it is open.
 pub(crate) fn note_own_update_step_ended() {
-    let mut own = OWN_UPDATE.lock().unwrap_or_else(|e| e.into_inner());
-    if *own == OwnUpdate::Runs {
-        *own = OwnUpdate::Asked(UpdateQuestion::Declined);
-    }
+    declined_from(OwnUpdate::Runs);
 }
 
 impl GhostexGpuiApp {
@@ -48,6 +54,17 @@ impl GhostexGpuiApp {
                     .await;
             }
             let _ = this.update(cx, |app, cx| app.publish_updates(cx));
+        })
+        .detach();
+    }
+
+    /// The window is open. When its workspace window closes, nobody answers it any more.
+    pub(crate) fn own_update_window_opened(&mut self, cx: &mut gpui::Context<Self>) {
+        self.set_own_update_question(UpdateQuestion::Open, cx);
+        cx.on_release(|app, _| {
+            if app.native_app_modal_kind() == Some(GpuiAppModalKind::UpdateAvailable) {
+                declined_from(OwnUpdate::Asked(UpdateQuestion::Open));
+            }
         })
         .detach();
     }
@@ -71,14 +88,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_step_that_ends_leaves_the_windows_answer_alone() {
+    fn the_end_of_a_check_leaves_an_open_window_alone() {
         set(OwnUpdate::Runs);
+        assert_eq!(own_update_question(), None);
         note_own_update_step_ended();
         assert_eq!(own_update_question(), Some(UpdateQuestion::Declined));
-        // The window opened; the other workspace windows report the same end after it.
         set(OwnUpdate::Asked(UpdateQuestion::Open));
         note_own_update_step_ended();
         assert_eq!(own_update_question(), Some(UpdateQuestion::Open));
-        set(OwnUpdate::Runs);
+        declined_from(OwnUpdate::Asked(UpdateQuestion::Open));
+        assert_eq!(own_update_question(), Some(UpdateQuestion::Declined));
     }
 }
