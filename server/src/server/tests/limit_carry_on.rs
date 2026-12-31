@@ -207,6 +207,16 @@ impl Host {
     /// `pause` makes it stop listening for that long after its first answer about its state, the
     /// way a host that is busy starting its agent does.
     pub(super) fn open(chat: &Chat, pause: Option<Duration>) -> Self {
+        Self::open_as(chat, pause, false)
+    }
+
+    /// One whose agent is in the middle of a turn and takes messages into it, as Claude Code's and
+    /// Codex's do.
+    pub(super) fn open_mid_turn(chat: &Chat) -> Self {
+        Self::open_as(chat, None, true)
+    }
+
+    fn open_as(chat: &Chat, pause: Option<Duration>, mid_turn: bool) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
         let asks = Arc::new(Mutex::new(Value::Null));
         let (state, log, agent) = (chat.state.clone(), taken.clone(), chat.agent);
@@ -216,12 +226,17 @@ impl Host {
             state.metadata.server_id, chat.project, chat.session
         ));
         let mut pause = pause;
+        let capabilities = if mid_turn {
+            json!(["state", "send", "mid_turn_send"])
+        } else {
+            json!(["state", "send"])
+        };
         let task = tokio::spawn(async move {
             loop {
                 let poll = json!({
                     "action": "poll", "sessionRef": reference, "agent": format!("acp:{agent}"),
                     "pid": 1, "instance": "i1", "version": 1,
-                    "capabilities": ["state", "send"], "holdMs": 500,
+                    "capabilities": capabilities, "holdMs": 500,
                 });
                 let answer = crate::pi_chat_channel::dispatch(&state, poll.as_object().unwrap())
                     .await
@@ -230,7 +245,7 @@ impl Host {
                 for command in answer["commands"].as_array().cloned().unwrap_or_default() {
                     let result = if command["kind"] == "state" {
                         asked = true;
-                        json!({ "family": agent, "working": false, "childExited": false,
+                        json!({ "family": agent, "working": mid_turn, "childExited": false,
                             "nativeSessionId": "x",
                             "pendingPermission": waits_on.lock().unwrap().clone() })
                     } else {
