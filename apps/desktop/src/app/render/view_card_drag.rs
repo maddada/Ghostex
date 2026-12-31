@@ -145,8 +145,7 @@ impl GhostexGpuiApp {
                 if pointer.y < event.bounds.top() + px(SCROLL_EDGE) {
                     offset.y = (offset.y + px(SCROLL_STEP)).min(px(0.0));
                 } else if pointer.y > event.bounds.bottom() - px(SCROLL_EDGE) {
-                    offset.y =
-                        (offset.y - px(SCROLL_STEP)).max(-scrolled.scroll.max_offset().y);
+                    offset.y = (offset.y - px(SCROLL_STEP)).max(-scrolled.scroll.max_offset().y);
                 } else {
                     return;
                 }

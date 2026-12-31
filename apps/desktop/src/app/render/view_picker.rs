@@ -475,11 +475,12 @@ impl GhostexGpuiApp {
                 this.tooltip(move |window, cx| titlebar_tooltip(description.clone(), window, cx))
             })
             .when(available, |this| {
-                this.hover(move |this| this.bg(hover))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                this.hover(move |this| this.bg(hover)).on_click(cx.listener(
+                    move |this, _: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_view_card(island_content, mode, window, cx);
-                    }))
+                    },
+                ))
             })
             // It opens as it is let go, for a press can also begin a drag.
             .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {

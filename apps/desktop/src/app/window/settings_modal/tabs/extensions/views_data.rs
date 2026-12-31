@@ -424,7 +424,10 @@ pub(crate) fn view_order_items(
         source: "Custom view",
         visible: view.enabled(),
     }));
-    let order = ViewOrder::new(&values.value(BUILT_IN_VIEW_ORDER_KEY), &values.value(VIEW_ORDER_KEY));
+    let order = ViewOrder::new(
+        &values.value(BUILT_IN_VIEW_ORDER_KEY),
+        &values.value(VIEW_ORDER_KEY),
+    );
     // The sort is stable: views without a place keep their order at the end.
     items.sort_by_cached_key(|item| order.rank(&item.id));
     items
