@@ -619,7 +619,9 @@ impl NativeChatView {
             return;
         }
         // A message still waits and the box is empty: the key sends it now (unsend.rs).
-        if this.send_waiting_on_key(key, chord_held, cx) {
+        if this.send_waiting_on_key(key, chord_held, cx)
+            || this.queue_waiting_on_key(key, chord_held, cx)
+        {
             cx.stop_propagation();
             window.prevent_default();
             return;
