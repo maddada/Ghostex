@@ -1,5 +1,5 @@
 //! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
-//! Dismiss, and Seen or Next, with Seen or Merge for a page for review at its end (page_bar.rs). And
+//! Dismiss, and Seen or Skip, with Seen or Merge for a page for review at its end (page_bar.rs). And
 //! the last thing done with its Undo, at the bottom of the list.
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
@@ -418,7 +418,7 @@ impl InboxPage {
     }
 
     /// The five seats a chat's Catch up has (gx-chat-core inbox_catch_up/seats.rs), of the same
-    /// sizes: what the item does not have is dimmed, and nothing moves from one item to the next.
+    /// sizes: what the item does not have is an empty place, and nothing moves from one item to the next.
     pub(super) fn render_run_bar(
         &self,
         run: &InboxRun,
@@ -440,6 +440,13 @@ impl InboxPage {
         let looking = run.looking();
         let open = !looking && !gone && row["busy"] != true;
         let seat = |label: &'static str| RunSeat::new(label, sizes);
+        // What the item has nothing for is an empty place (seats.rs in gx-chat-core has the user's
+        // words); what only waits for its answer to go out is dimmed.
+        let sending = !looking && !gone && row["busy"] == true;
+        let absent = |seat: RunSeat, id: &'static str, has: bool| match sending && has {
+            true => seat.dimmed(id, p),
+            false => (div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0))).into_any_element(),
+        };
 
         let restores = looking && self.run_restores(run, step.entry, cx).is_ok();
         let (snooze, reply) = (
@@ -460,16 +467,14 @@ impl InboxPage {
             back(seat("Back").key(key_of("catchUpLater")), cx)
         } else {
             let on = on.clone();
-            let later = seat("Later")
-                .icon("titlebar/clock.svg")
-                .key(key_of("catchUpLater"));
+            let later = seat("Skip").key(key_of("catchUpLater"));
             match open && seen.is_some() {
                 true => later.tip("Go on. It stays in your Inbox").on(
                     "inbox-run-later",
                     p,
                     cx.listener(move |this, _, _, cx| this.run_later(on.clone(), cx)),
                 ),
-                false => later.dimmed("inbox-run-later", p),
+                false => absent(later, "inbox-run-later", run_seen(&row).is_some()),
             }
         };
         let snooze_seat = match snooze {
@@ -488,7 +493,11 @@ impl InboxPage {
                     )
                     .into_any_element()
             }
-            false => seat("Snooze").menu().dimmed("inbox-run-snooze", p),
+            false => absent(
+                seat("Snooze").menu(),
+                "inbox-run-snooze",
+                row["snooze"].is_array(),
+            ),
         };
         let reply_seat = match reply {
             true => {
@@ -508,9 +517,11 @@ impl InboxPage {
                     }),
                 )
             }
-            false => seat("Reply")
-                .icon("titlebar/arrow-back-up.svg")
-                .dimmed("inbox-run-reply", p),
+            false => absent(
+                seat("Reply").icon("titlebar/arrow-back-up.svg"),
+                "inbox-run-reply",
+                super::secret::takes_reply(&row),
+            ),
         };
         let fourth = if !link.is_empty() {
             seat("Open")
@@ -533,7 +544,11 @@ impl InboxPage {
                     }),
                 )
         } else {
-            seat("Open").dimmed("inbox-run-fourth", p)
+            absent(
+                seat("Dismiss"),
+                "inbox-run-fourth",
+                run_dismiss(&row).is_some(),
+            )
         };
         let next = if restores {
             let key = step.entry.key.clone();
@@ -554,7 +569,7 @@ impl InboxPage {
             let next = match seen.is_some() {
                 true => seat("Seen").last().tip("Mark it seen and go on"),
                 false if gone => seat("Next").last().tip("Go on to the next one"),
-                false => (seat("Next").last())
+                false => (seat("Skip").last())
                     .look(Look::Plain)
                     .tip("Go on. It stays in your Inbox"),
             };

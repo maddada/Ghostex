@@ -226,7 +226,7 @@ impl InboxRunPlaces {
 pub enum InboxSectionState {
     Open,
     Skipped,
-    /// Every item has its mark; the words say so ("Done", "Later", "2 for later").
+    /// Every item has its mark; the words say so ("Done", "Skipped", "2 skipped").
     Done(String),
 }
 
@@ -588,9 +588,9 @@ impl InboxRun {
         InboxSectionState::Done(if later == 0 {
             "Done".to_string()
         } else if later == section.entries.len() {
-            "Later".to_string()
+            "Skipped".to_string()
         } else {
-            format!("{later} for later")
+            format!("{later} skipped")
         })
     }
 
@@ -1395,14 +1395,9 @@ impl InboxRun {
         .collect::<Vec<_>>()
         .join(", ");
         let stay = |count: usize| if count == 1 { "stays" } else { "stay" };
-        let why = match (tally.later > 0, tally.skipped > 0) {
-            (true, true) => "skipped or kept for later",
-            (false, true) => "skipped",
-            _ => "kept for later",
-        };
         let kept = match (rest, stays) {
             (0, 0) => String::new(),
-            (0, stays) => format!("{stays} {} in your Inbox, {why}", stay(stays)),
+            (0, stays) => format!("{stays} {} in your Inbox, skipped", stay(stays)),
             (1, _) if above => "1 more waits above".to_string(),
             (rest, _) if above => format!("{rest} more wait above"),
             (1, _) => "1 more waits in your Inbox".to_string(),

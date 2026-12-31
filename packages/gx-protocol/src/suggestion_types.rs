@@ -96,7 +96,8 @@ pub const DISMISS_ALL: &str = "Dismiss all";
 pub const DISMISS: &str = "Dismiss";
 /// What the box of "Dismiss and say why…" asks.
 pub const WHY_NOT: &str = "Why not? The next agent that finds this reads it…";
-pub const LATER: &str = "Later";
+/// Away until this time tomorrow (gx-chat-core `row_snooze::later`).
+pub const TOMORROW: &str = "Tomorrow";
 pub const DO_IT: &str = "Do it";
 
 /// The type an agent named, however it wrote it ("save time", "Save-Time", "saveTime").

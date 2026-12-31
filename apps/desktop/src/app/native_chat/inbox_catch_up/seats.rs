@@ -4,7 +4,7 @@
 
 /// The room between two seats.
 pub(crate) const SEATS_GAP: f32 = 8.0;
-/// Later, Snooze, Reply, Open or Dismiss; and the last one, Seen or Next.
+/// Skip, Snooze, Reply, Open or Dismiss; and the last one, Seen or Skip.
 const SEAT: f32 = 104.0;
 const LAST: f32 = 124.0;
 /// How a seat's width is shared out where five don't have their full one.

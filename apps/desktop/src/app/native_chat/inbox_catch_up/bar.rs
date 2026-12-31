@@ -206,7 +206,6 @@ impl NativeChatView {
         bar.push(later.is_object().then(|| {
             let seat = Seat {
                 key: bound_key("catchUpLater"),
-                icon: (text(later, "label") == "Later").then_some("titlebar/clock.svg"),
                 ..plain("inbox-catch-up-later", later)
             };
             runs(seat, &later["command"], cx).into_any_element()

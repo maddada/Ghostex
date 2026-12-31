@@ -62,15 +62,15 @@ pub(super) fn status(
     // Seen or approved somewhere else: nothing is left to press but Next.
     let pass = json!({ "type": "inboxCatchUp", "op": "pass", "key": id, "how": "read" });
     let (read, read_label, later, later_label) = match stand {
-        Stand::Elsewhere => (pass.clone(), "Next", pass, "Later"),
+        Stand::Elsewhere => (pass.clone(), "Next", pass, "Skip"),
         // Seen stands above the bar (`answers`): the bar only goes on (seats.rs).
-        Stand::Open if for_review => (own("later"), "Next", own("later"), "Later"),
-        Stand::TakenBack if for_review => (pass.clone(), "Next", pass, "Later"),
+        Stand::Open if for_review => (own("later"), "Next", own("later"), "Skip"),
+        Stand::TakenBack if for_review => (pass.clone(), "Next", pass, "Skip"),
         Stand::Done { restore, label, .. } if restore.is_object() => {
             (restore.clone(), *label, own("back"), "Back")
         }
         Stand::Done { .. } => (own("back"), "Back", own("back"), "Back"),
-        _ => (own("read"), "Seen", own("later"), "Later"),
+        _ => (own("read"), "Seen", own("later"), "Skip"),
     };
     let review = &row["review"];
     let thread = (run.statuses.iter())
@@ -128,7 +128,7 @@ pub(super) fn status(
         },
         "laterLabel": later_label,
         "openLabel": "Pop out",
-        "hint": if matches!(stand, Stand::Done { .. }) { "" } else if for_review { "Swipe to go on. It stays in your Inbox." } else { "Swipe right for Seen, left for later" },
+        "hint": if matches!(stand, Stand::Done { .. }) { "" } else if for_review { "Swipe to go on. It stays in your Inbox." } else { "Swipe right for Seen, left to skip" },
         // Its agent retired or replaced it while it was open here (#1549), or it was seen
         // somewhere else.
         "gone": stand.notice(state, id),
@@ -151,7 +151,7 @@ pub(super) fn ask(
     let next = |how: &str| json!({ "label": "Next", "command": { "type": "inboxCatchUp", "op": "pass", "key": key, "how": how } });
     let (later, restore) = match stand {
         Stand::Open => (
-            json!({ "label": "Later", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } }),
+            json!({ "label": "Skip", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } }),
             Value::Null,
         ),
         Stand::TakenBack => (next("dismissed"), Value::Null),

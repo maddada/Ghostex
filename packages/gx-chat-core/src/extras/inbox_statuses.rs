@@ -767,7 +767,7 @@ fn found_by(note: &Value) -> String {
 }
 
 /// A suggestion card's foot: Dismiss at the left (its Seen: the card goes and the same
-/// suggestion is not sent again) and Later (`row_snooze::later`, added once the row is known to be
+/// suggestion is not sent again) and Tomorrow (`row_snooze::later`, added once the row is known to be
 /// listed: away until tomorrow), Add to Chat, Reply and Handle it at the right. Add to Chat is its
 /// `reply`: it puts `pill` in the chat box (the user's decision is at `ADD_TO_CHAT` in gx-protocol
 /// suggestion_types.rs). A client from before it opens the floating reply box, which sends its words
