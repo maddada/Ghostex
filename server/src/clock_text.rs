@@ -41,20 +41,20 @@ fn ready() {
 }
 
 /// `1:30 PM`, or `13:30`.
-pub(crate) fn time(hour: u32, minute: u32) -> String {
+pub fn time(hour: u32, minute: u32) -> String {
     ready();
     clock::time(hour, minute)
 }
 
 /// Whether times are written as `13:30`.
-pub(crate) fn hour24() -> bool {
+pub fn hour24() -> bool {
     ready();
     clock::hour24()
 }
 
 /// `at` as `pattern` writes it: strftime, with `{time}` where its time of day goes
 /// (`"%b %-d {time}"` gives `Dec 31 1:30 PM`).
-pub(crate) fn moment<Tz: TimeZone>(at: &DateTime<Tz>, pattern: &str) -> String
+pub fn moment<Tz: TimeZone>(at: &DateTime<Tz>, pattern: &str) -> String
 where
     Tz::Offset: Display,
 {
