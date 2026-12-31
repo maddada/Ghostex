@@ -627,6 +627,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // pings blocked and for review and for finished in the inbox". Nothing sinks for its age and
     // blocked work stands among the pings by its time. Only the notices still lead Pings, the
     // newest of each kind first (CDXC:Inbox 2026-12-26 in `notice_rows`: "top of pings").
+    // Asked whether secret requests and approvals stay above newer pings, the user picked "Keep
+    // them on top" (Q4126, 2027-01-01).
     // SEE-ALSO: `inbox_statuses::split` (Review and Finished), packages/gx-core/src/inbox_list.rs
     // `ping_order` (the Inbox of every project).
     needs.sort_by_key(|(at, row)| {
