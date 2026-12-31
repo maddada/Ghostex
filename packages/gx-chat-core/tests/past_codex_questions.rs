@@ -122,8 +122,9 @@ fn an_earlier_agents_question_is_never_open() {
         json!([question("q", ASKED_AT, "Which theme?")]),
     );
     assert_eq!(chat.open_question(), None);
-    let drawn = chat.document().to_string();
-    assert!(drawn.contains("I am building the page meanwhile."));
+    let message = &chat.core.state().messages.list[0];
+    assert_eq!(message.id, "q", "the message itself stays in the chat");
+    assert!(message.async_questions.is_none());
 }
 
 /// The question of the Codex that has the chat now is the one thing this must never take away.
