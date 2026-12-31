@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowTextW,
@@ -54,11 +54,15 @@ impl MachineEditorWatch {
                 if new.is_empty() {
                     continue;
                 }
-                let Some(programs) = Programs::running() else {
+                let Some(programs) = Programs::since(self.pressed_at) else {
                     return;
                 };
                 for window in new {
-                    if programs.opened_by_prompt_editor(window.process, self.pressed_at) {
+                    if programs.opened_by_prompt_editor(window.process) {
+                        // The look at the programs took a moment.
+                        if another_app_is_in_front() {
+                            return;
+                        }
                         // SAFETY: a window that is gone by now makes this answer 0.
                         unsafe { SetForegroundWindow(window.handle as HWND) };
                         return;
@@ -70,41 +74,72 @@ impl MachineEditorWatch {
     }
 }
 
-struct Programs(System);
+struct Programs {
+    system: System,
+    /// The `ghostex prompt-editor` runs that began after the key. Agents run `ghostex` for much
+    /// else, and a window one of those opens has nothing to do with the key.
+    prompt_editors: HashSet<Pid>,
+}
 
 impl Programs {
-    fn running() -> Option<Self> {
+    fn since(pressed_at: u64) -> Option<Self> {
         let mut system = System::new().ok()?;
         system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
             ProcessRefreshKind::nothing(),
         );
-        Some(Self(system))
+        let recent: Vec<Pid> = system
+            .processes()
+            .iter()
+            .filter(|(_, process)| {
+                process.name().eq_ignore_ascii_case("ghostex.exe")
+                    && process.start_time() >= pressed_at
+            })
+            .map(|(pid, _)| *pid)
+            .collect();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&recent),
+            false,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+        );
+        let prompt_editors = recent
+            .into_iter()
+            .filter(|pid| {
+                system
+                    .process(*pid)
+                    .and_then(|process| process.cmd().get(1))
+                    .is_some_and(|verb| verb == "prompt-editor")
+            })
+            .collect();
+        Some(Self {
+            system,
+            prompt_editors,
+        })
     }
 
-    /// Whether the window belongs to an editor that `ghostex prompt-editor` started after the key.
-    /// A Notepad that already ran takes the file over from the one just started, so it counts
-    /// while such a `ghostex` runs.
-    fn opened_by_prompt_editor(&self, process: u32, pressed_at: u64) -> bool {
-        let started_after_key = |process: &sysinfo::Process| {
-            process.name().eq_ignore_ascii_case("ghostex.exe") && process.start_time() >= pressed_at
+    /// Whether the window belongs to an editor that one of those runs started. A Notepad that
+    /// already ran takes the file over from the one just started, so it counts while one runs.
+    fn opened_by_prompt_editor(&self, process: u32) -> bool {
+        let Some(window_owner) = self.system.process(Pid::from_u32(process)) else {
+            return false;
         };
-        let mut next = Some(Pid::from_u32(process));
-        // Windows reuses process ids, so the parents can form a circle.
+        let mut program = window_owner;
         for _ in 0..16 {
-            let Some(process) = next.and_then(|pid| self.0.process(pid)) else {
-                break;
-            };
-            if started_after_key(process) {
+            if self.prompt_editors.contains(&program.pid()) {
                 return true;
             }
-            next = process.parent();
+            // Windows reuses process ids: a parent that began later is another program.
+            let Some(parent) = program
+                .parent()
+                .and_then(|parent| self.system.process(parent))
+                .filter(|parent| parent.start_time() <= program.start_time())
+            else {
+                break;
+            };
+            program = parent;
         }
-        self.0
-            .process(Pid::from_u32(process))
-            .is_some_and(|process| process.name().eq_ignore_ascii_case("notepad.exe"))
-            && self.0.processes().values().any(started_after_key)
+        !self.prompt_editors.is_empty() && window_owner.name().eq_ignore_ascii_case("notepad.exe")
     }
 }
 
