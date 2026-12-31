@@ -686,11 +686,9 @@ impl NativeChatView {
             // In a pane too low for all of it the box at the end keeps its place (low_pane.rs).
             .when(!maximized, |this| this.min_h_0().justify_end())
             .when(maximized, |this| this.p_0().max_w_full().h_full().min_h_0());
-        // First in the stack, right above whatever else waits on the user (working_card.rs).
-        // The card, or the dock's bar that carries its line, sets its lifted spark and track again
-        // when it draws (indicator_overlay.rs).
-        self.reset_working_lifts();
-        self.wake_when_worked_line_ends(cx);
+        // The box sets its lifted tip again when it draws (indicator_overlay.rs).
+        self.indicator_overlay
+            .set(super::indicator_overlay::SEND_TIP, None);
         // Error and issue banners sit above the Inbox dock (and temporarily collapse it to its
         // header bar while shown), ordered consistently: send/operation refusals first, then
         // error/warning/wait terminal notices (usage limits, agent errors, terminal issues).
@@ -783,8 +781,7 @@ impl NativeChatView {
         }
         let has_error_banner = !maximized && !errors.is_empty();
         // A coordinator's dock (work_cards/), built after errors so it knows whether an error
-        // banner is shown above it: with a dock the status is a plain line above it
-        // (`render_activity_line`, with the user's decision); a chat with no dock keeps its own bar.
+        // banner is shown above it. The agent's status is the chat's last row (status_row.rs).
         // A question takes the box's and the Inbox's place (below).
         let inbox_shown = !maximized
             && (approval_in_dock == "prompt" || self.snapshot["prompt"]["kind"] != "question");
@@ -797,21 +794,8 @@ impl NativeChatView {
         } else {
             self.render_work_dock(p, has_error_banner, window, cx)
         };
-        let working_card = if maximized || dock.is_some() {
-            None
-        } else {
-            self.render_working_card(p, cx)
-        };
         // The session's computer being offline is a row of the dock (gx-chat-core
         // extras/dock_stack.rs), the one bar above the box.
-        let card_above_box = working_card.is_some();
-        // The last transcript row's own gap is the space above the card (working_card.rs), when
-        // the working card is the top element in the stack. The activity line has no edge of its
-        // own, so it keeps the stack's space above it, or scrolled rows would touch its words.
-        footer = footer.when(card_above_box && errors.is_empty(), |this| this.pt_0());
-        // The working card joins the stack under the dock (below), so it can sit between the dock
-        // and the box.
-        let mut working_card = working_card;
         if let Some(requests) = self.render_secret_requests(p, cx) {
             waiting.push(requests);
         }
@@ -827,18 +811,12 @@ impl NativeChatView {
             })
         {
             if self.snapshot["prompt"]["kind"] == "question" {
-                // The question replaces the box and the dock, so the status keeps its own bar.
-                let working_card = match working_card {
-                    None if dock.is_some() => self.render_working_card(p, cx),
-                    card => card,
-                };
                 waiting.splice(0..0, passing);
                 return self
                     .composer_row()
                     .child(
                         footer
                             .children(self.card_run_around("chat-errors", errors, p, cx))
-                            .children(working_card)
                             .children(self.card_run_around("chat-cards", waiting, p, cx))
                             .child(prompt),
                     )
@@ -863,8 +841,8 @@ impl NativeChatView {
             waiting.push(card);
         }
         // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
-        // so the order over the box is: transcript, errors, passing notices, the activity line, dock,
-        // interactive cards, then the box. With no dock the working card stands in its place.
+        // so the order over the box is: transcript, errors, passing notices, dock, interactive cards,
+        // then the box.
         let dock_shown = dock.is_some();
         if dock_shown {
             // A typed `/clear` waiting for the next message (clear_armed.rs).
@@ -875,13 +853,14 @@ impl NativeChatView {
         }
         let has_errors = !errors.is_empty();
         let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
-        let activity = dock_shown.then(|| self.render_activity_line(p, cx));
+        let computer = dock_shown
+            .then(|| self.render_computer_line(p, cx))
+            .flatten();
         footer = footer
             .children(self.card_run_around("chat-errors", errors, p, cx))
             .children(extension_slots)
-            .children(activity)
-            .children(dock)
-            .children(working_card.take());
+            .children(computer)
+            .children(dock);
         self.sync_files_links_menu(window, cx);
         if maximized && let Some(suggestions) = self.inline_suggestions(window, cx) {
             let height =
@@ -1190,21 +1169,14 @@ impl NativeChatView {
         let has_waiting = !waiting.is_empty() || !attached.is_empty();
         let lead_in = if has_waiting {
             0.0
-        } else if card_above_box {
-            super::working_card::WORKING_CARD_GAP - 8.0
         } else if dock_shown || has_errors {
             0.0
         } else {
             8.0
         };
-        let has_above_box =
-            !maximized && (has_errors || dock_shown || card_above_box || has_waiting);
+        let has_above_box = !maximized && (has_errors || dock_shown || has_waiting);
         let above_top = self.composer_above_top.clone();
-        let above_top_offset = if card_above_box && !has_errors {
-            0.0
-        } else {
-            8.0 * s
-        };
+        let above_top_offset = 8.0 * s;
         let above_box_measure = gpui::canvas(
             move |bounds, _, _| {
                 above_top.set(has_above_box.then_some(bounds.top()));

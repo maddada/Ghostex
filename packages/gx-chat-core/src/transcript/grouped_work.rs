@@ -608,14 +608,3 @@ fn work_button(time: Option<&str>, tools: usize, files: usize) -> String {
         parts.join(" \u{b7} ")
     }
 }
-
-/// `button` without its leading time, for the newest reply while the working card shows that time
-/// (`rows::without_worked_time`): "5 tools · 2 files", or `heading` ("Previous turn", "Worked" in a
-/// one-turn chat) when only the time was there.
-pub(crate) fn without_time(button: &str, time: &str, heading: &str) -> String {
-    match button.strip_prefix(time) {
-        Some("") => heading.to_string(),
-        Some(rest) => rest.strip_prefix(" \u{b7} ").unwrap_or(rest).to_string(),
-        None => button.to_string(),
-    }
-}

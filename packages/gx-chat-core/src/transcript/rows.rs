@@ -119,7 +119,6 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         session_directory_revision: state.transcript_view.session_directory_revision,
         agent_message_deliveries: state.session.agent_message_deliveries.clone(),
         sent_texts_revision: state.transcript_view.sent_texts.revision,
-        worked_line_shown: worked_line_shown(state, context),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
     };
     if state.transcript_view.projection_inputs.as_ref() == Some(&inputs) {
@@ -189,20 +188,8 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         }
     }
     let view = &mut state.transcript_view;
-    let mut items = projection.items;
-    let shown = inputs.worked_line_shown;
-    view.worked_line = projection.worked_turn.map(|(id, label)| {
-        // A grouped line's time spans the whole reply, so the card says that one. Once the
-        // bar's minute is up the fold keeps its own time (`worked_line_shown`).
-        if !shown {
-            return label;
-        }
-        let lone_turn = !state.messages.has_more && is_lone_turn(&state.messages.composed);
-        let heading = if lone_turn { "Worked" } else { "Previous turn" };
-        without_worked_time(&mut items, &id, heading)
-            .filter(|group| group != "Worked")
-            .unwrap_or(label)
-    });
+    let items = projection.items;
+    view.worked_line = projection.worked_turn.map(|(_, label)| label);
     view.items = std::sync::Arc::new(TranscriptItems::with_settled(&settled_rows, items));
     view.final_ids = projection.final_ids;
     view.answered_pages = projection.answered_pages;
@@ -224,7 +211,6 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // revision the frame's identity test reads.
     view.projection_rebuilt = true;
     state.transcript_view.row_details = row_details(state, context);
-    arm_worked_line_timer(state, context);
     // `this.scheduleBackfill()` at the end of `update`: the zero-delay timer is armed by the
     // publish that queued the placeholders, so the very next `tick` promotes them. Arming it
     // from the settle instead waited for the NEXT event's settle, so on every real chat the first
@@ -277,103 +263,4 @@ pub fn advance(state: &mut ChatState, context: &ChatContext) -> bool {
     state.transcript_view.backfill_revision += 1;
     refresh(state, context);
     true
-}
-
-/// The finished turn whose "Worked for 2m 13s" the working card shows drops it from its own fold, which
-/// reads "Previous turn" beside its counts instead, so the time is on screen once. The OMP wake-ups'
-/// turns after it (`presentation::latest_worked_turn`) keep their own times. Under Agent work
-/// Reduced the turn's line is the whole reply's, so this returns that line's own label, which the
-/// card shows in the turn's place.
-///
-/// CDXC:SessionChat 2026-10-18 DECISION:
-/// User (Q257, the card when the turn ends: "worked line"): "then you need to not show the same text up top in the collapsed section that mentions how many tool calls were done in this case if you get me (because otherwise we'd have "worked 2m 13s" twice on screen". While the working card shows a turn's Worked line, that turn's fold drops its time. Then (2026-10-18), seeing the fold left with only its chevron and counts: "Make this say 'Previous turn' on the left side after the chevron". Supersedes the 2026-10-17 fold that showed only its counts.
-///
-/// CDXC:SessionChat 2026-12-10 WHY: in a chat whose only turn is this one there is no earlier turn, so the 13.0.0 release smoke saw the one reply sit under a "Previous turn" heading. That turn's fold says "Worked" instead (the word a turn with no length shows), still without the time the card shows.
-fn without_worked_time(
-    items: &mut [TranscriptItem],
-    turn_id: &str,
-    heading: &str,
-) -> Option<String> {
-    let (label, button) = items.iter_mut().rev().find_map(|item| match item {
-        TranscriptItem::CompletedWork { id, label, .. } if id == turn_id => Some((label, None)),
-        // Agent work Reduced (and Quiet): the line that merged the turn says it for the whole
-        // reply, and so does Quiet's work button, which drops its time the same way.
-        TranscriptItem::GroupedWork {
-            turns,
-            label,
-            work_button,
-            ..
-        } if turns.iter().any(|turn| turn.id == turn_id) => Some((label, Some(work_button))),
-        _ => None,
-    })?;
-    let previous = std::mem::replace(label, heading.to_string());
-    let button = button?;
-    if let Some(time) = crate::transcript::grouped_work::short_time(&previous) {
-        *button = crate::transcript::grouped_work::without_time(button, time, heading);
-    }
-    Some(previous)
-}
-
-/// Whether exactly one prompt opened a turn (short-circuits at two so streaming refreshes never
-/// scan the whole transcript). An OMP wake-up's turn continues the prompt's run, so it does not
-/// count.
-fn is_lone_turn(rows: &[crate::state::ChatRow]) -> bool {
-    rows.iter()
-        .filter(|row| {
-            crate::transcript::turns::opens_turn(row)
-                && !crate::transcript::turns::is_omp_wake_kind(row)
-        })
-        .take(2)
-        .count()
-        == 1
-}
-
-/// How long the bar above the chat box shows a finished turn's "Worked for" line, in ms.
-///
-/// CDXC:SessionChat 2026-11-11 SEE-ALSO: apps/desktop/src/app/native_chat/working_card.rs
-/// (`WORKED_LINE_MS`, the bar's own minute, from the user's chat box bars decision); the two must
-/// stay equal.
-pub const WORKED_LINE_MS: f64 = 60_000.0;
-
-/// The timer that rebuilds the list when the bar's "Worked for" minute is up.
-pub const WORKED_LINE_TIMER: &str = "b:worked-line";
-
-/// Whether the bar above the chat box still shows the newest finished turn's "Worked for": until a
-/// minute after the newest row, as the bar times it (`workingCard.workedAtMs`). A row without a
-/// time keeps it shown.
-///
-/// CDXC:SessionChat 2026-11-11 WHY: the 2026-10-18 decision (`without_worked_time`) takes the time off the turn's own fold only while the bar shows it, so it is on screen once. Since the bar lets it go a minute after the turn, the fold read "Previous turn" with its time shown nowhere; now the fold gets "Worked for 28s" back when the bar's minute is up, and the timer below rebuilds the list then.
-fn worked_line_shown(state: &ChatState, context: &ChatContext) -> bool {
-    let Some(at) = state
-        .messages
-        .composed
-        .iter()
-        .rev()
-        .find_map(|message| message.timestamp)
-    else {
-        return true;
-    };
-    (context.now_ms as i64) < at + WORKED_LINE_MS as i64
-}
-
-/// Arms [`WORKED_LINE_TIMER`] for the moment the bar's minute is up, while it is not.
-pub(crate) fn arm_worked_line_timer(state: &mut ChatState, context: &ChatContext) {
-    let at = state
-        .messages
-        .composed
-        .iter()
-        .rev()
-        .find_map(|message| message.timestamp);
-    match at {
-        Some(at) if (context.now_ms as i64) < at + WORKED_LINE_MS as i64 => {
-            let left = (at as f64 + WORKED_LINE_MS - context.now_ms).max(0.0) + 50.0;
-            state
-                .core
-                .timers
-                .arm(WORKED_LINE_TIMER, context.now_ms, left);
-        }
-        _ => {
-            state.core.timers.cancel(WORKED_LINE_TIMER);
-        }
-    }
 }

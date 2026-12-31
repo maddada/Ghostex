@@ -122,8 +122,8 @@ impl StackRoom {
 }
 
 impl NativeChatView {
-    /// Looks after each layout of the stack whether the Inbox's bar and the activity line above it
-    /// are whole, and draws it again
+    /// Looks after each layout of the stack whether the Inbox's bar (and a line above it)
+    /// is whole, and draws it again
     /// without the row of pills, or with it, when that changed. `dock` says there is an Inbox.
     pub(super) fn watch_stack_room(
         &self,
@@ -134,7 +134,10 @@ impl NativeChatView {
         let room = self.stack_room.clone();
         let inbox = self.board.dock_bounds.clone();
         let bar = (super::work_cards::DOCK_BAR_HEIGHT + 3.0) * p.scale;
-        let line = super::working_card::ACTIVITY_LINE_ROOM * p.scale;
+        let line = match self.computer_row_while_inbox_shut() {
+            Some(_) => super::working_card::COMPUTER_LINE_ROOM * p.scale,
+            None => 0.0,
+        };
         let pills = super::pills_strip::STRIP_HEIGHT * p.scale + 1.0;
         let chat = cx.weak_entity();
         gpui::canvas(

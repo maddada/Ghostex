@@ -22,10 +22,8 @@ use std::{
 /// no room and draws at window coordinates it works out in its prepaint).
 pub(super) type Layer = Rc<dyn Fn() -> AnyElement>;
 
-/// The working card's spark or activity lead (working_card.rs).
-pub(super) const WORKING_LEAD: &str = "working-lead";
-/// The working card's compaction track (working_card.rs).
-pub(super) const WORKING_TRACK: &str = "working-track";
+/// The ring round the ↓ button (scroll_bottom.rs).
+pub(super) const JUMP_RING: &str = "jump-ring";
 /// The running tool calls' shimmer and spinner (row_motion.rs).
 pub(super) const ROW_MOTION: &str = "row-motion";
 /// The Send button's one-time tip breathing ring (send_tip.rs).
@@ -239,12 +237,10 @@ impl IntoElement for OverlayLayers {
     }
 }
 
-/// Where a lifted indicator's place painted, with the clip it was painted in, and, for a place
-/// inside a fully rounded box that clips it (the working card's capsule), that box's padding edge.
+/// Where a lifted indicator's place painted, with the clip it was painted in.
 #[derive(Clone, Default)]
 pub(super) struct LiftedPlace {
     slot: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>>,
-    rounded_box: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl LiftedPlace {
@@ -254,25 +250,6 @@ impl LiftedPlace {
         let slot = self.slot.clone();
         gpui::canvas(
             move |bounds, window, _| slot.set(Some((bounds, window.content_mask().bounds))),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
-        .into_any_element()
-    }
-
-    /// Forgets the rounded box, for a draw where the place is not inside one: only a box that
-    /// records itself this frame clips the lifted indicator.
-    pub(super) fn forget_box(&self) {
-        self.rounded_box.set(None);
-    }
-
-    /// The element that records the fully rounded box's padding edge: put it, absolute and
-    /// filling, inside that box.
-    pub(super) fn box_recorder(&self) -> AnyElement {
-        let rounded_box = self.rounded_box.clone();
-        gpui::canvas(
-            move |bounds, _, _| rounded_box.set(Some(bounds)),
             |_, _, _, _| {},
         )
         .absolute()
@@ -291,8 +268,7 @@ impl LiftedPlace {
     }
 }
 
-/// Takes no room; lays out and paints `child` at the place's bounds, inside its clip (and inside
-/// its rounded box's corners).
+/// Takes no room; lays out and paints `child` at the place's bounds, inside its clip.
 struct LiftedAt {
     place: LiftedPlace,
     child: Option<AnyElement>,
@@ -338,7 +314,7 @@ impl Element for LiftedAt {
         let Some((slot, mask)) = self.place.slot.get() else {
             return;
         };
-        let Some(child) = self.child.take() else {
+        let Some(mut element) = self.child.take() else {
             return;
         };
         let slot = on_screen(slot);
@@ -346,32 +322,13 @@ impl Element for LiftedAt {
         if clip.size.width <= Pixels::ZERO || clip.size.height <= Pixels::ZERO {
             return;
         }
-        // Inside a rounded box, the box itself clips the child at its corners, as it did in place.
-        let (origin, extent, mut element) = match self.place.rounded_box.get().map(on_screen) {
-            Some(rounded) => (
-                rounded.origin,
-                rounded.size,
-                div()
-                    .w(rounded.size.width)
-                    .h(rounded.size.height)
-                    .rounded_full()
-                    .overflow_hidden()
-                    .relative()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(slot.origin.x - rounded.origin.x)
-                            .top(slot.origin.y - rounded.origin.y)
-                            .w(slot.size.width)
-                            .h(slot.size.height)
-                            .child(child),
-                    )
-                    .into_any_element(),
-            ),
-            None => (slot.origin, slot.size, child),
-        };
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            element.prepaint_as_root(origin, extent.map(AvailableSpace::Definite), window, cx);
+            element.prepaint_as_root(
+                slot.origin,
+                slot.size.map(AvailableSpace::Definite),
+                window,
+                cx,
+            );
         });
         self.child = Some(element);
         self.clip = Some(clip);

@@ -150,7 +150,6 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         answered_page_ids: Default::default(),
         page_forms_revision: 0,
         // A subagent's viewer has no bar of its own to share a turn's time with.
-        worked_line_shown: false,
         screen_mask: crate::transcript::screen_mask::mask_key(state),
     };
     if state.extras.subagent.view.projection_inputs.as_ref() == Some(&inputs) {

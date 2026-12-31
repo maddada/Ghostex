@@ -12,9 +12,8 @@ impl NativeChatView {
     /// User, of the bar that had the agent's status at its left and Inbox at its right: "This word
     /// \"inbox\" needs to be on the left side. This \"idle,\" we need to shift it ... we need an
     /// indicator that stays visible. I think the biggest issue is that the header of the inbox is
-    /// both used for the activity and for the inbox buttons". The status is a plain line of its own
-    /// above the Inbox (working_card.rs `render_activity_line`), and this header holds only the
-    /// Inbox's things. Supersedes 2026-11-26 ("keep inbox on the right side of the bar and on the
+    /// both used for the activity and for the inbox buttons". This header holds only the
+    /// Inbox's things; since 2026-12-31 the status is the chat's own last row (status_row.rs). Supersedes 2026-11-26 ("keep inbox on the right side of the bar and on the
     /// left side we should always have some text there"); what that was for still holds, nothing in
     /// the header moves as the status changes.
     ///
@@ -380,7 +379,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(HEAD_GAP * s))
-            // The icon stands under the activity line's (`render_activity_line`), over the rows'.
+            // The icon stands under the computer line's (`render_computer_line`), over the rows'.
             .pl(px((DOCK_ROW_PAD_X - HEAD_CHIP_PAD) * s))
             // CDXC:Coordinators 2026-11-25 DECISION:
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box

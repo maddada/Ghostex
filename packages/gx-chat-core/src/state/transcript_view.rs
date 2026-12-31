@@ -126,8 +126,8 @@ pub struct TranscriptViewState {
     /// Shared with the frame parts and the record of what each renderer was sent, which would
     /// otherwise copy every row twice on each rebuild.
     pub items: std::sync::Arc<TranscriptItems>,
-    /// The newest finished turn's "Worked for 2m 13s", which the working card above the composer shows
-    /// instead of that turn's fold (`extras::working_card`), or `None`.
+    /// The newest finished turn's "Worked for 2m 13s", which that turn's own fold says too, or
+    /// `None` while the agent works.
     pub worked_line: Option<String>,
     /// The ids of the assistant rows that carry a turn's one copy affordance.
     pub final_ids: Vec<String>,
@@ -309,9 +309,6 @@ pub struct ProjectionInputs {
     pub agent_message_deliveries: Option<serde_json::Value>,
     /// `SentTexts::revision`: the texts of sent messages gxserver was asked for.
     pub sent_texts_revision: u64,
-    /// The bar above the chat box still shows the newest finished turn's "Worked for"
-    /// (`rows::worked_line_shown`), so that turn's own fold leaves its time out.
-    pub worked_line_shown: bool,
     /// The forms and pages whose answers are sending or queued, which turn their Q-tags answered
     /// (or skipped) before the transcript carries the answers.
     pub answers_on_the_way: Vec<String>,

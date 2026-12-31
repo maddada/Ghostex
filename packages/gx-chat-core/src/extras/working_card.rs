@@ -7,6 +7,9 @@
 //! CDXC:SessionChat 2026-10-29 SEE-ALSO:
 //! The pills left the card for the chat box's strip, and the card is the working or worked line alone, one row (the user's words are on extras/chat_pills.rs). That supersedes the parts of the decision above that put the ? pill, the timers and idle pills on the card.
 //!
+//! CDXC:SessionChat 2026-12-31 DECISION:
+//! User, picking on the page "Thinking spinner: a better spot" (Q4065): "The actual text and spinner, by default, are the last thing in the chat itself, not something separate from the chat transcript", "I don't want this text to always be above the inbox, so it doesn't look part of the inbox itself", and "If I scroll up and it's off screen, then we show the spinner ... around the scroll-to-bottom". So the line is the transcript's last row while the agent works, and nothing stands above the Inbox or the chat box; while the chat's running line (`transcript/quiet_view.rs`) is itself the last thing in the chat, that line carries the spark and no second line follows it. A finished turn's time stays on the turn's own row. Supersedes the card above the composer (2026-10-18), the worked line there for a minute (2026-11-11), the plain line above the Inbox (2026-12-30) and, for this look, the removal of the setting Status line in the chat (2026-11-27).
+//!
 //! CDXC:SessionChat 2026-10-18 SEE-ALSO:
 //! apps/desktop/src/app/native_chat/working_card.rs (desktop and web) and apps/mobile/app/src/chat/native/cards/WorkingCard.tsx (phone) draw this value and must match.
 
@@ -78,6 +81,8 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
         (Some(label), "tool")
     } else if working && reads_subagent_report(state) {
         (Some("Reading the subagent's report".to_string()), "word")
+    } else if working && writes_reply(state) {
+        (Some("Writing\u{2026}".to_string()), "word")
     } else if let Some(word) = &strip.label {
         (Some(word.clone()), "word")
     } else if working {
@@ -136,6 +141,15 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
             })
             .flatten(),
     }
+}
+
+/// The agent's answer is coming in: the text the server streams is the newest thing in the chat.
+fn writes_reply(state: &ChatState) -> bool {
+    state
+        .messages
+        .composed
+        .last()
+        .is_some_and(|message| message.id == crate::session::constants::STREAMING_ID)
 }
 
 /// Whether the transcript draws the running call's own words where the reader sees them: a tool
