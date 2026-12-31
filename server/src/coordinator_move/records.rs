@@ -111,7 +111,7 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 14] = [
+const OWN: [Own; 13] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
@@ -129,11 +129,17 @@ const OWN: [Own; 14] = [
     own("coordinatorDigest:", ':'),
     own("coordinatorUnlinkedPages:", ':'),
     own("coordinatorLeftOverPoints:", ':'),
+];
+
+/// Notes about which alert is still to come. A Ghostex that doesn't know one doesn't alert by it
+/// either, so these are no reason to refuse a coordinator as [`newer`] does: they go in a field of
+/// their own, and what isn't known there is left out. They come and go by themselves, so they are
+/// no change ([`Records::seal`]).
+const ALERTS: [Own; 1] = [
     // That it still owes the user "all done" (coordinators/workers_run.rs): its workers stay its
     // own, whether they follow or not.
-    own(ALL_DONE_OWED, '/'),
+    own("coordinatorAllDoneOwed/", '/'),
 ];
-const ALL_DONE_OWED: &str = "coordinatorAllDoneOwed/";
 
 impl Own {
     fn key(&self, chat: &Key) -> String {
@@ -190,6 +196,9 @@ pub(super) struct Records {
     pub(super) rows: BTreeMap<String, Vec<Map<String, Value>>>,
     /// The metadata rows of its own, by [`Own::name`].
     own: BTreeMap<String, String>,
+    /// [`ALERTS`], by [`Own::name`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    alerts: BTreeMap<String, String>,
     /// Its entries in the shared ones, by `key/field`.
     shared: BTreeMap<String, Value>,
 }
@@ -348,9 +357,14 @@ impl Records {
                 records.rows.insert(table.name.to_string(), rows);
             }
         }
-        for own in &OWN {
-            if let Some(value) = metadata(db, &own.key(key))? {
-                records.own.insert(own.name(), value);
+        for (list, kept) in [
+            (&OWN[..], &mut records.own),
+            (&ALERTS[..], &mut records.alerts),
+        ] {
+            for own in list {
+                if let Some(value) = metadata(db, &own.key(key))? {
+                    kept.insert(own.name(), value);
+                }
             }
         }
         let entry = format!("{}:{}", key.0, key.1);
@@ -427,12 +441,14 @@ impl Records {
                 return Err(newer(name));
             }
         }
-        for own in &OWN {
-            match self.own.get(&own.name()) {
-                Some(value) => write_metadata(db, &own.key(key), value)?,
-                None => {
-                    db.execute("DELETE FROM metadata WHERE key = ?1", [own.key(key)])
-                        .map_err(internal)?;
+        for (list, kept) in [(&OWN[..], &self.own), (&ALERTS[..], &self.alerts)] {
+            for own in list {
+                match kept.get(&own.name()) {
+                    Some(value) => write_metadata(db, &own.key(key), value)?,
+                    None => {
+                        db.execute("DELETE FROM metadata WHERE key = ?1", [own.key(key)])
+                            .map_err(internal)?;
+                    }
                 }
             }
         }
@@ -715,8 +731,7 @@ impl Records {
                 row.retain(|name, _| !table.clocks.contains(&name.as_str()));
             }
         }
-        // Set and cleared as its workers start and end.
-        kept.own.remove(&own(ALL_DONE_OWED, '/').name());
+        kept.alerts.clear();
         sha2::Digest::update(seal, json!(kept).to_string().as_bytes());
     }
 }
@@ -735,6 +750,8 @@ fn unreadable(what: &str) -> crate::domain::DomainStateError {
     ))
 }
 
+/// The app knows this answer, and the one in parcel.rs, by its first words, and names this computer
+/// instead (`lacks_an_update` in apps/desktop/src/app/gx_store/coordinator_carry.rs).
 fn newer(what: &str) -> crate::domain::DomainStateError {
     refuse(format!(
         "Update Ghostex on this computer first: it doesn't know \"{what}\"."

@@ -396,7 +396,6 @@ fn a_dropped_move_never_opens_and_leaves_nothing() {
 /// key is out. Nothing is there then, all of it is still here, and it goes once that one is updated.
 #[test]
 fn a_computer_that_does_not_know_a_record_leaves_the_coordinator_whole() {
-    const OWED: &str = "coordinatorAllDoneOwed/{}";
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();
     let led = coordinators::list_open_threads(&old.db()).expect("workers");
@@ -413,8 +412,7 @@ fn a_computer_that_does_not_know_a_record_leaves_the_coordinator_whole() {
     let mut parcel = old.pack(&here, &new);
     let mut contents: Value = parcel.open().expect("contents");
     let own = contents["records"]["own"].as_object_mut().expect("own");
-    let note = own.remove(OWED).expect("the note goes along");
-    own.insert("coordinatorNotKnownThere/{}".into(), note);
+    own.insert("coordinatorNotKnownThere/{}".into(), json!("{}"));
     let contents: parcel::Contents = serde_json::from_value(contents).expect("contents");
     parcel.fill(&contents).expect("filled");
     for _ in 0..2 {
