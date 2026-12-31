@@ -111,7 +111,7 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 14] = [
+const OWN: [Own; 15] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
@@ -132,7 +132,10 @@ const OWN: [Own; 14] = [
     // That it still owes the user "all done" (coordinators/workers_run.rs): its workers stay its
     // own, whether they follow or not.
     own(ALL_DONE_OWED, '/'),
+    // Which stuck workers the user was told of (coordinators/stuck_told.rs).
+    own(STUCK_TOLD, '/'),
 ];
+const STUCK_TOLD: &str = "coordinatorStuckTold/";
 const ALL_DONE_OWED: &str = "coordinatorAllDoneOwed/";
 
 impl Own {
@@ -246,6 +249,15 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
     names.collect::<rusqlite::Result<_>>().map_err(internal)
 }
 
+/// The workers in a [`STUCK_TOLD`] row, each `[server, project, session]`. None in one of another
+/// shape, which a pack could hold.
+fn stuck_told(row: &mut Value) -> impl Iterator<Item = &mut Value> {
+    row.get_mut("workers")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+}
+
 /// A worker of the coordinator `coordinator` has another address: what it keeps about that worker
 /// names it as before. `from` is its server, project and session there; it is in the chat `to` here.
 pub(super) fn name_worker(
@@ -303,6 +315,16 @@ pub(super) fn name_worker(
             params![coordinator.0, coordinator.1, from.0, from.1, from.2, to.0, to.1],
         )
         .map_err(internal)?;
+    }
+    let told_key = own(STUCK_TOLD, '/').key(coordinator);
+    if let Some(told) = metadata(db, &told_key)? {
+        let mut all: Value = serde_json::from_str(&told).map_err(internal)?;
+        for worker in stuck_told(&mut all) {
+            if *worker == json!(from) {
+                *worker = json!(["", to.0, to.1]);
+            }
+        }
+        write_metadata(db, &told_key, &all.to_string())?;
     }
     // What it sent to the Inbox: who sent it is written once (inbox_deliveries.rs `put`).
     db.execute(
@@ -542,6 +564,17 @@ impl Records {
                 row.insert(server.to_string(), now);
             }
         }
+        if let Some(told) = self.own.get_mut(&own(STUCK_TOLD, '/').name()) {
+            if let Ok(mut all) = serde_json::from_str::<Value>(told) {
+                for worker in stuck_told(&mut all) {
+                    let server = named(worker[0].as_str().unwrap_or_default());
+                    if let Some(its) = worker.get_mut(0) {
+                        *its = json!(server);
+                    }
+                }
+                *told = all.to_string();
+            }
+        }
         // `<project>:<session>` for a thread here, with its computer before it for any other.
         let sent = self.rows.get_mut("session_inbox_deliveries");
         for row in sent.into_iter().flatten() {
@@ -715,8 +748,9 @@ impl Records {
                 row.retain(|name, _| !table.clocks.contains(&name.as_str()));
             }
         }
-        // Set and cleared as its workers start and end.
+        // Set and cleared as its workers start, end and get stuck.
         kept.own.remove(&own(ALL_DONE_OWED, '/').name());
+        kept.own.remove(&own(STUCK_TOLD, '/').name());
         sha2::Digest::update(seal, json!(kept).to_string().as_bytes());
     }
 }
