@@ -24,10 +24,36 @@ Times start at the app's first line (a cold start), at the moment the app is in 
 - **saved list / saved chat**: rows kept from before are on the screen's state.
 - **fresh list / fresh chat**: a title and an answer that were added on the computer while the phone was away are there.
 - **message accepted**: a written message stands in the conversation the computer has, as the phone shows it.
+- **message with the agent**: the way there alone, by the clock of the computer's agent; the rest of "accepted" is the way back.
+- **first new dial**: from the break to the app's first new connection attempt. The old connection may go on beside the new one, so its end does not say when the app began to help itself.
 - **drop noticed**: the app says that its connection ended; left out when the connection held or another was ready before it ended.
+- **longest gap** (1w, 7w, 8w): the title and a line of the chat change about every second for 25 s; the longest time one of them stood still.
 - **round trips one after another**: cases 1 and 7 (2 and 7e) differ only in distance, so the time between them says how often the phone waited for an answer before it went on.
 
 Every message must reach the agent exactly once and in order; a run where one did not says so under the table, also when the app put the text back into the chat box (nobody sends it again there).
+A paused message (22a to 22d) must never reach the agent while it is paused, must stand in the queue once, and must arrive once after Resume.
+
+Two versions can only be compared where both start at the same moment. In 18r and 18q the network is back when the app says "Not sent" (90 s at the most), so a version that says it later starts later; 18f25, 18f60 and 18f100 give it back after a fixed time.
+
+## What the app runs on
+
+The app's script runs under bun, but finds in `globalThis` what it finds on Android (React Native 0.88, Expo 58, Hermes 260318099.0.4). `phone/environment.ts` and `phone/system.ts` put it there before anything of the app loads. `phone/hermes/` holds two files of Hermes, unchanged (tag `hermes-v260318099.0.4`); after an update of React Native take those of its new version (`apps/mobile/app/node_modules/hermes-compiler/package.json`).
+
+| What the app uses | On the phone | In the lab |
+| --- | --- | --- |
+| `Promise` | Hermes' own, `lib/InternalJavaScript/01-Promise.js`; React Native keeps it (`polyfillPromise.js`) | that file (`phone/hermes/Promise.js`). Its `finally(undefined)` fails, and its steps come in another order than bun's |
+| `async` functions | generators under Hermes' `spawnAsync`, `02-AsyncFn.js` | the same: `phone/bundle.ts` translates them, `phone/hermes/AsyncFn.js` runs them |
+| `setTimeout`, `setInterval`, `requestAnimationFrame` | Android's (`JavaTimerManager.kt`): with the next frame after they are due, also at 0 ms, each in a turn of its own; none while the app is in the background | the same rules, 60 frames a second |
+| `setImmediate`, `queueMicrotask` | before the current turn ends (`immediateShim.js`) | React Native's file; bun's `queueMicrotask` |
+| `fetch`, `Response` | Expo's (`expo/src/winter/fetch`) over OkHttp: at most five requests to 127.0.0.1 wait for an answer at once, and an answer cut off in the middle ends without an error | Expo's files; the native half is `phone/requests.ts`, on bun's `fetch` |
+| `Headers`, `Request` | `whatwg-fetch` | the same package |
+| `AbortController`, `AbortSignal` | React Native's | its files |
+| `URL`, `URLSearchParams`, `DOMException` | Expo's | its files |
+| `WebSocket`, `TextDecoder`, `ReadableStream`, `structuredClone`, `Blob` | React Native's, Expo's or Hermes' | **bun's own** |
+| Answers and events of native modules, storage too | each in a turn of its own | the same |
+| React's scheduler | a native one | the package's own, on bun's clock |
+
+The chat core's page is a WebView on the phone, with Chrome's engine and standard promises; here it runs on bun's own.
 
 ## What differs from a phone
 
@@ -38,5 +64,9 @@ Every message must reach the agent exactly once and in order; a run where one di
 - The Easy Connect bridge is built for Linux with Tailscale's Android files (`bridge/gen`), so it hears of a network change as late as on Android.
 - The phone's own approval key is a file, and the approved pairing is written to the computer directly (`computer/pair.py`), as nobody is there to click.
 - Unsend is off, which else keeps each message back for 5 seconds.
-- Live updates go over bun's WebSocket and `fetch` instead of Android's OkHttp, with the same headers.
+- Live updates go over bun's WebSocket instead of Android's OkHttp, with the same headers.
+- The app hears of a network change at the moment it happens, except in 5el, where mobile data is up 1.5 s after Wi-Fi is lost (assumed). A real phone may say it later.
+- The phone has this computer's kernel. Since Linux 6.5 a lost connection request is repeated every second at first; most phones have an older one and repeat it after 1, 3 and 7 s. Only 5v and 5sv do it the older way.
+- In 18r, 18q and 18f only the way back to the phone is silent; what the phone sends still arrives.
+- "A Mac" in 9um is the lab's Linux computer that says it is one.
 - Hours away are a few real seconds with the app's clocks set ahead. What the computer does during those hours is not simulated.

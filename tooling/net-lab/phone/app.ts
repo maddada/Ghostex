@@ -7,9 +7,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { makeAnimated } from './animated';
+import { own as bun, timersRun } from './environment';
 import { makeNavigation } from './navigation';
 import { GhostexNative, setNativeFunction } from './native';
 import { makeRenderer } from './renderer';
+import { trace } from './requests';
 import { AsyncStorage, Directory, EncodingType, File, FileMode, nativeFileSystem, Paths, SecureStore, UploadType } from './storage';
 
 const APP = process.env.NETLAB_APP!;
@@ -27,37 +29,16 @@ process.env.EXPO_OS = 'android';
 process.env.NODE_ENV = 'production';
 
 /** React Native's WebSocket: headers come as a third argument, and Android's adds the origin (WebSocketModule.kt). */
-g.WebSocket = class extends WebSocket {
+g.WebSocket = class extends bun.WebSocket {
   constructor(url: string, protocols?: string | string[], options?: { headers?: Record<string, string> }) {
     super(url, {
       ...(protocols !== undefined && { protocols }),
-      headers: { origin: new URL(url).origin.replace(/^ws/, 'http'), ...options?.headers },
+      headers: { origin: new bun.URL(url).origin.replace(/^ws/, 'http'), ...options?.headers },
     } as unknown as string[]);
   }
 };
 
-/** For whoever reads phone.log: every request to a gxserver, when it left and how it ended. */
-const trace = (words: string) => console.error(`${Math.round(performance.timeOrigin + performance.now())} ${words}`);
-const realFetch = g.fetch;
-/** Hears the name of each request in the moment it leaves the phone. */
-export const leaving = new Set<(method: string) => void>();
-g.fetch = async (input: unknown, options?: RequestInit) => {
-  const method = /\/api\/(\w+)/.exec(String(input))?.[1];
-  if (method === undefined) return realFetch(input, options);
-  const from = performance.now();
-  trace(`${method} leaves`);
-  for (const heard of leaving) heard(method);
-  try {
-    const answer: Response = await realFetch(input, options);
-    trace(`${method} answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);
-    return answer;
-  } catch (error) {
-    trace(`${method} failed after ${Math.round(performance.now() - from)} ms: ${error instanceof Error ? error.message.slice(0, 80) : error}`);
-    throw error;
-  }
-};
-
-/** Also there: what moves a message between the chat box and the conversation; `returned` hears of text that came back unsent. */
+/** For whoever reads phone.log: what moves a message between the chat box and the conversation; `returned` hears of text that came back unsent. */
 export function traceChatBox(host: any, returned: (text: string) => void): void {
   const box = host.composer;
   for (const name of ['submitted', 'failed', 'received']) {
@@ -86,6 +67,7 @@ const AppState = {
 };
 export function setAppState(state: 'active' | 'background'): void {
   AppState.currentState = state;
+  timersRun(state === 'active');
   for (const listener of [...stateListeners]) listener(state);
 }
 
@@ -104,7 +86,7 @@ function webView(React: any) {
     React.useEffect(() => {
       if (uri === undefined || !uri.endsWith('.html')) return undefined;
       const tag = nextTag++;
-      const worker = new Worker(new URL('./page.ts', import.meta.url).href, { env: { ...process.env, NETLAB_PAGE: uri } } as WorkerOptions);
+      const worker = new Worker(join(process.env.NETLAB_RENDERER!, 'phone/page.ts'), { env: { ...process.env, NETLAB_PAGE: uri } } as WorkerOptions);
       pages.set(tag, worker);
       worker.onmessage = ({ data }) => {
         if (data === 'loaded') latest.current.onLoadEnd?.({ nativeEvent: { target: tag } });
@@ -257,7 +239,7 @@ export const failures: string[] = [];
 
 /** Loads the stand-ins; the app itself comes with `startApp`. */
 export async function loadApp(): Promise<void> {
-  // React Native only logs these.
+  // The lab's own and bun's; what the app leaves unhandled, Hermes' Promise says (phone/environment.ts).
   process.on('unhandledRejection', (error) => console.error('Unhandled:', error));
   g.require = (name: string) => require(name.startsWith('/') ? name : Bun.resolveSync(name, APP));
   Object.defineProperty(g.navigator, 'product', { value: 'ReactNative', configurable: true });
@@ -266,7 +248,8 @@ export async function loadApp(): Promise<void> {
     name: 'the phone',
     setup(build) {
       build.onLoad({ filter: /\/test\/setup\.ts$/ }, ({ path }) => ({
-        contents: readFileSync(path, 'utf8').replace("require('bun:test')", 'globalThis.__netlabTest').replace('Bun.plugin(', '(() => undefined)('),
+        // Its Promise is Hermes' too, but phone/environment.ts has put one there already, and a second would be a stranger to it.
+        contents: readFileSync(path, 'utf8').replace(/^import '\.\/appPromise';$/m, '').replace("require('bun:test')", 'globalThis.__netlabTest').replace('Bun.plugin(', '(() => undefined)('),
         loader: 'ts',
       }));
       // Metro gives pictures, fonts, sounds and the chat page to the app as numbers.

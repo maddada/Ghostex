@@ -1,6 +1,8 @@
 /** The app's native module: every call goes to the real Kotlin on the JVM (../android) as a line of JSON. */
 import { appendFileSync } from 'node:fs';
 
+import { task } from './environment';
+
 type Line = { id?: number; ok?: unknown; error?: string; code?: string; event?: string; body?: unknown; functions?: { name: string; async: boolean }[] };
 type Listener = (body: any) => void;
 
@@ -63,7 +65,8 @@ export async function prepareNative(): Promise<number[]> {
     [`${settings.java}/bin/java`, '-Xmx384m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-Xshare:auto', '-cp', settings.classPath, 'netlab.HostKt', `${DATA}/android`],
     { stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(`${LOG}.native`) },
   );
-  void readLines(jvm.stdout, received);
+  // Android hands each answer and each event to the script on its own.
+  void readLines(jvm.stdout, (line) => task(() => received(line)));
   await ready;
   write({ lab: 'bridge', socket });
   if (settings.warmUp !== undefined) {

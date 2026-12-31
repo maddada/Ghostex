@@ -1,11 +1,14 @@
 /**
  * The phone's storage on disk, in place of AsyncStorage, the secure store and expo-file-system, so what the app kept is
- * there again after a cold start of the lab's phone. Reads and writes cost this computer's time, not a phone's.
+ * there again after a cold start of the lab's phone. Reads and writes cost this computer's time, not a phone's,
+ * but answer in a later turn, as there.
  */
 import {
   closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
+
+import { answered } from './environment';
 
 const DATA = process.env.NETLAB_DATA!;
 
@@ -45,16 +48,16 @@ const values = new Values('async-storage.json');
 const secrets = new Values('secure-store.json');
 
 export const AsyncStorage = {
-  getItem: async (key: string) => values.get(key),
-  setItem: async (key: string, value: string) => values.set(key, value),
-  removeItem: async (key: string) => values.set(key, null),
-  mergeItem: async (key: string, value: string) =>
-    values.set(key, JSON.stringify({ ...JSON.parse(values.get(key) ?? '{}'), ...JSON.parse(value) })),
-  getAllKeys: async () => values.keys(),
-  multiGet: async (keys: string[]) => keys.map((key) => [key, values.get(key)] as const),
-  multiSet: async (pairs: [string, string][]) => pairs.forEach(([key, value]) => values.set(key, value)),
-  multiRemove: async (keys: string[]) => keys.forEach((key) => values.set(key, null)),
-  clear: async () => values.keys().forEach((key) => values.set(key, null)),
+  getItem: (key: string) => answered(() => values.get(key)),
+  setItem: (key: string, value: string) => answered(() => values.set(key, value)),
+  removeItem: (key: string) => answered(() => values.set(key, null)),
+  mergeItem: (key: string, value: string) =>
+    answered(() => values.set(key, JSON.stringify({ ...JSON.parse(values.get(key) ?? '{}'), ...JSON.parse(value) }))),
+  getAllKeys: () => answered(() => values.keys()),
+  multiGet: (keys: string[]) => answered(() => keys.map((key) => [key, values.get(key)] as const)),
+  multiSet: (pairs: [string, string][]) => answered(() => pairs.forEach(([key, value]) => values.set(key, value))),
+  multiRemove: (keys: string[]) => answered(() => keys.forEach((key) => values.set(key, null))),
+  clear: () => answered(() => values.keys().forEach((key) => values.set(key, null))),
 };
 
 export const SecureStore = {
@@ -65,13 +68,13 @@ export const SecureStore = {
   WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: 4,
   WHEN_UNLOCKED: 5,
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
-  isAvailableAsync: async () => true,
+  isAvailableAsync: () => answered(() => true),
   canUseBiometricAuthentication: () => false,
   getItem: (key: string) => secrets.get(key),
   setItem: (key: string, value: string) => secrets.set(key, value),
-  getItemAsync: async (key: string) => secrets.get(key),
-  setItemAsync: async (key: string, value: string) => secrets.set(key, value),
-  deleteItemAsync: async (key: string) => secrets.set(key, null),
+  getItemAsync: (key: string) => answered(() => secrets.get(key)),
+  setItemAsync: (key: string, value: string) => answered(() => secrets.set(key, value)),
+  deleteItemAsync: (key: string) => answered(() => secrets.set(key, null)),
   /** The native module's own name for `getItem` (src/remote/earlyConnect.ts calls it directly). */
   getValueWithKeySync: (key: string) => secrets.get(key),
 };
@@ -111,8 +114,8 @@ class Entry {
     renameSync(this.path, target);
     this.uri = `file://${target}`;
   }
-  async move(to: Entry): Promise<void> {
-    this.moveSync(to);
+  move(to: Entry): Promise<void> {
+    return answered(() => this.moveSync(to));
   }
   rename(name: string): void {
     this.moveSync(new Entry(dirname(this.path), name));
@@ -182,15 +185,15 @@ export class File extends Entry {
   textSync(): string {
     return readFileSync(this.path, 'utf8');
   }
-  text = async (): Promise<string> => this.textSync();
+  text = (): Promise<string> => answered(() => this.textSync());
   bytesSync(): Uint8Array {
     return new Uint8Array(readFileSync(this.path));
   }
-  bytes = async (): Promise<Uint8Array> => this.bytesSync();
+  bytes = (): Promise<Uint8Array> => answered(() => this.bytesSync());
   base64Sync(): string {
     return readFileSync(this.path, 'base64');
   }
-  base64 = async (): Promise<string> => this.base64Sync();
+  base64 = (): Promise<string> => answered(() => this.base64Sync());
   writeSync(content: string | Uint8Array, options: { append?: boolean; encoding?: string } = {}): void {
     const bytes = typeof content === 'string' && options.encoding === 'base64' ? Buffer.from(content, 'base64') : content;
     writeFileSync(this.path, bytes, { flag: options.append === true ? 'a' : 'w' });
@@ -199,8 +202,8 @@ export class File extends Entry {
   copySync(to: Entry): void {
     copyFileSync(this.path, this.destination(to));
   }
-  async copy(to: Entry): Promise<void> {
-    this.copySync(to);
+  copy(to: Entry): Promise<void> {
+    return answered(() => this.copySync(to));
   }
   open(mode?: string): Handle {
     const descriptor = openSync(this.path, mode === 'r' ? 'r' : existsSync(this.path) ? 'r+' : 'w+');

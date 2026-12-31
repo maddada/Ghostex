@@ -18,6 +18,7 @@ const USAGE = `net-lab: how long the phone app waits on bad networks, measured w
       Runs each case that many times and prints a table. --server: a folder with gxserver, ghostex, zmx and tailcat.
       --app: a phone app other than the checkout's own.
       --sessions 400: a list as long as people's lists get; without it there are three.
+      --capture: the time and length of every packet of each run, never what is in it, beside the phone's logs; keeps the files.
   bun tooling/net-lab/src/main.ts compare <before> <after> [--case …] [--runs 20] [--out <folder>]
       Two result files, or two checkouts, which then run in turns. A checkout is a folder, or <folder>=<server folder>,<phone app folder>.
   bun tooling/net-lab/src/main.ts cases
@@ -29,7 +30,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     checkout: { type: 'string' }, server: { type: 'string' }, app: { type: 'string' }, case: { type: 'string' }, runs: { type: 'string', default: '20' },
-    out: { type: 'string' }, turns: { type: 'string', default: '200' }, sessions: { type: 'string', default: '0' }, keep: { type: 'boolean', default: false }, 'chat-core': { type: 'string' },
+    out: { type: 'string' }, turns: { type: 'string', default: '200' }, sessions: { type: 'string', default: '0' }, keep: { type: 'boolean', default: false }, capture: { type: 'boolean', default: false }, 'chat-core': { type: 'string' },
   },
 });
 
@@ -67,7 +68,7 @@ async function measure({ checkout, server, app: ownApp }: Side, runs: number, ou
   const env = { NETLAB_APP: app, NETLAB_CHAT_CORE: chatCore, NETLAB_RENDERER: LAB, NETLAB_DATA: folder, NETLAB_LOG: join(folder, 'bundle'), NETLAB_NATIVE: '{}' };
   const bundled = spawnSync(process.execPath, [join(LAB, 'phone/bundle.ts'), join(folder, 'bundle')], { env: { ...process.env, ...env }, encoding: 'utf8' });
   if (bundled.status !== 0) fail(`the phone app did not bundle:\n${bundled.stderr.slice(-3000)}`);
-  const setup: Setup = { built, app: { app, bundle: join(folder, 'bundle/app.js'), chatCore, renderer: LAB }, programs, folder: join(folder, 'lab'), turns: Number(values.turns), sessions: Number(values.sessions), keep: values.keep };
+  const setup: Setup = { built, app: { app, scripts: join(folder, 'bundle'), chatCore, renderer: LAB }, programs, folder: join(folder, 'lab'), turns: Number(values.turns), sessions: Number(values.sessions), keep: values.keep || values.capture, capture: values.capture };
   const results: Results = {
     checkout: { name: basename(checkout), commit: commit(checkout), app: commit(app), server: serverName(programs) }, startedAt: new Date().toISOString(), load: loadavg()[0]!, runs: [],
   };

@@ -3,9 +3,13 @@
  * each thing was there. Commands come as lines of JSON on stdin, what happened goes out the same way. Every time is
  * this computer's own clock, also while the app is told that hours have passed.
  */
-import { failures, loadApp, setAppState, startApp, traceChatBox, leaving } from './app';
+import { own as bun } from './environment';
+import './system';
+// The app's surroundings are complete from here on.
+import { failures, loadApp, setAppState, startApp, traceChatBox } from './app';
 import { navigation } from './navigation';
 import { GhostexNative, lab, prepareNative, startNative } from './native';
+import { leaving } from './requests';
 
 const RealDate = Date;
 const clock = () => performance.timeOrigin + performance.now();
@@ -23,11 +27,6 @@ class PhoneDate extends RealDate {
 }
 globalThis.Date = PhoneDate as DateConstructor;
 
-/** React Native calls back with the next picture, 60 times a second; bun draws none. */
-const PICTURE_MS = 1000 / 60;
-globalThis.requestAnimationFrame = (callback) => Number(setTimeout(() => callback(performance.now()), PICTURE_MS - (performance.now() % PICTURE_MS)));
-globalThis.cancelAnimationFrame = (picture) => clearTimeout(picture);
-
 type Chat = { projectId: string; sessionId: string; title: string };
 let app: any;
 let pairing: { privateKey: string; publicKey: string; tailcatClientKey: string } | null = null;
@@ -43,8 +42,13 @@ const machineId = (): string => app.useMachinesStore.getState().machines[0]?.id;
 const inventory = () => app.useInventoryStore.getState().inventoriesByMachineId[machineId()];
 
 let freshTitle: string | null = null;
+/** Why the computer can't be reached, as the list says it. */
+let problem: string | null = null;
 function lookAtList(): void {
   if (app === undefined) return;
+  const why: string | null = inventory()?.lastErrorCode ?? null;
+  if (why !== problem && why !== null) say(`problem:${why}`);
+  problem = why;
   app.useMachinesStore.getState().machines.forEach(({ id }: { id: string }, index: number) => {
     const list = app.useInventoryStore.getState().inventoriesByMachineId[id];
     if (list?.summary != null && !list.fromCache) once(`list.live:${index}`);
@@ -96,7 +100,7 @@ const rowsOf = (text: string): any[] =>
 function lookAtQueue(): void {
   for (const [text, before] of queued) {
     const mine = rowsOf(text);
-    if (mine[0]?.canPause === true && pausing.delete(text)) setTimeout(() => commands.pause!({ text, paused: true }), 0);
+    if (mine[0]?.canPause === true && pausing.delete(text)) bun.setTimeout(() => commands.pause!({ text, paused: true }), 0);
     // Until the computer has answered for it, a row has a name of the phone's own.
     const now = mine.map(({ id, paused, state }) => `${paused === true ? 'paused' : state} ${String(id).startsWith('queueing:') ? 'on the phone' : 'on the computer'}`);
     if (now.join() === before) continue;
@@ -116,9 +120,9 @@ const commands: Record<string, (args: any) => unknown> = {
     // As the app hears it, and only for the first computer: not a dial beside the connection in use, a check, or a dead neighbour.
     app.native.addListener('onConnectionState', ({ machineId: id, state }: { machineId: string; state: string }) => id !== machineId() || state.startsWith('connect') || once('drop.noticed'));
     // The saved list is there before the screen that shows it, and no store changes when that comes.
-    const looking = setInterval(() => {
+    const looking = bun.setInterval(() => {
       lookAtList();
-      if (seen.has('list.painted')) clearInterval(looking);
+      if (seen.has('list.painted')) bun.clearInterval(looking);
     }, 5);
   },
   /** From now on, what counts as fresh: this title in the list, this answer in the open chat. */
@@ -145,11 +149,12 @@ const commands: Record<string, (args: any) => unknown> = {
     say('keys', { sshPublicKey: own.publicKey, tailcatClientKey, deviceKey: await app.deviceKeyPublic() });
   },
   /** What the phone keeps of an approved pairing with Easy Connect (src/machines/sshPairing.ts). */
-  async paired({ deviceId, token, expiresAtMs, addresses }: any) {
+  async paired({ deviceId, token, expiresAtMs, addresses, addressOnly }: any) {
     const id = machineId();
     await app.credentials.setDeviceApiToken(id, token);
     await app.credentials.setDeviceTokenExpiresAt(id, String(expiresAtMs));
     app.useMachinesStore.getState().setMachineDeviceId(id, deviceId);
+    if (addressOnly === true) return;
     await app.saveRegistered((current: object) => ({ ...current, [id]: pairing!.tailcatClientKey }));
     await app.route.saveEasyConnectRoute(id, pairing, () => app.saveEasyConnectAddresses(id, addresses, null));
     app.route.setFallbackChoice(id, 'yes');
@@ -253,10 +258,10 @@ const commands: Record<string, (args: any) => unknown> = {
   picture({ path }: { path: string }) {
     say('picture.tap');
     open!.host.dispatch({ type: 'loadImage', path });
-    const looking = setInterval(() => {
+    const looking = bun.setInterval(() => {
       const image = open?.host.getState().images?.[path];
       if (image?.status !== 'loaded' && image?.status !== 'failed') return;
-      clearInterval(looking);
+      bun.clearInterval(looking);
       if (image.status === 'loaded') say('picture', { bytes: Buffer.from(image.base64Data, 'base64').length });
       else say('picture.failed', { error: image.error, reason: image.reason });
     }, 20);

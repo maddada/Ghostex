@@ -1,17 +1,19 @@
 /** One running lab: the network, the computer, a phone that has used both, and what a case can do with them. */
 import { spawnSync } from 'node:child_process';
 import { cpSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import type { Built } from './build';
+import { LAB } from './build';
 import { Computer, type Session } from './computer';
 import { Network, run } from './network';
 import { Phone, type AppBuild } from './phone';
 
-export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; sessions: number; keep: boolean };
+export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; sessions: number; keep: boolean; capture?: boolean };
 /** Which way the phone reached the computer last, so what its next start tries first. */
 /** `easyConnectNew` is `easyConnect` on a phone that has not been connected long enough to register a second key. */
-export type Route = 'tailscale' | 'easyConnect' | 'easyConnectNew' | 'easyConnectOnly' | 'fourComputers';
+/** `addressOnly`: a computer the phone knows by its address (Tailscale's here), approved, but without Easy Connect. */
+export type Route = 'tailscale' | 'addressOnly' | 'easyConnect' | 'easyConnectNew' | 'easyConnectOnly' | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
@@ -66,7 +68,7 @@ export class Lab {
    * The phone adds the computer over Tailscale and is paired for Easy Connect; answers what it keeps. The app's own pairing
    * screens don't run here, so for the app it is a phone that was paired by an earlier version.
    */
-  private async pairedPhone(name: string): Promise<string> {
+  private async pairedPhone(name: string, addressOnly = false): Promise<string> {
     const first = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, name));
     await first.prepare(this.warmUp());
     first.tell('network', { ...WIFI, up: true });
@@ -74,7 +76,7 @@ export class Lab {
     first.tell('addComputer', { machine: { name: 'Bakery', host: '100.64.0.1', username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
     const paired = await this.pair(first);
     const told = Date.now();
-    first.tell('paired', paired);
+    first.tell('paired', { ...paired, addressOnly });
     await first.event('done', 30, told);
     first.tell('background');
     await Bun.sleep(1000);
@@ -150,6 +152,12 @@ export class Lab {
       await this.tailscaleOnWifi();
       first = await this.pairedPhone('first-use-new');
     }
+    if (route === 'addressOnly') {
+      this.restore();
+      this.tailscale(true);
+      await this.tailscaleOnWifi();
+      first = await this.pairedPhone('first-use-address', true);
+    }
     const phone = only ? await this.pairedOnly() : await this.phone(route, first);
     if (!only) phone.tell('start');
     await this.useOnce(phone, route === 'fourComputers' ? ['Van', 'Shop', 'Mill'] : [], route !== 'easyConnectNew');
@@ -219,6 +227,15 @@ export class Lab {
     return phone;
   }
 
+  /** With `--capture`: the time and length of every packet of this run, beside the phone's logs; Wi-Fi, mobile data, Tailscale and the computer's own ports. */
+  async capture(phone: Phone): Promise<Bun.Subprocess[]> {
+    if (this.setup.capture !== true) return [];
+    const devices = [['phone', 'wlan0'], ['phone', 'cell0'], ['phone', 'tun0'], ['pc', 'tailscale0'], ['pc', 'lo', '22', '58744']] as const;
+    const started = devices.map(([space, ...what]) => this.network.spawn(space, ['python3', '-I', join(LAB, 'computer/capture.py'), ...what], { log: `../${basename(phone.folder)}/packets-${space}-${what[0]}` }));
+    await Bun.sleep(700);
+    return started;
+  }
+
   /** The app is swiped away and opened again: what the phone kept, on its usual network. */
   async reopened(phone: Phone, route: Route): Promise<Phone> {
     await phone.stop();
@@ -247,8 +264,17 @@ export class Lab {
     this.tailscaleIsSlow = true;
   }
 
+  /**
+   * A phone with a kernel before Linux 6.5, as most have: a connection request that was lost goes out again after 1, 3 and
+   * 7 s. This computer's kernel, which is the lab phone's too, repeats it every second at first.
+   */
+  olderPhoneKernel(older: boolean): void {
+    this.network.in('phone', ['sh', '-c', `echo ${older ? 0 : 4} > /proc/sys/net/ipv4/tcp_syn_linear_timeouts`]);
+  }
+
   /** The network as it usually is, after a case that changed it. */
   private restore(): void {
+    this.olderPhoneKernel(false);
     if (this.tailscaleIsSlow) this.network.tailscaleSpeed();
     this.tailscaleIsSlow = false;
     for (const cable of ['wifi', 'cellular', 'home', 'office', 'relay1', 'relay2'] as const) this.network.usual(cable);

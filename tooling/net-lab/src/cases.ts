@@ -118,6 +118,31 @@ const away = (ms: number, dead: boolean, route: Route): Case => ({
   },
 });
 
+/** A computer that is there and must not be used: the person learns why, and from then on the app leaves it alone. */
+const turnedAway = (title: string, route: Route, reason: string, change: (lab: Lab) => Promise<() => Promise<void>>): Case => ({
+  title,
+  route,
+  async run(lab, phone) {
+    const undo = await change(lab);
+    try {
+      phone.tell('start');
+      const { at: from } = await phone.event('app.start', 30);
+      const listSaved = await after(phone, 'list.painted', from);
+      const whyShown = await after(phone, `problem:${reason}`, from, 30);
+      const known = Date.now();
+      await Bun.sleep(20_000);
+      const [dials, connected] = ['dial', 'connected'].map((name) => phone.reports.filter(({ event, at }) => event === name && at > known).length);
+      if (dials! > 0) phone.faults.push(`called the computer ${dials} more times within 20 s ${whyShown === null ? 'without ever saying why it fails' : 'after it had said why'}`);
+      if (connected! > 0) phone.faults.push('connected all the same');
+      const said = [...new Set(phone.reports.filter(({ event }) => event.startsWith('problem:')).map(({ event }) => event.slice(8)))];
+      if (said.join() !== reason) phone.faults.push(`gave as reason: ${said.join(', ') || 'nothing'}`);
+      return { listSaved, whyShown };
+    } finally {
+      await undo();
+    }
+  },
+});
+
 /** Connected with one chat open; then a tap on the other, which this phone never showed before. */
 const otherChat = (title: string, spoil: (lab: Lab, phone: Phone) => unknown, route: Route = 'tailscale', first: (lab: Lab) => void = () => undefined): Case => ({
   title,
@@ -308,6 +333,13 @@ async function queuedWithoutNetwork(lab: Lab, phone: Phone, text: string): Promi
   if (notSent(phone, text) === undefined) throw new Error('the message never said "Not sent"');
 }
 
+/** Case 5 with another time until Tailscale follows: repeats of lost packets come at fixed moments, so one time alone can favour a version. */
+const followsAfter = (ms: number): Case => ({
+  title: `Wi-Fi to mobile data with a chat open, over Tailscale, which follows after ${ms / 1000} s`,
+  route: 'tailscale',
+  run: (lab, phone, sent) => moveToCellular(lab, phone, sent, ms),
+});
+
 /** The network gone for that long, as the phone hears it from Android. */
 async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number> {
   lab.wifi(phone, false);
@@ -441,10 +473,14 @@ function udpLimit(lab: Lab): void {
 
 const cases: Record<string, Case> = {
   '1': { title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart },
+  '1h': { title: 'Cold start, good Wi-Fi, a computer known by its address only, without Easy Connect', route: 'addressOnly', run: coldStart },
   '1w': andStays({ title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart }),
   '2': { title: 'Cold start over Easy Connect', route: 'easyConnect', run: coldStart },
   '2o': { title: 'Cold start, a computer paired through Easy Connect only', route: 'easyConnectOnly', run: coldStart },
   '2k': { title: 'Cold start, a computer paired through Easy Connect only, without a key of its own, after the keep-alive was changed', route: 'easyConnectOnly', kept: sharedKeyAndOtherKeepAlive, run: coldStart },
+  '23a': turnedAway('Cold start, the computer shows another host key than before, without Easy Connect', 'addressOnly', 'hostKeyChanged', (lab) => lab.computer.changeHostKey()),
+  '23b': turnedAway('Cold start, the computer shows another host key than before, on both ways to it', 'tailscale', 'hostKeyChanged', (lab) => lab.computer.changeHostKey()),
+  '23c': turnedAway('Cold start, the computer no longer takes the phone’s SSH key, without Easy Connect', 'addressOnly', 'authFailed', (lab) => lab.computer.refuseKeys()),
   '22a': pausedMessage('A message queued and paused at once, both on their way when the network goes for 20 s', async (lab, phone, text) => {
     // The computer gets both, and the phone does not hear of it.
     lab.answersLost(true);
@@ -482,6 +518,7 @@ const cases: Record<string, Case> = {
   '3': startWith('Cold start, Tailscale on but the computer silent there, Easy Connect works', 'tailscale', (lab) => lab.tailscaleSilent()),
   '4a': away(10_000, true, 'tailscale'),
   '4b': away(10_000, false, 'tailscale'),
+  '4h': { ...away(10_000, true, 'addressOnly'), title: 'Back in front after 10 s, old connection silently dead, without Easy Connect' },
   '4c': away(300_000, true, 'tailscale'),
   '4d': away(300_000, false, 'tailscale'),
   '4e': away(3_600_000, true, 'tailscale'),
@@ -631,7 +668,27 @@ const cases: Record<string, Case> = {
   '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
   '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, still on the relay', route: 'easyConnectOnly', run: moveToCellular },
   '5od': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, with a direct path', route: 'easyConnectOnly', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
+  '5h': { title: 'Wi-Fi to mobile data with a chat open, over Tailscale, without Easy Connect', route: 'addressOnly', run: moveToCellular },
   '5s': { title: 'Wi-Fi to mobile data with a chat open, over Tailscale, which follows after 2 s', route: 'tailscale', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS) },
+  '5f800': followsAfter(800),
+  '5f1200': followsAfter(1200),
+  '5f1500': followsAfter(1500),
+  '5v': {
+    title: 'Wi-Fi to mobile data with a chat open, over Tailscale, on a phone with a kernel before Linux 6.5',
+    route: 'tailscale',
+    run(lab, phone, sent) {
+      lab.olderPhoneKernel(true);
+      return moveToCellular(lab, phone, sent);
+    },
+  },
+  '5sv': {
+    title: 'The same, and Tailscale follows after 2 s',
+    route: 'tailscale',
+    run(lab, phone, sent) {
+      lab.olderPhoneKernel(true);
+      return moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS);
+    },
+  },
   '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
     lab.wifi(phone, false);
     await Bun.sleep(5000);
@@ -794,6 +851,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
   const { route, kept, run } = CASES[name]!;
   let phone = await lab.phone(route, kept && (await lab.keptButChanged(route, kept)));
   const sent: string[] = [];
+  const captures = await lab.capture(phone);
   const before = lab.network.counters();
   let done = false;
   try {
@@ -835,6 +893,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
       messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: returned.length, both: came(returned), notSent: unsent.length, notSentArrived: came(unsent) },
     };
   } finally {
+    for (const one of captures) one.kill();
     await phone.stop();
     await phone.next?.stop();
     await lab.computer.stuck(false);

@@ -105,10 +105,14 @@ async function library(coordinate: string, kind: 'jar' | 'aar'): Promise<string>
   }
   if (wanted === undefined) throw new Error(`net-lab: ${coordinate} is not in Gradle's cache; build the phone app once.`);
   const file = `${name}-${wanted}.${kind}`;
+  // React Native's own library has no plain name there.
+  const names = [file, `${name}-${wanted}-release.${kind}`];
   const folder = await once(`library-${file}`, async (work) => {
     for (const host of ['https://repo1.maven.org/maven2', 'https://dl.google.com/dl/android/maven2']) {
-      const answer = await fetch(`${host}/${group.replaceAll('.', '/')}/${name}/${wanted}/${file}`);
-      if (answer.ok) return void (await Bun.write(join(work, file), answer));
+      for (const one of names) {
+        const answer = await fetch(`${host}/${group.replaceAll('.', '/')}/${name}/${wanted}/${one}`);
+        if (answer.ok) return void (await Bun.write(join(work, file), answer));
+      }
     }
     throw new Error(`net-lab: could not download ${coordinate}`);
   });

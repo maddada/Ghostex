@@ -1,5 +1,5 @@
 /** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -98,6 +98,32 @@ export class Computer {
 
   startSshd(): void {
     this.sshd = this.spawn(['/usr/bin/sshd', '-D', '-e', '-f', '/mnt/lab/sshd_config'], 'sshd');
+  }
+
+  /** The computer shows another host key than the one the phone knows; the answer undoes it. */
+  async changeHostKey(): Promise<() => Promise<void>> {
+    const [key, kept] = ['host_key', 'host_key.kept'].map((name) => join(this.folder, name)) as [string, string];
+    const restart = async () => {
+      this.sshd.kill();
+      await this.sshd.exited;
+      this.startSshd();
+      await this.network.until(() => this.do(['ssh-keyscan', '-T', '1', '127.0.0.1']) !== '', 'sshd', 15);
+    };
+    renameSync(key, kept);
+    run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    await restart();
+    return async () => {
+      renameSync(kept, key);
+      await restart();
+    };
+  }
+
+  /** The computer takes none of the phone's SSH keys any more; the answer undoes it. */
+  async refuseKeys(): Promise<() => Promise<void>> {
+    const file = join(this.folder, 'home/.ssh/authorized_keys');
+    const kept = readFileSync(file, 'utf8');
+    writeFileSync(file, '');
+    return async () => writeFileSync(file, kept);
   }
 
   async startServer(env: Record<string, string> = {}): Promise<void> {

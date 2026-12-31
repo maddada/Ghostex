@@ -6,7 +6,21 @@ import { LAB, type Built } from './build';
 import type { Network } from './network';
 
 export type Report = { event: string; at: number; [more: string]: any };
-export type AppBuild = { app: string; bundle: string; chatCore: string; renderer: string };
+/** `scripts`: what phone/bundle.ts made, the app and all that runs with it. */
+export type AppBuild = { app: string; scripts: string; chatCore: string; renderer: string };
+
+/**
+ * How often Linux has stopped the whole lab until the next tenth of a second, because it had used up its share of the
+ * processor (cgroup `cpu.max`). Such a stop is up to 0.1 s that no phone would have.
+ */
+export function stops(): number {
+  try {
+    const group = readFileSync('/proc/self/cgroup', 'utf8').trim().split('::')[1]!;
+    return Number(/^nr_throttled (\d+)$/m.exec(readFileSync(`/sys/fs/cgroup${group}/cpu.stat`, 'utf8'))?.[1] ?? 0);
+  } catch {
+    return 0;
+  }
+}
 
 export class Phone {
   readonly reports: Report[] = [];
@@ -30,12 +44,12 @@ export class Phone {
     if (data === undefined) mkdirSync(own, { recursive: true });
     else cpSync(data, own, { recursive: true, filter: (path) => !path.endsWith('.sock') });
     const { java, bridge, classPath } = this.built;
-    this.process = Bun.spawn(['ip', 'netns', 'exec', 'phone', process.execPath, join(LAB, 'phone/main.ts')], {
+    this.process = Bun.spawn(['ip', 'netns', 'exec', 'phone', process.execPath, join(this.app.scripts, 'phone.js')], {
       cwd: this.folder,
       env: {
         PATH: process.env.PATH!, HOME: this.folder, LANG: 'C.UTF-8', TZ: 'UTC', ...this.network.trust,
         NETLAB_NATIVE: JSON.stringify({ java, bridge, classPath, warmUp }), NETLAB_DATA: own, NETLAB_LOG: join(this.folder, 'phone'),
-        NETLAB_APP: this.app.app, NETLAB_BUNDLE: this.app.bundle, NETLAB_CHAT_CORE: this.app.chatCore, NETLAB_RENDERER: this.app.renderer,
+        NETLAB_APP: this.app.app, NETLAB_BUNDLE: join(this.app.scripts, 'app.js'), NETLAB_SYSTEM: join(this.app.scripts, 'system.js'), NETLAB_CHAT_CORE: this.app.chatCore, NETLAB_RENDERER: this.app.renderer,
       },
       stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(join(this.folder, 'phone.log')),
     });
@@ -51,8 +65,9 @@ export class Phone {
       rest = lines.pop()!;
       for (const line of lines) {
         if (!line.startsWith('{"event"')) continue;
-        this.reports.push(JSON.parse(line) as Report);
-        appendFileSync(join(this.folder, 'reports.jsonl'), `${line}\n`);
+        const report = { ...(JSON.parse(line) as Report), stops: stops() };
+        this.reports.push(report);
+        appendFileSync(join(this.folder, 'reports.jsonl'), `${JSON.stringify(report)}\n`);
         for (const wake of [...this.waiting]) wake();
       }
     }
