@@ -6,16 +6,17 @@
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::session_chat_terminal_activity::SessionChatBackgroundTask;
+use crate::zmx::RoundProcessList;
 
 /// Maximum bytes read from the tail of a background task's output file for its latest activity.
 const LATEST_ACTIVITY_TAIL_BYTES: u64 = 4096;
@@ -214,7 +215,7 @@ pub(crate) fn agent_pid_for_session(
 ///
 /// CDXC:Coordinators 2026-12-24 WHY:
 /// A Native chat has no terminal footer, so the background marker the idle watch reads (`backgroundWorkDetectedAt`) never exists there, and a thread (G0510) was told twice that its job "looks finished" while the job still waited in a build queue. The transcript alone is not enough: a command moved to the background after its time limit can end without a record (session_chat_claude_background.rs), so the processes decide. Where they can't be read (Windows, a host that does not answer) the transcript's word counts, so a job is only called finished once it is known to have ended.
-fn native_claude_job_runs(session: &Value) -> bool {
+fn native_claude_job_runs(session: &Value, round: Option<&RoundProcessList>) -> bool {
     if !crate::acp::session_is_non_cli(session)
         || crate::presentation::effective_lifecycle_state(session) != "running"
         || !matches!(
@@ -255,7 +256,10 @@ fn native_claude_job_runs(session: &Value) -> bool {
             .unwrap_or_default()
             .to_string(),
     );
-    any_job_runs(&tasks, native_job_outputs(&key, state.as_ref()).as_ref())
+    any_job_runs(
+        &tasks,
+        native_job_outputs(&key, state.as_ref(), &tasks, round).as_ref(),
+    )
 }
 
 /// Whether a job the session's agent keeps in its own list still runs: a Native Claude chat's
@@ -265,7 +269,17 @@ fn native_claude_job_runs(session: &Value) -> bool {
 /// CDXC:Coordinators 2026-12-26 WHY:
 /// Codex records a background command's end only when it hears of it, so the command also has to be found among the session's processes; where those can't be read its record counts, as for Claude.
 pub(crate) fn agent_job_runs(session: &Value) -> bool {
-    if native_claude_job_runs(session) {
+    job_runs(session, None)
+}
+
+/// [`agent_job_runs`] for a round that asks about many sessions one after the other: they share
+/// `round`'s process list.
+pub(crate) fn agent_job_runs_in_round(session: &Value, round: &RoundProcessList) -> bool {
+    job_runs(session, Some(round))
+}
+
+fn job_runs(session: &Value, round: Option<&RoundProcessList>) -> bool {
+    if native_claude_job_runs(session, round) {
         return true;
     }
     if crate::presentation::effective_lifecycle_state(session) != "running"
@@ -313,7 +327,12 @@ fn open_outputs_cache() -> &'static OpenOutputsCache {
 /// The task outputs held open below a Native chat's running Claude, from its host's `state`,
 /// reusing the 5-second per-session cache shared with `open_task_outputs` (invalidated if
 /// `childPid` changes).
-fn native_job_outputs(key: &SessionKey, state: Option<&Value>) -> Option<HashMap<String, PathBuf>> {
+fn native_job_outputs(
+    key: &SessionKey,
+    state: Option<&Value>,
+    tasks: &[SessionChatBackgroundTask],
+    round: Option<&RoundProcessList>,
+) -> Option<HashMap<String, PathBuf>> {
     if cfg!(not(unix)) {
         return None;
     }
@@ -329,7 +348,10 @@ fn native_job_outputs(key: &SessionKey, state: Option<&Value>) -> Option<HashMap
             return Some(paths);
         }
     }
-    let paths = find_task_output_paths(pid);
+    let paths = match round {
+        Some(round) => find_task_output_paths_in_round(key, pid, tasks, round),
+        None => find_task_output_paths(pid),
+    };
     remember_task_folders(key, &paths);
     if let Ok(mut cache) = cache.lock() {
         cache.retain(|_, (read_at, _, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
@@ -345,7 +367,19 @@ fn is_task_output(path: &Path, task_id: &str) -> bool {
 /// Maps each Claude task id currently held open by a descendant of `agent_pid` to its output file.
 #[cfg(unix)]
 fn find_task_output_paths(agent_pid: i64) -> HashMap<String, PathBuf> {
-    let tree = super::background_stop::ProcessTree::read(&[agent_pid]);
+    task_output_paths_below(
+        &super::background_stop::ProcessTree::read(&[agent_pid]),
+        agent_pid,
+    )
+}
+
+/// The files are read from each process as it is now, so a command that ended since the list was
+/// made is not found.
+#[cfg(unix)]
+fn task_output_paths_below(
+    tree: &super::background_stop::ProcessTree,
+    agent_pid: i64,
+) -> HashMap<String, PathBuf> {
     let mut paths = HashMap::new();
     for pid in tree.below(agent_pid, |_, _| true) {
         for path in crate::zmx::process_open_file_paths(pid) {
@@ -359,6 +393,60 @@ fn find_task_output_paths(agent_pid: i64) -> HashMap<String, PathBuf> {
 
 #[cfg(not(unix))]
 fn find_task_output_paths(_agent_pid: i64) -> HashMap<String, PathBuf> {
+    HashMap::new()
+}
+
+/// `find_task_output_paths` with the process list `round` shares.
+///
+/// A chat lists its commands before its processes are read, so a command that started after the
+/// round's list was made is listed but not in it, and would count as ended. So a listed command
+/// that is missing has the list read again, once: a list newer than the chat's word is believed,
+/// and the commands it lacks are remembered as ended (some end without a record and stay listed).
+#[cfg(unix)]
+fn find_task_output_paths_in_round(
+    key: &SessionKey,
+    agent_pid: i64,
+    tasks: &[SessionChatBackgroundTask],
+    round: &RoundProcessList,
+) -> HashMap<String, PathBuf> {
+    static ENDED: LazyLock<Mutex<HashMap<SessionKey, HashSet<String>>>> =
+        LazyLock::new(Mutex::default);
+    let look = |again: bool| {
+        let (rows, own) = round.tree_rows_below(agent_pid, again);
+        let tree = super::background_stop::ProcessTree::from_rows(rows);
+        let paths = task_output_paths_below(&tree, agent_pid);
+        let missing: HashSet<String> = tasks
+            .iter()
+            .filter(|task| task.kind != "monitor" && !paths.contains_key(&task.id))
+            .map(|task| task.id.clone())
+            .collect();
+        (paths, missing, own)
+    };
+    let ended = || ENDED.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut paths, mut missing, own) = look(false);
+    let known = ended().get(key).cloned().unwrap_or_default();
+    if !own && !missing.is_subset(&known) {
+        (paths, missing, _) = look(true);
+    }
+    let mut ended = ended();
+    if missing.is_empty() {
+        ended.remove(key);
+    } else {
+        if ended.len() >= TASK_FOLDER_SESSIONS && !ended.contains_key(key) {
+            ended.clear();
+        }
+        ended.insert(key.clone(), missing);
+    }
+    paths
+}
+
+#[cfg(not(unix))]
+fn find_task_output_paths_in_round(
+    _key: &SessionKey,
+    _agent_pid: i64,
+    _tasks: &[SessionChatBackgroundTask],
+    _round: &RoundProcessList,
+) -> HashMap<String, PathBuf> {
     HashMap::new()
 }
 
@@ -551,5 +639,60 @@ mod native_job_tests {
             ..task("mwatch1")
         };
         assert!(any_job_runs(&[watch], Some(&HashMap::new())));
+    }
+
+    /// The chats of one round share one process list, and what they say is as new as with a list
+    /// for each: a command that ended is gone, one that just started is there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_round_reads_the_process_list_once_and_still_sees_what_changed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let tasks = folder.path().join("tasks");
+        std::fs::create_dir(&tasks).expect("tasks");
+        let start = |id: &str| {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .stdout(File::create(tasks.join(format!("{id}.output"))).expect("output"))
+                .spawn()
+                .expect("job")
+        };
+        let own = i64::from(std::process::id());
+        let chat = |name: &str| ("round-test".to_string(), name.to_string());
+        let (mut first, mut second) = (start("bround1"), start("bround2"));
+        let listed = [task("bround1"), task("bround2")];
+        let round = RoundProcessList::default();
+        for name in ["a", "b", "c"] {
+            let found = find_task_output_paths_in_round(&chat(name), own, &listed, &round);
+            assert!(found.contains_key("bround1") && found.contains_key("bround2"));
+        }
+        assert_eq!(round.reads.get(), 1);
+
+        // Ended after the list was made: gone at once, and only the first look reads again.
+        first.kill().expect("kill");
+        first.wait().expect("wait");
+        for _ in 0..3 {
+            let found = find_task_output_paths_in_round(&chat("a"), own, &listed, &round);
+            assert!(!found.contains_key("bround1") && found.contains_key("bround2"));
+        }
+        assert_eq!(round.reads.get(), 2);
+
+        // Started after the list was made: found, not taken for ended.
+        let mut third = start("bround3");
+        let listed = [task("bround1"), task("bround2"), task("bround3")];
+        let found = find_task_output_paths_in_round(&chat("a"), own, &listed, &round);
+        assert!(found.contains_key("bround3"));
+        assert_eq!(round.reads.get(), 3);
+
+        // The next round makes its own list, and what is known to have ended costs none.
+        let next = RoundProcessList::default();
+        for _ in 0..2 {
+            let found = find_task_output_paths_in_round(&chat("a"), own, &listed, &next);
+            assert!(!found.contains_key("bround1") && found.contains_key("bround3"));
+        }
+        assert_eq!(next.reads.get(), 1);
+        for job in [&mut second, &mut third] {
+            job.kill().expect("kill");
+            job.wait().expect("wait");
+        }
     }
 }

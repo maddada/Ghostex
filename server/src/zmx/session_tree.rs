@@ -107,6 +107,54 @@ pub(crate) fn process_tree_rows_below(roots: &[i64]) -> Vec<ProcessRow> {
     return platform::process_tree_rows_fresh(roots);
 }
 
+/// One process list for a round that looks at many sessions one after the other. Make a new one for
+/// every round: a list kept longer would show commands that ended, or miss ones that started.
+///
+/// CDXC:ServerDaemon 2026-12-31 WHY:
+/// On Linux every tree read takes the whole `/proc` table. The five-second background round asked
+/// for one tree per Native Claude chat with a background command, so with 22 such chats and 1,500
+/// processes it read the table about 20 times in a row, a tenth of a core all day. macOS asks the
+/// system for the tree itself, so there each read stays its own; Windows reads no open files here.
+#[derive(Default)]
+pub(crate) struct RoundProcessList {
+    #[cfg(target_os = "linux")]
+    list: std::cell::RefCell<Option<std::sync::Arc<crate::proc_snapshot_linux::ProcSnapshot>>>,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) reads: std::cell::Cell<usize>,
+}
+
+#[cfg(unix)]
+impl RoundProcessList {
+    /// Every process at or below `root`, and whether the list was read for this call. `again`
+    /// reads a new list, which the rest of the round uses too; a `root` that is missing from the
+    /// list does the same.
+    pub(crate) fn tree_rows_below(&self, root: i64, again: bool) -> (Vec<ProcessRow>, bool) {
+        #[cfg(target_os = "linux")]
+        {
+            let known = self.list.borrow().clone().filter(|list| {
+                !again && u32::try_from(root).is_ok_and(|root| list.entries().contains_key(&root))
+            });
+            if let Some(list) = known {
+                return (platform::walk_rows(&list, &[root]), false);
+            }
+            #[cfg(test)]
+            self.reads.set(self.reads.get() + 1);
+            let list = crate::proc_snapshot_linux::snapshot_fresh();
+            let rows = list
+                .as_deref()
+                .map(|list| platform::walk_rows(list, &[root]))
+                .unwrap_or_default();
+            *self.list.borrow_mut() = list;
+            (rows, true)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = again;
+            (process_tree_rows_below(&[root]), true)
+        }
+    }
+}
+
 /// The most rows `process_tree_rows_below` gives: a reply this long may have been cut short, so a
 /// caller that must not miss a process cannot take it as the whole tree.
 #[cfg(unix)]
@@ -316,7 +364,7 @@ mod platform {
         walk_rows(&snapshot, root_pids)
     }
 
-    fn walk_rows(snapshot: &ProcSnapshot, root_pids: &[i64]) -> Vec<ProcessRow> {
+    pub(super) fn walk_rows(snapshot: &ProcSnapshot, root_pids: &[i64]) -> Vec<ProcessRow> {
         walk(snapshot, root_pids)
             .into_iter()
             .map(|process| {
