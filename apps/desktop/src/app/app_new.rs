@@ -414,8 +414,6 @@ impl GhostexGpuiApp {
                 pending_session_chat_composer_insert: HashMap::new(),
                 session_chat_openings: HashMap::new(),
                 pending_session_chat_typed_keys: HashMap::new(),
-                pending_terminal_wake_input:
-                    crate::app::terminal_input::PendingTerminalInputQueue::new(),
                 storybook_annotation_bridges: Vec::new(),
                 pending_session_terminal_composer_insert: HashMap::new(),
                 pending_session_chat_draft_handoffs: HashSet::new(),

@@ -21,7 +21,6 @@ use crate::app::helpers::*;
 use crate::app::model::GpuiPreferredAgentInterface;
 use crate::app::native_chat::edit_shortcuts::typed_text;
 use crate::app::row_open::RowOpen;
-use crate::app::terminal_input::{PendingTerminalInput, should_buffer_terminal_key_down};
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
 use crate::app::voice_agent::typing::typing_in_page;
 
@@ -46,8 +45,6 @@ pub(super) struct Picked {
     of_row: bool,
     /// What was typed for the chat until now.
     typed: String,
-    /// What was typed or pasted for a waiting terminal pane until it takes its place.
-    terminal_input: Vec<PendingTerminalInput>,
 }
 
 impl GhostexGpuiApp {
@@ -72,7 +69,6 @@ impl GhostexGpuiApp {
             closed: false,
             of_row: false,
             typed: String::new(),
-            terminal_input: Vec::new(),
         });
         start(self, cx);
         let Some(picked) = self.picked_in(pane) else {
@@ -220,67 +216,18 @@ impl GhostexGpuiApp {
     }
 
     /// The pane that waits for `session`, whose place it takes now, with what was typed there.
-    pub(super) fn island_gives_place(
-        &mut self,
-        session: &SessionKey,
-    ) -> Option<(ContentId, Vec<PendingTerminalInput>)> {
+    pub(super) fn island_gives_place(&mut self, session: &SessionKey) -> Option<ContentId> {
         let picked = &mut self.islands.picked;
         let at = picked
             .iter()
             .position(|picked| picked.row.as_ref() == Some(session))?;
-        let Picked {
-            pane,
-            typed,
-            terminal_input,
-            ..
-        } = picked.remove(at);
-        let terminal_input = if self.failed_start(session).is_some() {
+        let Picked { pane, typed, .. } = picked.remove(at);
+        if self.failed_start(session).is_some() {
             self.failed_start_has_typed(session, typed);
-            Vec::new()
         } else {
             self.box_opens_with(session, &typed);
-            terminal_input
-        };
-        self.islands
-            .contents
-            .view(pane)
-            .map(|_| (pane, terminal_input))
-    }
-
-    /// The focused pane if it is waiting for a newly requested terminal.
-    pub(crate) fn focused_waiting_island_terminal_pane(&self) -> Option<ContentId> {
-        if !self.islands_on() || self.islands_covered() {
-            return None;
         }
-        let focused = self.islands.focused?;
-        self.islands
-            .picked
-            .iter()
-            .find(|picked| picked.pane == focused && picked.terminal)
-            .map(|picked| picked.pane)
-    }
-
-    /// Buffers pasted text into a waiting terminal pane if it is still waiting.
-    pub(crate) fn buffer_waiting_island_terminal_paste(
-        &mut self,
-        pane: ContentId,
-        text: String,
-    ) -> bool {
-        if text.is_empty() {
-            return false;
-        }
-        let Some(picked) = self
-            .islands
-            .picked
-            .iter_mut()
-            .find(|picked| picked.pane == pane && picked.terminal)
-        else {
-            return false;
-        };
-        picked
-            .terminal_input
-            .push(PendingTerminalInput::Paste(text));
-        true
+        self.islands.contents.view(pane).map(|_| pane)
     }
 
     /// Whether something was typed for the chat that `row` stands for.
@@ -303,26 +250,17 @@ impl GhostexGpuiApp {
             || keys.is_some_and(|keys| self.pending_session_chat_typed_keys.contains_key(&keys))
     }
 
-    /// Keeps what is typed in a pane that waits for a chat or terminal. Whether it is one.
+    /// Keeps what is typed in a pane that waits for a chat. Whether it is one.
     ///
     /// CDXC:Islands 2026-12-28 WHY:
     /// The pane looks like the chat that comes, so people start to write at once, and there is no message box yet to take it.
-    pub(super) fn island_types_ahead(&mut self, event: &KeyDownEvent, caps_lock: bool) -> bool {
+    pub(super) fn island_types_ahead(&mut self, event: &KeyDownEvent) -> bool {
         let focused = self.islands.focused;
         let mut picked = self.islands.picked.iter_mut();
-        let Some(picked) = picked.find(|picked| Some(picked.pane) == focused) else {
+        let picked = picked.find(|picked| Some(picked.pane) == focused && !picked.terminal);
+        let Some(picked) = picked else {
             return false;
         };
-        if picked.terminal {
-            if !should_buffer_terminal_key_down(event, true) {
-                return false;
-            }
-            picked.terminal_input.push(PendingTerminalInput::KeyDown {
-                event: event.clone(),
-                caps_lock,
-            });
-            return true;
-        }
         let keystroke = &event.keystroke;
         let keys = keystroke.modifiers;
         // AltGr comes as Ctrl and Alt on Windows: with it a German keyboard types its @.
@@ -343,13 +281,14 @@ impl GhostexGpuiApp {
     }
 
     /// The same for a key pressed where the keyboard is about to leave: while the pane in front
-    /// waits for a chat or terminal it gets no other plain key either.
-    pub(super) fn island_takes_key(&mut self, event: &KeyDownEvent, caps_lock: bool) -> bool {
+    /// waits for a chat it gets no other plain key either.
+    pub(super) fn island_takes_key(&mut self, event: &KeyDownEvent) -> bool {
         let keys = event.keystroke.modifiers;
         let plain = !keys.control && !keys.alt && !keys.platform;
         let mut picked = self.islands.picked.iter();
-        let waits = picked.any(|picked| Some(picked.pane) == self.islands.focused);
-        self.island_types_ahead(event, caps_lock) || (plain && waits)
+        let waits =
+            picked.any(|picked| Some(picked.pane) == self.islands.focused && !picked.terminal);
+        self.island_types_ahead(event) || (plain && waits)
     }
 
     /// Whether the user is on the pane that waits for `session`, and their keys go there: not while
@@ -394,17 +333,11 @@ impl GhostexGpuiApp {
             self.islands_pick_ended(Some(session), cx);
             return false;
         };
-        let Some((pane, terminal_input)) = self.island_gives_place(session) else {
+        let Some(pane) = self.island_gives_place(session) else {
             return false;
         };
         self.gx_store_note_created_attach(session);
         let content = self.island_opened(session.clone(), kind);
-        if kind == ContentKind::Terminal && !terminal_input.is_empty() {
-            self.pending_terminal_wake_input.push_items(
-                GpuiEngineTerminalEventTarget::Agents(shell_id(content.id)),
-                terminal_input,
-            );
-        }
         if kind == ContentKind::Chat && !is_pending_session_id(&session.session_id) {
             self.request_session_chat_launch_draft(shell_id(content.id), cx);
         }
@@ -461,7 +394,6 @@ impl GhostexGpuiApp {
             closed: false,
             of_row: true,
             typed: String::new(),
-            terminal_input: Vec::new(),
         });
         if !has_row {
             self.end_pick_without_row(content.id, cx);

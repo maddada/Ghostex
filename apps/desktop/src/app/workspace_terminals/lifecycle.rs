@@ -305,12 +305,6 @@ impl GhostexGpuiApp {
             return;
         };
         if !ok {
-            if request.action == GpuiLocalWorkspaceLifecycleAction::Wake {
-                self.pending_terminal_wake_input
-                    .discard(GpuiEngineTerminalEventTarget::Agents(
-                        request.shell_session_id,
-                    ));
-            }
             return;
         }
         self.apply_local_workspace_terminal_lifecycle_result(request, cx);
@@ -407,15 +401,6 @@ impl GhostexGpuiApp {
         };
         if !changed {
             return false;
-        }
-        if matches!(
-            request.action,
-            GpuiLocalWorkspaceLifecycleAction::Close | GpuiLocalWorkspaceLifecycleAction::Sleep
-        ) {
-            self.pending_terminal_wake_input
-                .discard(GpuiEngineTerminalEventTarget::Agents(
-                    request.shell_session_id,
-                ));
         }
         if request.action == GpuiLocalWorkspaceLifecycleAction::Close {
             self.forget_local_workspace_mappings_for_shell_session(request.shell_session_id, cx);

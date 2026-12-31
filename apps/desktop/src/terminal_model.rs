@@ -50,8 +50,6 @@ use std::{
     thread,
     time::Duration,
 };
-#[cfg(any(windows, test))]
-use std::{sync::Condvar, time::Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -62,6 +60,9 @@ use child_lifecycle::TerminalChild;
 mod viewer_detach;
 pub(crate) use viewer_detach::ViewerDetachPreparation;
 use viewer_detach::{ViewerDetachParser, ViewerDetachState};
+#[path = "terminal_model/pty_writer.rs"]
+mod pty_writer;
+use pty_writer::PtyWriteRequest;
 #[path = "terminal_model/working_directory.rs"]
 mod working_directory;
 pub(crate) use working_directory::{
@@ -91,10 +92,6 @@ const CLIPBOARD_WRITE_QUEUE_LIMIT: usize = 16;
 
 /// PTY read buffer size per read call.
 const PTY_READ_BUFFER_LEN: usize = 64 * 1024;
-
-struct PtyWriteRequest {
-    bytes: Vec<u8>,
-}
 
 pub type Rgb = ffi::GhosttyColorRgb;
 
@@ -456,38 +453,22 @@ impl TerminalModel {
                 .ok()
             });
         #[cfg(windows)]
-        let wmx_attach_ready = zmx_control
-            .as_ref()
-            .map(zmx_control::ZmxControl::ready_signal);
+        let client_reads = zmx_control.as_ref().map(zmx_control::ZmxControl::connected);
+        #[cfg(not(windows))]
+        let client_reads = None;
         let writer_pending_input = Arc::clone(&pending_input);
         let writer_events = Arc::clone(&events);
         thread::Builder::new()
             .name("ghostex-terminal-pty-write".into())
             .spawn(move || {
-                #[cfg(windows)]
-                let mut waited_for_wmx_attach = wmx_attach_ready.is_none();
-                while let Ok(Some(request)) = write_rx.recv() {
-                    // CDXC:Zmx 2026-12-30 WHY:
-                    // On Windows, a local wmx viewer starts PowerShell first and only later invokes
-                    // `wmx attach` (which enables ENABLE_VIRTUAL_TERMINAL_INPUT and connects its
-                    // control pipe). Early keystrokes written into ConPTY before `wmx attach` runs
-                    // can be lost or mangled while PowerShell initializes in cooked console mode.
-                    // Wait once for the control pipe to connect (bounded fallback) before writing
-                    // the first PTY bytes; subsequent writes flow straight through.
-                    #[cfg(windows)]
-                    if !waited_for_wmx_attach {
-                        waited_for_wmx_attach = true;
-                        if let Some(ready) = &wmx_attach_ready {
-                            wait_for_ready_signal(ready, WMX_ATTACH_INPUT_READY_TIMEOUT);
-                        }
-                    }
-                    if pty_writer.write_all(&request.bytes).is_ok() {
+                pty_writer::write_requests(&write_rx, client_reads, |bytes| {
+                    if pty_writer.write_all(bytes).is_ok() {
                         let _ = pty_writer.flush();
                     }
                     if writer_pending_input.fetch_sub(1, Ordering::AcqRel) == 1 {
                         writer_events(TerminalEvent::InputDrained);
                     }
-                }
+                });
             })?;
 
         let mut vt = VtTerminal::new(config.cols, config.rows, config.max_scrollback)?;
@@ -520,6 +501,7 @@ impl TerminalModel {
                     if reply_tx
                         .send(Some(PtyWriteRequest {
                             bytes: bytes.to_vec(),
+                            reply: true,
                         }))
                         .is_err()
                     {
@@ -739,7 +721,14 @@ impl TerminalModel {
             return ViewerDetachPreparation::Pending;
         }
         self.pending_input.fetch_add(1, Ordering::AcqRel);
-        if self.write_tx.send(Some(PtyWriteRequest { bytes })).is_err() {
+        if self
+            .write_tx
+            .send(Some(PtyWriteRequest {
+                bytes,
+                reply: false,
+            }))
+            .is_err()
+        {
             self.pending_input.fetch_sub(1, Ordering::AcqRel);
             detach.nonce = None;
             detach.retiring = false;
@@ -824,6 +813,7 @@ impl TerminalModel {
         }
         self.queue_input(PtyWriteRequest {
             bytes: bytes.to_vec(),
+            reply: false,
         })
     }
 
@@ -946,7 +936,10 @@ impl TerminalModel {
         let bracketed = self.mode_active(ffi::GHOSTTY_MODE_BRACKETED_PASTE);
         let bytes = ghostty_vt::encode_paste(text, bracketed)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        self.queue_input(PtyWriteRequest { bytes })
+        self.queue_input(PtyWriteRequest {
+            bytes,
+            reply: false,
+        })
     }
 
     /// Report a focus change to the PTY when focus reporting (mode 1004) is
@@ -1430,56 +1423,6 @@ fn scroll_terminal_delta(terminal: &mut ghostty_vt::VtTerminal, mut delta: i128)
         let step = delta.clamp(-(isize::MAX as i128), isize::MAX as i128) as isize;
         terminal.scroll_viewport(VtScrollViewport::Delta(step));
         delta -= step as i128;
-    }
-}
-
-/// Bounded fallback wait for `wmx attach` to open its control pipe on Windows before writing the
-/// first PTY input bytes (normal connect takes <1 s once PowerShell starts `wmx attach`).
-#[cfg(windows)]
-const WMX_ATTACH_INPUT_READY_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[cfg(any(windows, test))]
-fn wait_for_ready_signal(ready: &(Mutex<bool>, Condvar), timeout: Duration) -> bool {
-    let (lock, condvar) = ready;
-    let deadline = Instant::now() + timeout;
-    let mut is_ready = lock.lock().unwrap_or_else(|e| e.into_inner());
-    while !*is_ready {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return false;
-        };
-        if remaining.is_zero() {
-            return false;
-        }
-        let (guard, result) = condvar
-            .wait_timeout(is_ready, remaining)
-            .unwrap_or_else(|e| e.into_inner());
-        is_ready = guard;
-        if result.timed_out() && !*is_ready {
-            return false;
-        }
-    }
-    true
-}
-
-#[cfg(test)]
-mod ready_signal_tests {
-    use super::*;
-
-    #[test]
-    fn ready_signal_wakes_immediately_when_signaled_and_times_out_when_unready() {
-        let signal = Arc::new((Mutex::new(false), Condvar::new()));
-        assert!(!wait_for_ready_signal(&signal, Duration::from_millis(15)));
-
-        let waiter = Arc::clone(&signal);
-        let handle = thread::spawn(move || wait_for_ready_signal(&waiter, Duration::from_secs(2)));
-        thread::sleep(Duration::from_millis(15));
-        {
-            let (lock, condvar) = &*signal;
-            *lock.lock().unwrap() = true;
-            condvar.notify_all();
-        }
-        assert!(handle.join().unwrap());
-        assert!(wait_for_ready_signal(&signal, Duration::from_millis(1)));
     }
 }
 

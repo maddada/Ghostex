@@ -62,7 +62,7 @@ pub(crate) enum ShellKeyboardOwner {
         session_id: Option<TerminalSessionId>,
     },
     /// A running or mounting terminal whose surface does not exist yet; the handoff waits for it.
-    TerminalMounting(GpuiEngineTerminalEventTarget),
+    TerminalMounting,
     ChatComposer(TerminalSessionId),
     /// The card of a chat or terminal that did not start (start_failure_panes.rs).
     StartFailure(gpui::FocusHandle),

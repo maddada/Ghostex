@@ -8,11 +8,7 @@
 
 mod close_confirm;
 mod paste_and_shortcuts;
-mod pending_wake_input;
 mod preedit_and_text_send;
 mod text_input_handoff;
 
 pub(crate) use paste_and_shortcuts::TerminalPasteFailure;
-pub(crate) use pending_wake_input::{
-    PendingTerminalInput, PendingTerminalInputQueue, should_buffer_terminal_key_down,
-};

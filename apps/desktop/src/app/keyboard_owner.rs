@@ -71,19 +71,6 @@ impl GhostexGpuiApp {
         self.pending_keyboard_handoff_over_dialog = self.dialog_open();
         self.pending_session_chat_typed_keys
             .retain(|session_id, _| request.session_id == Some(*session_id));
-        let keep_terminal = match self.shell_keyboard_owner() {
-            ShellKeyboardOwner::TerminalMounting(target)
-            | ShellKeyboardOwner::EngineTerminal { target, .. } => Some(target),
-            _ => request
-                .session_id
-                .map(GpuiEngineTerminalEventTarget::Agents)
-                .or_else(|| {
-                    request
-                        .command_session_id
-                        .map(GpuiEngineTerminalEventTarget::Command)
-                }),
-        };
-        self.pending_terminal_wake_input.retain_only(keep_terminal);
     }
 
     /// Ask for the keyboard to follow the current shell focus. The occupant is resolved when the handoff runs, not now, so a pane that is still mounting or a chat page that is still loading is waited for rather than skipped.
@@ -292,9 +279,7 @@ impl GhostexGpuiApp {
                         session_id: None,
                     };
                 }
-                ShellKeyboardOwner::TerminalMounting(GpuiEngineTerminalEventTarget::Command(
-                    slot_id.session_id,
-                ))
+                ShellKeyboardOwner::TerminalMounting
             }
             ShellFocusTarget::BrowserPane(pane_id) => {
                 if self.active_mode == TitlebarMode::Browser
@@ -377,9 +362,7 @@ impl GhostexGpuiApp {
         match session.presentation_state {
             TerminalSessionPresentationState::Running => {}
             TerminalSessionPresentationState::Mounting => {
-                return ShellKeyboardOwner::TerminalMounting(
-                    GpuiEngineTerminalEventTarget::Agents(session_id),
-                );
+                return ShellKeyboardOwner::TerminalMounting;
             }
             TerminalSessionPresentationState::Sleeping
             | TerminalSessionPresentationState::StartupFailed
@@ -399,7 +382,7 @@ impl GhostexGpuiApp {
                 session_id: Some(session_id),
             };
         }
-        ShellKeyboardOwner::TerminalMounting(GpuiEngineTerminalEventTarget::Agents(session_id))
+        ShellKeyboardOwner::TerminalMounting
     }
 
     /// Whether a GPUI text field of the main window's own chrome holds the keyboard.
@@ -553,15 +536,16 @@ impl GhostexGpuiApp {
                     return;
                 }
                 self.focus_gpui_engine_terminal_view(target, &view, window, cx);
-                self.flush_pending_terminal_wake_input(target, cx);
                 if let Some(session_id) = session_id {
                     self.deliver_pending_session_terminal_composer_insert(session_id, cx);
                 }
             }
-            // Another pane or island may still have the keyboard, in sight; park focus on the root
-            // so early keys are buffered for the waking terminal instead of leaking there.
-            ShellKeyboardOwner::TerminalMounting(_) => {
+            // Another island may still have the keyboard, in sight.
+            ShellKeyboardOwner::TerminalMounting if self.islands_on() => {
                 self.park_keyboard_on_root_for_loading_chat(window, cx);
+            }
+            ShellKeyboardOwner::TerminalMounting => {
+                self.hold_unfocused_keyboard_on_root(window, cx);
             }
             ShellKeyboardOwner::ChatComposer(session_id) => {
                 if self.claude_cloud_chat_page_expected(session_id) {
