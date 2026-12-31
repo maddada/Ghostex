@@ -321,6 +321,9 @@ pub(crate) fn attention_state_with_local_lookups(
 /// unlike the published `pendingQuestionCount`), an approval, a stored chat prompt or a waiting
 /// connector card. Push notifications keep the committed feed row's kind instead.
 pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> bool {
+    if crate::autopilot::never_asks(session) {
+        return false;
+    }
     crate::session_chat_async_questions::pending_question_count(session)
         + crate::session_chat_open_questions::open_question_count(session)
         + crate::session_needs_you::open_count(session)
@@ -332,6 +335,9 @@ pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> boo
 }
 
 pub(crate) fn should_include_presentation_session(session: &Value) -> bool {
+    if crate::session_delete::is_deleted_session(session) {
+        return false;
+    }
     is_active(session)
         || session.get("isPinned").and_then(Value::as_bool) == Some(true)
         || session.get("isParked").and_then(Value::as_bool) == Some(true)

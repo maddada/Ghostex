@@ -127,6 +127,7 @@ impl GpuiFeedbackModalWindow {
              posted publicly on the Ghostex GitHub."
         };
         let mut content = vec![modal_header(&p, "Send Bug / Feedback", Some(subtitle))];
+        content.extend(self.render_kept_reports(cx));
         content.extend(self.render_newer_version(cx));
         content.extend([github, message, agent]);
         content
@@ -373,6 +374,28 @@ impl GpuiFeedbackModalWindow {
                     cx,
                 ),
             ],
+            FeedbackStep::Waiting { .. } => vec![
+                modal_action_button(
+                    &p,
+                    "feedback-cancel-sending",
+                    "Cancel Sending",
+                    None,
+                    ModalButtonTone::Neutral,
+                    self.busy,
+                    |this, window, cx| this.cancel_sending(window, cx),
+                    cx,
+                ),
+                modal_action_button(
+                    &p,
+                    "feedback-waiting-done",
+                    "Done",
+                    None,
+                    ModalButtonTone::Primary,
+                    false,
+                    |this, window, cx| this.close(window, cx),
+                    cx,
+                ),
+            ],
             FeedbackStep::Sent { .. } => vec![
                 modal_action_button(
                     &p,
@@ -414,6 +437,7 @@ impl Render for GpuiFeedbackModalWindow {
             }
             FeedbackStep::Review => self.render_review(window, cx),
             FeedbackStep::Sent { number, url } => self.render_sent(*number, url),
+            FeedbackStep::Waiting { message, .. } => self.render_waiting(message),
         };
         let footer = self.render_footer(cx);
         let menu = self.render_agent_menu(window, cx);

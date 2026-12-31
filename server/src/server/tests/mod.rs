@@ -19,6 +19,7 @@ mod coordinator_import_questions;
 mod coordinator_main_merge_import;
 mod coordinator_panel_switches;
 mod coordinator_v2_handoff;
+mod delete_chat;
 mod draft_worktree_routes;
 mod easy_connect_addresses_routes;
 mod event_streams;

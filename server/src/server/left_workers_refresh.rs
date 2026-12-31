@@ -35,6 +35,7 @@ fn place_of(repository: &DomainRepository<'_>, key: &SessionKey) -> Place {
     let open = matches!(
         repository.get_shared_session(&key.0, &key.1),
         Ok(Some(session)) if effective_lifecycle_state(&session) != "stopped"
+            && !crate::session_delete::is_deleted(&key.0, &key.1)
     );
     Place {
         open,

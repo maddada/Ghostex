@@ -74,6 +74,7 @@ fn menu_has_note(settings: &SidebarSettings) -> bool {
         grok_accounts: false,
         now_ms: 0,
         group_moves: None,
+        delete: None,
     };
     labels(&session_menu(&input))
         .iter()
@@ -95,6 +96,7 @@ fn hover_has_note(settings: &SidebarSettings) -> bool {
         grok_accounts: false,
         now_ms: 0,
         group_moves: None,
+        delete: None,
     };
     let actions = session_hover_actions(&input);
     actions

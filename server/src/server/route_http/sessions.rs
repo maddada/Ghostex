@@ -644,6 +644,14 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
+                // A chat the user deleted is in no list. One asked for by its id is still answered,
+                // and a coordinator on another computer takes a thread that is missing here for
+                // closed, so it is told once the chat is gone: until then an Undo brings it back.
+                if only_sessions.is_none()
+                    && !matches!(caller, crate::security::Principal::Peer { .. })
+                {
+                    sessions.retain(|session| !crate::session_delete::is_deleted_session(session));
+                }
                 // Opt-in: rows without the bulky texts no list caller reads (slim_payloads.rs).
                 if slim_payloads::wants(params, "slim") {
                     slim_payloads::slim_listed_sessions(&mut sessions);
@@ -733,6 +741,9 @@ pub(super) async fn route_sessions_http(
                 if changed {
                     found = repository.find_session_candidates(selector, &hooked)?;
                 }
+                found
+                    .sessions
+                    .retain(|session| !crate::session_delete::is_deleted_session(session));
                 let mut result = moved_result("sessions", Value::Array(found.sessions));
                 result["complete"] = Value::Bool(found.complete);
                 Ok(result)
@@ -892,6 +903,16 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
+        crate::session_delete::DELETE_ENDPOINT | crate::session_delete::UNDO_ENDPOINT => {
+            super::super::session_delete_http::handle_session_delete_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readPresentationSnapshot" => {
             // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
             // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,
@@ -1540,6 +1561,7 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | crate::coordinators::stays_here::ENDPOINT
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"

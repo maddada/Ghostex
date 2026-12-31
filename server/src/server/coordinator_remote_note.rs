@@ -203,6 +203,17 @@ fn write_unsent(
     })
 }
 
+/// The messages of the worker `key` that still wait here, as `{ at, body }`, oldest first. They go
+/// along when it follows its coordinator there (coordinator_move/crew_leaving.rs): that computer
+/// doesn't know it by its address here any more.
+pub(crate) fn unsent_words_of(db: &rusqlite::Connection, key: &SessionKey) -> Vec<Value> {
+    let mut unsent = read_unsent(db);
+    unsent.retain(|entry| {
+        entry["body"]["projectId"] == key.0.as_str() && entry["body"]["sessionId"] == key.1.as_str()
+    });
+    unsent
+}
+
 fn keep_unsent_word(state: &AppState, body: Value) -> std::result::Result<(), DomainStateError> {
     let _changing = UNSENT.lock().unwrap_or_else(|error| error.into_inner());
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -231,7 +242,11 @@ pub(super) fn send_unsent_words(state: &AppState) {
         return;
     }
     let now = super::coordinator_runtime::now_ms();
-    let mut away: HashSet<String> = HashSet::new();
+    // The ones of a worker on its way go along with it (`unsent_words_of`).
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(&db) else {
+        return;
+    };
+    let mut away: HashSet<String> = on_their_way.into_iter().map(|key| key.1).collect();
     let mut gone: Vec<Value> = Vec::new();
     for entry in waiting {
         let body = &entry["body"];

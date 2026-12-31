@@ -64,7 +64,12 @@ pub(crate) struct CrashReportModalConfig {
 
 enum Step {
     Asking,
-    Sent { number: u64, url: String },
+    Sent {
+        number: u64,
+        url: String,
+    },
+    /// It goes out later by itself; the text says when.
+    Kept(String),
 }
 
 pub(crate) struct GpuiCrashReportModalWindow {
@@ -140,6 +145,22 @@ impl GpuiCrashReportModalWindow {
         cx.notify();
     }
 
+    /// The report can't go out now; gxserver sends it later.
+    pub(crate) fn set_kept(
+        &mut self,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = false;
+        self.notice = None;
+        self.error = None;
+        self.step = Step::Kept(message);
+        self.fit.refit();
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
     /// The report was saved locally instead of posted publicly (test copy or dry run).
     pub(crate) fn set_saved_locally(&mut self, message: String, cx: &mut Context<Self>) {
         self.busy = false;
@@ -204,7 +225,7 @@ impl GpuiCrashReportModalWindow {
     fn close_command(&self) -> CrashReportModalCommand {
         match self.step {
             Step::Asking => CrashReportModalCommand::Closed,
-            Step::Sent { .. } => CrashReportModalCommand::Done,
+            Step::Sent { .. } | Step::Kept(_) => CrashReportModalCommand::Done,
         }
     }
 
@@ -216,7 +237,9 @@ impl GpuiCrashReportModalWindow {
             }
             "enter" if !event.is_held => match self.step {
                 Step::Asking => self.send(cx),
-                Step::Sent { .. } => self.finish(CrashReportModalCommand::Done, window, cx),
+                Step::Sent { .. } | Step::Kept(_) => {
+                    self.finish(CrashReportModalCommand::Done, window, cx)
+                }
             },
             _ => return,
         }
@@ -294,6 +317,11 @@ impl GpuiCrashReportModalWindow {
                 format!("Thanks, it's sent (#{number})"),
                 Some("We'll start on a fix. You can follow it on GitHub."),
             )],
+            Step::Kept(message) => vec![modal_header(
+                &p,
+                "Thanks, the report is saved",
+                Some(message.clone()),
+            )],
             Step::Asking => {
                 let mut content = vec![
                     modal_header(
@@ -361,6 +389,18 @@ impl GpuiCrashReportModalWindow {
                     cx,
                 ),
             ],
+            Step::Kept(_) => vec![modal_action_button(
+                &p,
+                "crash-report-kept-close",
+                "Close",
+                None,
+                ModalButtonTone::Primary,
+                false,
+                |this: &mut Self, window, cx| {
+                    this.finish(CrashReportModalCommand::Done, window, cx)
+                },
+                cx,
+            )],
             Step::Sent { .. } => vec![
                 modal_action_button(
                     &p,

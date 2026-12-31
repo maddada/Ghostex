@@ -53,7 +53,11 @@ impl<'a> StandIns<'a> {
             .repository
             .get_shared_session(&coordinator.0, &coordinator.1)
         {
-            Ok(Some(session)) => effective_lifecycle_state(&session) == "stopped",
+            // One the user deleted is in no list, also while an Undo can bring it back.
+            Ok(Some(session)) => {
+                effective_lifecycle_state(&session) == "stopped"
+                    || crate::session_delete::is_deleted(&coordinator.0, &coordinator.1)
+            }
             Ok(None) => true,
             // A failed read moves nobody.
             Err(_) => false,

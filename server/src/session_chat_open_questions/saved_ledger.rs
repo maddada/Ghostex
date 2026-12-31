@@ -1,6 +1,7 @@
 //! The copy of a chat's ledger on disk, for after a restart.
 
 use super::*;
+use crate::transcript_incremental::file_number;
 
 /*
 CDXC:SessionStatus 2026-11-07 WHY:
@@ -17,9 +18,16 @@ read (the replies that ask, the answers, the user's message count, the
 resource entries, the turns already notified) and not what it derives: `found`
 is replayed from the kept replies. It is written at most once a minute while a
 transcript grows, so a restart re-reads at most about a minute of rows, and
-dropped when unused for two weeks. A copy from another build is not used,
-because what the reading keeps may have changed with it; a change to what
-`Ledger::observe` keeps within one build bumps `SAVED_LEDGER_FORMAT`.
+dropped when unused for two weeks. A change to what `Ledger::observe` keeps
+bumps `SAVED_LEDGER_FORMAT`.
+
+CDXC:SessionStatus 2026-12-30 WHY:
+Until format 7 a copy also counted only within one version of Ghostex, and only
+while the disk kept its number. So each update, and on btrfs each start of the
+computer, read every running transcript whole again (8 GB on the user's
+computer). Now the format number alone says whether a copy can be read, and the
+file is compared by its own number. The test `the_kept_copy_keeps_its_format`
+fails when a copy looks different under the same number.
 */
 // 2: `observe` keeps the answers envelopes that name tags (gx-chat-core's `said_in`), so a copy
 // written before them is read again (CDXC:SessionStatus 2026-11-08 in
@@ -34,7 +42,8 @@ because what the reading keeps may have changed with it; a change to what
 // 6: `observe` keeps the replies whose page waits to be seen (`awaitsSeen`), so a copy without
 // them is read again (CDXC:Coordinators 2026-11-14 in `Ledger::observe`).
 // 7: `observe` keeps every answers envelope when multiple envelopes share one message (2026-11-14).
-const SAVED_LEDGER_FORMAT: u32 = 7;
+// 8: copies count across versions from here on; the older ones may have been read by other rules.
+const SAVED_LEDGER_FORMAT: u32 = 8;
 const SAVED_LEDGERS_DIR: &str = "open-questions";
 pub(super) const SAVED_LEDGER_EVERY: Duration = Duration::from_secs(60);
 const SAVED_LEDGER_UNUSED_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -43,7 +52,6 @@ const SAVED_LEDGER_UNUSED_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60)
 #[serde(rename_all = "camelCase")]
 pub(super) struct SavedLedger {
     pub(super) format: u32,
-    build: String,
     pub(super) path: PathBuf,
     pub(super) identity: String,
     /// Where the next unread line starts.
@@ -69,10 +77,6 @@ pub(super) fn saved_ledger_file(dir: &Path, transcript: &Path) -> PathBuf {
     dir.join(format!("{}.json", hex::encode(&digest[..16])))
 }
 
-fn saved_ledger_build() -> &'static str {
-    env!("GHOSTEX_BUILD_MARKETING_VERSION")
-}
-
 impl Ledger {
     /// Writes the copy kept across restarts when the ledger read further than the copy, at most
     /// once every [`SAVED_LEDGER_EVERY`].
@@ -88,9 +92,10 @@ impl Ledger {
         let Ok(boundary) = boundary_fingerprint(&self.path, offset) else {
             return;
         };
+        let mut notified: Vec<_> = self.notified.iter().cloned().collect();
+        notified.sort();
         let saved = SavedLedger {
             format: SAVED_LEDGER_FORMAT,
-            build: saved_ledger_build().to_string(),
             path: self.path.clone(),
             identity: self.identity.clone(),
             offset,
@@ -100,7 +105,7 @@ impl Ledger {
             answered: self.answered.clone(),
             answers_at: self.answers_at.clone(),
             turns: self.turns,
-            notified: self.notified.iter().cloned().collect(),
+            notified,
             entries: self.entries.clone(),
         };
         let Ok(bytes) = serde_json::to_vec(&saved) else {
@@ -119,7 +124,7 @@ impl Ledger {
         forget_unused_saved_ledgers(dir);
     }
 
-    /// The ledger kept for `path`, when it was saved by this build for this same file and the
+    /// The ledger kept for `path`, when it has today's format, was saved for this same file and the
     /// file has only grown since.
     pub(super) fn restore(
         dir: &Path,
@@ -129,9 +134,8 @@ impl Ledger {
         let bytes = std::fs::read(saved_ledger_file(dir, path)).ok()?;
         let saved: SavedLedger = serde_json::from_slice(&bytes).ok()?;
         if saved.format != SAVED_LEDGER_FORMAT
-            || saved.build != saved_ledger_build()
             || saved.path != path
-            || saved.identity != version.identity
+            || file_number(&saved.identity) != file_number(&version.identity)
             || saved.offset > version.size
             || boundary_fingerprint(path, saved.offset).ok()? != saved.boundary
         {
@@ -155,7 +159,7 @@ impl Ledger {
         }
         Some(Ledger {
             path: saved.path,
-            identity: saved.identity,
+            identity: version.identity.clone(),
             incremental,
             last_version: None,
             asking: saved.asking,
@@ -183,21 +187,7 @@ impl Ledger {
 /// Drops the kept ledgers no session used for [`SAVED_LEDGER_UNUSED_FOR`], once per gxserver run.
 fn forget_unused_saved_ledgers(dir: &Path) {
     static DONE: OnceLock<()> = OnceLock::new();
-    if DONE.set(()).is_err() {
-        return;
-    }
-    let Ok(files) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for file in files.flatten() {
-        let unused = file
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > SAVED_LEDGER_UNUSED_FOR);
-        if unused {
-            let _ = std::fs::remove_file(file.path());
-        }
+    if DONE.set(()).is_ok() {
+        crate::transcript_incremental::forget_unused_files(dir, SAVED_LEDGER_UNUSED_FOR);
     }
 }

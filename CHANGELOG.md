@@ -7,6 +7,7 @@
 - **Downgrade when an update doesn't work for you.** Click **Downgrade…** in What's New or in Settings > Updates, say what is broken, and pick one of the five versions before. Your data is copied first, and your chats and projects stay.
 - **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
 - **Move a coordinator to another computer.** Right-click it, then **Coordinator > Move Coordinator...**, and pick the computer. The chat, goal, notes, rules and open work go along; its workers stay where they are and keep reporting to it. If the connection breaks on the way, the move goes on by itself later. Both computers need this version ([#1604](https://github.com/maddada/Ghostex/issues/1604)).
+- **Delete a chat from its right-click menu.** **Delete** is its last row, under Close, and asks "Are you sure?" in the same place, so it takes a second click. It also says when it stops an agent at work, or when a coordinator's threads stay. A message then shows **Undo** for 10 seconds, which brings the chat back with its place, name and waiting messages. Search's **Delete Chat** for closed chats works the same way now. The agent's own file of the conversation, forks and threads are never deleted ([#3529](https://github.com/maddada/Ghostex/issues/3529)).
 - **One folder for everything your agents make.** Pictures, videos, sounds, documents and Live pages they show you are kept in **Agents** in your home folder, sorted by project and type. The originals stay where they are, so old chats and links keep working. Nothing is overwritten, and Ghostex never deletes from it by itself. You can pick another folder in Settings > Projects.
 - **The Library shows all of it in the app.** As thumbnails by day or as a list with details, of every project and every connected computer. Filter by project or type, search, open, rename, download, or go to the chat a file came from. Media Gen is part of it now: one click shows what it made and the box to make more.
 - **Coordinators split huge requests between workers.** A long list or a big spec no longer goes to one worker that gets stuck on it. The coordinator splits it at once when the parts are clear, or first sends a worker to look and make a plan. The workers take turns with heavy builds and tests, and a worker whose task turns out too big says so.
@@ -35,6 +36,7 @@
 - **The permission button is back beside the model.** It shows in every chat that still asks you before it acts, on the computer and the phone. Chats on Skip permissions stay without it.
 - **Media Gen shows your pictures first.** The box where you say what to make now stays at the bottom, on the phone too. It has the model with its price, the shape and how many, or the voice, and the button shows the price before you press it. Edits and videos can start from any picture in your gallery ([#3247](https://github.com/maddada/Ghostex/pull/3247)).
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
+- **A recent session alone in its row stands in the middle.** In a project with nothing open, a single card stood on the left while everything around it was centered.
 
 ### 🎨 Themes
 
@@ -55,6 +57,7 @@
 - **`ghostex agents send` no longer sends a lone /compact or /clear as text.** It names the command that does it, and `ghostex compact-command` now works on a full chat too.
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
 - **Esc takes a waiting message back after a click in the chat too.** It only worked while you were in the chat box.
+- **Feedback that can't go out now waits and sends itself.** Ghostex keeps the report, says when it goes out, and shows you the link in the bell. **Send Bug / Feedback** lists what waits, and you can cancel it there. An agent that sends feedback for you gets the same answer, so it needs no timer.
 
 ## 15.0.2 - 2026-12-29
 

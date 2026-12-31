@@ -399,6 +399,8 @@ pub async fn run_gxserver_foreground(
         let repository = DomainRepository::new(&db, &metadata.server_id);
         super::left_workers_refresh::remember_places(&state, &repository);
     }
+    // Before any request: a chat deleted just before the server stopped shows in no list.
+    super::session_delete_http::resume(&state);
     crate::audit::install_notifier(state.clone());
     // Canvas boards become drawings before the Community Canvas extension is removed
     // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.
@@ -859,6 +861,7 @@ pub async fn run_gxserver_foreground(
     // Projects whose folder went missing, came back or changed cause: republished with their mark's
     // words (project_folder_problem.rs).
     crate::project_folder_problem::start_project_folder_watch(state.clone());
+    crate::feedback::start_feedback_outbox(state.clone());
     crate::voice_agent::recover_voice_agent_memory(&state);
     let agent_metadata_title_sync_task = spawn_agent_metadata_title_sync_task(&state);
     let session_lifecycle_sweep_task = spawn_session_lifecycle_sweep_task(&state);
