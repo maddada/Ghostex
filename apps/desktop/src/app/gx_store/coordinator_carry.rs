@@ -145,8 +145,16 @@ fn is_older(error: &GxRpcError) -> bool {
     ) && error.message.contains("/api/")
 }
 
+/// It can take a coordinator in, but not something this one keeps (`newer` in
+/// server/src/coordinator_move/records.rs, and parcel.rs). It says "this computer" and means itself.
+fn lacks_an_update(error: &GxRpcError) -> bool {
+    error
+        .message
+        .starts_with("Update Ghostex on this computer first")
+}
+
 pub(super) fn why(error: GxRpcError, computer: &str) -> String {
-    if is_older(&error) {
+    if is_older(&error) || lacks_an_update(&error) {
         tr_args(
             "Update Ghostex on {computer} first.",
             &[("computer", computer)],

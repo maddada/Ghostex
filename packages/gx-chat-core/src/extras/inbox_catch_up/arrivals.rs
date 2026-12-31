@@ -31,6 +31,7 @@ pub(crate) fn take_in(state: &mut ChatState, dock: &Value) -> bool {
     let retired = retired_ids(state);
     let run = &mut state.extras.panels.inbox_catch_up;
     let back = run.back;
+    keep_rows(run, statuses);
     // Before anything joins: the new ones would stand above a card that is still at the top.
     note_card(run, rows, statuses, &retired);
     let joined = join(run, rows, statuses);
@@ -38,6 +39,21 @@ pub(crate) fn take_in(state: &mut ChatState, dock: &Value) -> bool {
         note_card(run, rows, statuses, &retired);
     }
     joined || run.back != back
+}
+
+/// Keeps each status as the Inbox has it now, until something is done with it: an agent can move
+/// one from Finished to Review, and it stays in the section it was last seen in.
+fn keep_rows(run: &mut super::CatchUpState, statuses: &[Value]) {
+    for row in statuses {
+        let id = status_id(row);
+        if run.is_done(id) || super::is_suggestion(row) {
+            continue;
+        }
+        let own = (run.rows.iter_mut()).find(|(known, own)| known == id && own != row);
+        if let Some((_, own)) = own {
+            own.clone_from(row);
+        }
+    }
 }
 
 /// Holds the run at the card on screen, which is not new any more.
@@ -98,6 +114,9 @@ fn join(run: &mut super::CatchUpState, rows: &[Value], statuses: &[Value]) -> bo
         .into_iter()
         .map(|row| (text(row, "key").to_string(), row.clone()))
         .collect();
+    // A chat's next approval takes the row of the one before to the top. A reader who stands there, at
+    // the end of the list, comes up with it, and must not go through the whole list again after it.
+    run.back |= new_asks.iter().any(|(key, _)| run.at.as_ref() == Some(key));
     for (key, _) in &new_asks {
         run.rows.retain(|(known, _)| known != key);
         run.asks.retain(|known| known != key);
@@ -117,4 +136,75 @@ fn join(run: &mut super::CatchUpState, rows: &[Value], statuses: &[Value]) -> bo
     run.rows
         .splice(0..0, new_asks.into_iter().chain(new_statuses));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ChatContext;
+    use serde_json::json;
+
+    /// `pings` by key, and statuses as (id, whether it is for review).
+    fn dock(pings: &[(&str, &str)], statuses: &[(&str, bool)]) -> Value {
+        let pings = (pings.iter())
+            .map(|(key, card)| json!({ "key": key, "card": card, "kind": "approval" }));
+        let statuses = statuses.iter().map(|(id, review)| {
+            let review = if *review { json!({}) } else { Value::Null };
+            json!({ "key": id, "kind": "status", "review": review })
+        });
+        json!({
+            "rows": pings.collect::<Vec<_>>(),
+            "statuses": { "rows": statuses.collect::<Vec<_>>() },
+        })
+    }
+
+    fn opened(dock: &Value) -> ChatState {
+        let mut state = ChatState::default();
+        state.extras.panels.inbox_catch_up.open = true;
+        take_in(&mut state, dock);
+        state.extras.panels.inbox_catch_up.fresh.clear();
+        state
+    }
+
+    fn press(state: &mut ChatState, op: &str, id: &str) {
+        let params = json!({ "op": op, "id": id, "key": id });
+        super::super::handle(state, &ChatContext::default(), params.as_object().unwrap());
+    }
+
+    fn on(state: &ChatState) -> Option<&str> {
+        state.extras.panels.inbox_catch_up.on.as_deref()
+    }
+
+    /// The user, 2026-12-31: "ALWAYS take me to the next one after it in the sidebar order and we
+    /// don't go back to the start". The full Inbox has the same in gx-core `catch_up_next_one.rs`.
+    #[test]
+    fn a_chats_next_approval_does_not_start_the_list_again() {
+        let mut state = opened(&dock(&[("a", ""), ("b", ""), ("chat", "1")], &[]));
+        press(&mut state, "jump", "chat");
+        take_in(
+            &mut state,
+            &dock(&[("a", ""), ("b", ""), ("chat", "1")], &[]),
+        );
+        press(&mut state, "pass", "chat");
+        take_in(&mut state, &dock(&[("a", ""), ("b", "")], &[]));
+        assert_eq!(on(&state), None, "the end of the list");
+        let again = dock(&[("chat", "2"), ("a", ""), ("b", "")], &[]);
+        take_in(&mut state, &again);
+        assert_eq!(on(&state), Some("chat"));
+        press(&mut state, "pass", "chat");
+        take_in(&mut state, &dock(&[("a", ""), ("b", "")], &[]));
+        assert_eq!(on(&state), None, "a and b were passed over and wait");
+    }
+
+    #[test]
+    fn an_item_that_changed_its_section_is_left_downwards() {
+        let mut state = opened(&dock(&[], &[("b", true), ("a", true), ("c", false)]));
+        let moved = dock(&[], &[("a", true), ("b", false), ("c", false)]);
+        take_in(&mut state, &moved);
+        press(&mut state, "jump", "b");
+        take_in(&mut state, &moved);
+        press(&mut state, "pass", "b");
+        take_in(&mut state, &dock(&[], &[("a", true), ("c", false)]));
+        assert_eq!(on(&state), Some("c"));
+    }
 }

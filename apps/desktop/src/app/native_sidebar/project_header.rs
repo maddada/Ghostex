@@ -251,7 +251,6 @@ impl GhostexGpuiApp {
                         )
                     },
                 )
-                .children(self.only_coordinator_crown(group, tooltip_span, appearance, cx))
                 .children(group.machine_names.iter().filter_map(|chip| {
                     let visible =
                         !super::computer_mark::hide_computer_icon_until_hover(hud) || hovered;
@@ -733,59 +732,6 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// The crown of a project whose click opens its coordinator, its only chat (CDXC:Projects
-    /// 2026-12-29 in gx-core sidebar_view/assemble.rs `mark_only_coordinators`). A click on it is
-    /// the row's; a right-click opens the coordinator's own menu, which has no row while the
-    /// project is folded.
-    fn only_coordinator_crown(
-        &self,
-        group: &NativeSidebarGroup,
-        tooltip_span: super::tooltips::SidebarTooltipSpan,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        // Unfolded, the coordinator's own row below has it.
-        let only = group
-            .only_coordinator
-            .as_ref()
-            .filter(|_| group.collapsed)?;
-        let session = group.sessions.iter().find(|row| &row.session_id == only)?;
-        let scale = appearance.scale;
-        let main = super::threads::is_main_coordinator(session);
-        let says = match main {
-            true => "Showing main coordinator",
-            false => "Showing coordinator",
-        };
-        let row = session.clone();
-        let crown = div()
-            .id(format!("native-project-crown-{}", group.group_id))
-            .size(px(16.0 * scale))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .aria_label(says)
-            .child(super::threads::coordinator_icon(appearance, false, main))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    // The selection's menu would open instead, as on a chat's own row.
-                    let clear = json!({
-                        "type": "selectSession", "mode": "clear", "sessionId": row.session_id,
-                    });
-                    app.dispatch_native_sidebar_ui(clear, cx);
-                    let menu = row.details.get("menu").unwrap_or(&Value::Null);
-                    let at = event.position;
-                    Self::show_native_sidebar_context_menu(menu, None, at, scale, window, cx);
-                }),
-            );
-        Some(
-            self.header_hint(crown, says, tooltip_span, appearance, cx)
-                .into_any_element(),
-        )
-    }
-
     /// The chevron of a project with nothing to unfold: no button, a click on it is the row's.
     fn dimmed_chevron(
         &self,

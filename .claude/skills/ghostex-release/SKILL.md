@@ -437,6 +437,20 @@ else goes onto main from the start of the held run until the last stage is done.
 so don't leave a held run lying. The phone's update that ends a normal run is skipped too; send it with
 the OTA-only release. A `--build-only` run can never be published.
 
+While one platform is still missing (15.1.0: Windows followed hours after the others):
+
+- **The download page has to work.** Right after the first stage, open all eight links of
+  `https://ghostex.dev/download/<platform>` (`windows-x64`, `windows-arm64`, `macos-arm64`,
+  `linux-appimage-x64`, `linux-appimage-arm64`, `linux-deb-x64`, `linux-rpm-x64`, `linux-tar-x64`)
+  and follow each to its file. A missing file falls back to `LAST_COMPLETE_VERSION` in
+  `src/routes/download/$platform.tsx` of `maddada/maddada-com`; raise it once a release is complete.
+- **Linux isn't offered the version until Windows x64 is out,** because it reads the version from
+  `releases.win-x64-stable.json`. "Check for Updates" there says it could not check. Don't add that
+  file by hand: Windows computers read it too.
+- **The publish command stops at the second stage** when `build/release-gpui/source-run-<run>/release-plan.json`
+  is still there from the first. Delete that one file before each stage. A `--dry-run` of every stage
+  before the first real one finds such things.
+
 The tag is created at the dispatched commit, which is HEAD at dispatch and not
 necessarily the prepare commit (v10.9.0 is at 9f8d3bb6e, two commits after
 `chore: prepare 10.9.0`).
