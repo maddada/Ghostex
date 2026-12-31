@@ -64,6 +64,7 @@ pub fn list_from_sidebars(
     flow_list(
         core.presentation(),
         &list_inputs,
+        &[],
         views
             .iter()
             .map(|(machine, model)| (machine, model.view(), None)),
