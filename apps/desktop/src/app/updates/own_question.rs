@@ -29,9 +29,12 @@ pub(super) fn own_update_question() -> Option<UpdateQuestion> {
     }
 }
 
-/// A check or a download ended. The window that follows one that went well says `Open` right after.
+/// A check or a download ended. The window that follows one that went well says `Open` right after, and keeps it: every other workspace window reports the same end once more, later, and so does a check in the background.
 pub(crate) fn note_own_update_step_ended() {
-    set(OwnUpdate::Asked(UpdateQuestion::Declined));
+    let mut own = OWN_UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+    if *own == OwnUpdate::Runs {
+        *own = OwnUpdate::Asked(UpdateQuestion::Declined);
+    }
 }
 
 impl GhostexGpuiApp {
@@ -60,5 +63,22 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| app.publish_updates(cx));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_that_ends_leaves_the_windows_answer_alone() {
+        set(OwnUpdate::Runs);
+        note_own_update_step_ended();
+        assert_eq!(own_update_question(), Some(UpdateQuestion::Declined));
+        // The window opened; the other workspace windows report the same end after it.
+        set(OwnUpdate::Asked(UpdateQuestion::Open));
+        note_own_update_step_ended();
+        assert_eq!(own_update_question(), Some(UpdateQuestion::Open));
+        set(OwnUpdate::Runs);
     }
 }
