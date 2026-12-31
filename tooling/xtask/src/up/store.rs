@@ -103,12 +103,21 @@ pub fn remember_installed(commit: &str) -> Res {
     let installed = fingerprint(&rebuild::installed_app());
     write_state(|state| {
         state["commit"] = json!(commit);
+        state["replacing"] = json!(false);
         state["installed"] = installed;
     })
 }
 
 pub fn forget_installed() {
-    let _ = write_state(|state| state["commit"] = Value::Null);
+    let _ = write_state(|state| {
+        state["commit"] = Value::Null;
+        state["replacing"] = json!(false);
+    });
+}
+
+/// Stands from the moment the installed app changes until an install finished.
+pub fn mark_replacing(on: bool) -> Res {
+    write_state(|state| state["replacing"] = json!(on))
 }
 
 pub struct Previous {
@@ -135,6 +144,13 @@ pub fn keep_installed(installed: &Path, next: &str) -> Res {
     if !installed.exists() {
         return Ok(());
     }
+    if state()["replacing"] == json!(true) {
+        run::say("The last install did not finish, so the version kept before it stays the one to go back to.");
+        return Ok(());
+    }
+    // A link would be copied as a link, to the very app that is replaced.
+    #[cfg(unix)]
+    let installed = &fs::canonicalize(installed)?;
     let commit = installed_commit();
     // The same version again: the one kept already is the one before it, or this very one.
     let same = commit.is_some()
@@ -262,6 +278,10 @@ pub fn check_way_back(previous: &Previous) -> Res {
             previous.app.display()
         );
     }
+    let version = previous.name.split(' ').next().unwrap_or_default();
+    if get::too_old_to_go_back(version) {
+        run::say(&format!("Your data was changed in a way {version} can't read, so parts of it may be missing there. A copy of your data is kept."));
+    }
     if let (Some(now), Some(knows)) = (database_in_use()?, previous.database) {
         if now > knows {
             run::say(&format!(
@@ -298,7 +318,7 @@ pub fn keep_database() -> Res {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("state-"))
+                .is_some_and(|name| name.starts_with("state-") && name.ends_with(".db"))
         })
         .collect();
     copies.sort();
@@ -362,6 +382,20 @@ fn downloads() -> Vec<String> {
         .collect()
 }
 
+/// The downloads this command made in this checkout, oldest first. Kept per checkout: another one may have had the same version all along.
+fn own_downloads(state: &Value) -> Vec<String> {
+    state["downloaded"][root().to_string_lossy().as_ref()]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(str::to_string))
+        .collect()
+}
+
+fn remember_downloads(state: &mut Value, own: Vec<String>) {
+    state["downloaded"][root().to_string_lossy().as_ref()] = json!(own);
+}
+
 /// What was there before a build, so that what the build adds is known to be its own.
 pub struct BuildOutput {
     folders: Vec<PathBuf>,
@@ -392,9 +426,10 @@ impl BuildOutput {
             .collect();
         let _ = write_state(|state| {
             state["buildSeconds"] = json!(took.as_secs());
-            let mut own: Vec<Value> = state["downloads"].as_array().cloned().unwrap_or_default();
-            own.extend(new.into_iter().map(Value::from));
-            state["downloads"] = own.into();
+            let mut own = own_downloads(state);
+            own.retain(|path| !new.contains(path));
+            own.extend(new);
+            remember_downloads(state, own);
         });
     }
 }
@@ -436,12 +471,7 @@ fn on_disk(about: &fs::Metadata) -> u64 {
 /// Brings what this command made back to its limits. Never fails an update.
 pub fn trim() {
     let _ = remove(&folder().join("previous.new"));
-    let mut own: Vec<String> = state()["downloads"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|name| name.as_str().map(str::to_string))
-        .collect();
+    let mut own = own_downloads(&state());
     for (folder, _) in DOWNLOADS {
         let of_folder: Vec<String> = own
             .iter()
@@ -455,7 +485,7 @@ pub fn trim() {
             }
         }
     }
-    let _ = write_state(|state| state["downloads"] = json!(own));
+    let _ = write_state(|state| remember_downloads(state, own));
 
     let (mine, others): (Vec<PathBuf>, Vec<PathBuf>) = output_folders()
         .into_iter()

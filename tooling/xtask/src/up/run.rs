@@ -82,7 +82,14 @@ fn is_setting(key: &str) -> bool {
 pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
     let folder = store::make_folder()?.join("run");
     fs::create_dir_all(&folder)?;
-    for name in ["pid", "result", "cancel", "replacing", "build.log"] {
+    for name in [
+        "pid",
+        "result",
+        "cancel",
+        "replacing",
+        "stopped",
+        "build.log",
+    ] {
         let _ = fs::remove_file(folder.join(name));
     }
     let _ = fs::remove_file(folder.join("log.txt"));
@@ -321,6 +328,15 @@ pub fn begin_replacing() -> Res {
     stop_if_asked().inspect_err(|_| {
         let _ = fs::remove_file(file("replacing"));
     })
+}
+
+/// Why the start that installs stopped before it changed anything; its own output is among the build's.
+pub fn note_stop(why: &str) {
+    let _ = fs::write(file("stopped"), why);
+}
+
+pub fn noted_stop() -> Option<String> {
+    fs::read_to_string(file("stopped")).ok()
 }
 
 pub fn replacing() -> bool {

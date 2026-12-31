@@ -72,6 +72,10 @@ pub fn run(args: &[String]) -> Res<i32> {
         bail!("Run cargo up in PowerShell, in the Windows checkout.");
     }
     let opts = Options::parse(args)?;
+    if !opts.build_only && !opts.last {
+        // Here and not only in the start: the process apart from the terminal no longer sees whose shell this was.
+        start::refuse_test_shell()?;
+    }
     if opts.pulled {
         return build_and_install(&opts);
     }
@@ -272,17 +276,28 @@ pub fn before_install(installed: &Path) -> Res {
         return Ok(());
     };
     std::env::remove_var(INSTALL_ENV);
+    keep_and_begin(&kind, installed).inspect_err(|why| run::note_stop(&why.to_string()))?;
+    run::say("Replacing Ghostex now. It closes and opens again by itself.");
+    Ok(())
+}
+
+fn keep_and_begin(kind: &str, installed: &Path) -> Res {
     // Copied before Ghostex closes: a full disk or a damaged database stops here, with everything still running.
     store::keep_database()?;
     if kind != "back" {
         store::keep_installed(installed, &get::head()?)?;
     }
-    run::begin_replacing()?;
-    run::say("Replacing Ghostex now. It closes and opens again by itself.");
-    Ok(())
+    store::mark_replacing(true)?;
+    run::begin_replacing().inspect_err(|_| {
+        let _ = store::mark_replacing(false);
+    })
 }
 
 fn failed(code: i32) -> i32 {
+    if let Some(why) = run::noted_stop() {
+        println!("{why}\nYour Ghostex was not touched.");
+        return code;
+    }
     let log = run::build_log();
     for line in rebuild::error_lines(&log).iter().rev().take(6).rev() {
         println!("  {line}");

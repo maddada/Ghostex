@@ -219,7 +219,14 @@ pub fn fast_forward(news: &News) -> Res {
     if news.head == news.newest {
         return Ok(());
     }
-    if let Err(why) = git(&["merge", "--ff-only", "--quiet", &news.newest]) {
+    // Without --no-overwrite-ignore Git replaces a file that is ignored here when main brings one of that name.
+    if let Err(why) = git(&[
+        "merge",
+        "--ff-only",
+        "--no-overwrite-ignore",
+        "--quiet",
+        &news.newest,
+    ]) {
         bail!("Couldn't move main forward: {why}\nMove the files it names out of the way (nothing was changed), then run cargo up again.");
     }
     Ok(())
@@ -282,6 +289,21 @@ pub fn known_database(commit: &str) -> Option<u64> {
     .lines()
     .filter_map(|line| line.rsplit(' ').next()?.parse().ok())
     .max()
+}
+
+/// Whether a version is older than the last one people may go back to (release-go-back.json, ai/database-rules.md).
+pub fn too_old_to_go_back(version: &str) -> bool {
+    let parts = |version: &str| -> Vec<u64> {
+        version
+            .split('.')
+            .map_while(|part| part.parse().ok())
+            .collect()
+    };
+    std::fs::read(root().join("release-go-back.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .and_then(|rules| rules["noGoBackBelow"].as_str().map(parts))
+        .is_some_and(|limit| parts(version) < limit)
 }
 
 /// Windows can't overwrite a program that runs, and this one does while cargo builds its successor; it can be renamed.
