@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Swipe between the pictures in What's New.** Two fingers sideways on the trackpad over a picture go to the next or previous one, one picture per swipe. A sideways mouse wheel works too, and up and down still scrolls the page.
 - **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
 - **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
 - **Agents can go on using this computer's screen while it is locked,** when you let them use it. Tried on Linux so far.
