@@ -422,9 +422,7 @@ pub(in super::super) async fn subscribe(
     // The user may have closed the door on this app while the address was asked.
     let app = still(runtime, &app.id)?;
     let (app_id, app_name) = (app.id.clone(), app.name.clone());
-    let first = page(runtime, &state, app, &wanted, from, 1)
-        .await
-        .map_err(|message| wrong(StatusCode::OK, -32603, message))?;
+    let first = page(runtime, &state, app, &wanted, from, 1).await?;
     let floor = wanted.max_age_ms.map_or(i64::MIN, |age| now_ms() - age);
     let start = from.map_or(first.cursor, |from| from.max(floor));
     let run = uuid::Uuid::new_v4().to_string();
