@@ -161,7 +161,7 @@ fn pins(commit: &str) -> Res<Vec<(String, String)>> {
 }
 
 /// Why a library that has to move can't, when that would lose something.
-fn own_work(path: &str, pinned_now: Option<&str>) -> Option<String> {
+fn own_work(path: &str) -> Option<String> {
     let folder = root().join(path);
     let changed = git_in(
         &folder,
@@ -180,10 +180,19 @@ fn own_work(path: &str, pinned_now: Option<&str>) -> Option<String> {
         ));
     }
     let at = git_in(&folder, &["rev-parse", "HEAD"]).unwrap_or_default();
-    // Leaving a commit that a branch or GitHub holds loses nothing.
-    let held = pinned_now == Some(&at)
-        || git_in(&folder, &["for-each-ref", "--count=1", "--contains", &at])
-            .is_ok_and(|refs| !refs.is_empty());
+    // Leaving a commit that a branch or GitHub holds loses nothing. An older version main once named is held by main, also when no branch here knows it: libraries are fetched one commit deep.
+    let held = git_in(&folder, &["for-each-ref", "--count=1", "--contains", &at])
+        .is_ok_and(|refs| !refs.is_empty())
+        || git(&[
+            "log",
+            "-1",
+            "--format=%h",
+            &format!("--find-object={at}"),
+            NEWEST,
+            "--",
+            path,
+        ])
+        .is_ok_and(|named| !named.is_empty());
     (!held).then(|| {
         format!(
             "{path} is at {}, a commit no branch holds. Keep it first: git -C {path} branch my-work",
@@ -194,17 +203,12 @@ fn own_work(path: &str, pinned_now: Option<&str>) -> Option<String> {
 
 /// Stops before anything moves when a library has work of its own.
 pub fn check_libraries(news: &News) -> Res {
-    let now = pins(&news.head)?;
     for (path, pin) in pins(&news.newest)? {
         let at = git_in(&root().join(&path), &["rev-parse", "HEAD"]).unwrap_or_default();
         if at == pin || path == PHONE_APP {
             continue;
         }
-        let pinned = now
-            .iter()
-            .find(|(other, _)| *other == path)
-            .map(|(_, pin)| pin.as_str());
-        if let Some(why) = own_work(&path, pinned) {
+        if let Some(why) = own_work(&path) {
             bail!("{why}\nThen run cargo up again. Nothing was changed.");
         }
     }
@@ -230,7 +234,7 @@ pub fn libraries() -> Res {
         }
         if path == PHONE_APP {
             // Its pin moves often and the desktop app doesn't need it; a clean one follows, so the folder shows no change.
-            if own_work(&path, None).is_none() {
+            if own_work(&path).is_none() {
                 let _ = move_library(&path);
             }
             continue;
