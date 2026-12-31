@@ -1214,7 +1214,7 @@ fn project_copies(copies: &[Copy]) -> Vec<ProjectCopy> {
 
 /// The shortest end of `path` (whole folder names) that none of `others` ends with: the folder's
 /// name, or `customer-a/repo` beside `customer-b/repo`.
-fn distinguishing_path(path: &str, others: &[&str]) -> String {
+pub(crate) fn distinguishing_path(path: &str, others: &[&str]) -> String {
     let parts = path_parts(path);
     let others: Vec<Vec<&str>> = others.iter().map(|other| path_parts(other)).collect();
     for take in 1..=parts.len() {

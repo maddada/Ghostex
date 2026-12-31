@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::data::{QuickAccessData, QuickAccessRecoveredDraft};
 use super::icons::prompt_project_icon;
+use super::sessions::note_same_named_projects;
 use super::text::{
     collapse_runs, day_label, js_lower, locale_compare, relative_time, QuickAccessClock,
 };
@@ -568,6 +569,7 @@ pub(crate) fn project_select(state: &PromptsTabState, data: &QuickAccessData) ->
         let selected = option_value == value;
         QuickAccessOption::plain(&option_value, name, selected)
     }));
+    note_same_named_projects(&mut options, data);
     QuickAccessSelect {
         label: selected_name,
         count: None,
@@ -678,6 +680,7 @@ pub(crate) fn editor_state(
                 .iter()
                 .map(|(id, name)| project_option(&format!("project:{id}"), name)),
         );
+        note_same_named_projects(&mut options, data);
         QuickAccessSelect {
             label: projects
                 .iter()
