@@ -125,8 +125,8 @@ pub use crate::focus::{
     ExternalFocusUpdate, FocusField, FocusOutcome, FocusState,
 };
 pub use crate::inbox_list::{
-    joined_inbox, InboxList, InboxProject, MachineInbox, MutedSpace, INBOX_READ_ENDPOINT,
-    INBOX_UPDATE_ENDPOINT,
+    joined_inbox, ping_order, InboxList, InboxProject, MachineInbox, MutedSpace,
+    INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::inbox_run::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunKind, InboxRunPhase,

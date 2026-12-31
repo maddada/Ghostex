@@ -1,8 +1,5 @@
 use super::*;
 
-/// A day, in ms: a needs-you row older than this sinks below the newer ones (`dock`).
-pub(super) const DAY_MS: i64 = 86_400_000;
-
 /// The mention a work item's Mention button puts in the chat box: `[title](board:B12)`, the
 /// reference a + pick inserts.
 pub(super) fn mention_of(item: &Value) -> String {

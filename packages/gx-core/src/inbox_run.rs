@@ -558,7 +558,7 @@ impl InboxRun {
                 list[*project].push(at);
             }
         }
-        stopped.sort_by_key(|at| crate::inbox_list::secrets_first(&self.entries[*at].row));
+        stopped.sort_by_key(|at| crate::inbox_list::ping_order(&self.entries[*at].row));
         for entries in &mut own {
             entries.sort_by_key(|at| self.entries[*at].part.rank());
         }

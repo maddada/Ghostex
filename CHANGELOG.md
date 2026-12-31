@@ -441,6 +441,7 @@ On Windows, the update ends running terminals and what runs in them. Your projec
 - **Report a bug from the search.** Type "send bug", "report a bug" or "feedback" in Cmd+K (Ctrl+K on Windows and Linux), or in the phone's search, to open Send Bug / Feedback with AI. The search no longer shows a line for every computer that is offline.
 - **macOS Permissions in Settings is called Permissions.**
 - **Anonymous usage analytics count a little more about Achievements and Getting started:** opening Achievements, clicking a badge, sharing the full set, and finishing all the steps. Never any text. Turn analytics off in Settings > About.
+- **The Inbox lists the newest first.** Pings, what is blocked, Review and Finished each go by time, on the computer and the phone. Secret requests and approvals still lead Pings.
 
 ## 14.3.0 - 2026-12-27
 

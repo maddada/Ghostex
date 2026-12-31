@@ -1185,12 +1185,8 @@ fn settled_note_recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
 pub fn split(
     state: &ChatState,
     context: &ChatContext,
-    rows: Vec<(bool, i64, Value)>,
-) -> (
-    Vec<(bool, i64, Value)>,
-    Vec<(i64, Value)>,
-    Vec<(i64, Value)>,
-) {
+    rows: Vec<(i64, Value)>,
+) -> (Vec<(i64, Value)>, Vec<(i64, Value)>, Vec<(i64, Value)>) {
     let now_ms = context.now_millis();
     let mut asks = Vec::new();
     let mut unread = Vec::new();
@@ -1216,13 +1212,13 @@ pub fn split(
             })
             .or_insert(at);
     };
-    for (sinks, at, row) in rows {
+    for (at, row) in rows {
         let row_page_id = text(&row, "pageId").trim().to_ascii_lowercase();
         if !is_status(&row) {
             if !row_page_id.is_empty() {
                 active_page_ids.insert(row_page_id);
             }
-            asks.push((sinks, at, row));
+            asks.push((at, row));
         } else if row["opened"] == true
             && !super::inbox_review::keeps_opened_page(state, text(&row, "pageId"))
         {
@@ -1302,18 +1298,12 @@ pub fn split(
         row["section"] = json!(kind_of(row));
     }
     opened.extend(notes_seen);
-    // What waits for a yes to merge comes first (row_asks.rs, CDXC:Inbox 2026-12-28).
-    // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
-    // ordered newest first within each group (W151 Q1059). Suggestions stand by their rating.
-    unread.sort_by(|left, right| {
-        let place = |row: &Value| (row["asksMerge"] == true, row["requested"] == true);
-        place(&right.1)
-            .cmp(&place(&left.1))
-            .then_with(|| {
-                let rank = |row: &Value| super::suggestion_rating::rank(row);
-                rank(&left.1).cmp(&rank(&right.1))
-            })
-            .then_with(|| right.0.cmp(&left.0))
+    // Review and Finished are newest first and nothing else (CDXC:Inbox 2027-01-01 in
+    // `work_cards::dock`), so a page that was asked for (W151 Q1059) or that asks to merge no longer
+    // goes before a newer one. Suggestions stand by their rating.
+    unread.sort_by_key(|(at, row)| {
+        let rank = super::suggestion_rating::rank(row);
+        (rank, std::cmp::Reverse(*at))
     });
     (asks, unread, opened)
 }
