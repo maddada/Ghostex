@@ -177,3 +177,34 @@ fn times_under_a_chart_are_whole_and_apart() {
         }
     }
 }
+
+/// The same on bars lying on their side, where the times stand on the left.
+#[test]
+fn times_beside_a_chart_are_whole() {
+    let source = r#"{"mark":"bar","data":{"values":[{"t":"2026-12-30T11:00:00","n":4},{"t":"2026-12-30T13:30:00","n":9}]},"encoding":{"y":{"field":"t","type":"temporal"},"x":{"field":"n","type":"quantitative"}}}"#;
+    for width in [260.0_f32, 330.0, 480.0, 712.0] {
+        let drawn =
+            ghostex_i18n::clock::with_format(false, ghostex_i18n::clock::Meridiem::AmPm, || {
+                render(source, width, &Theme::dark())
+            });
+        let Ok(Visual::Drawing(scene)) = drawn else {
+            panic!("the bars draw at {width}");
+        };
+        let mut seen = 0;
+        for item in &scene.items {
+            let Item::Text { x, text, size, .. } = item else {
+                continue;
+            };
+            if text.starts_with("2026") {
+                seen += 1;
+                assert!(text.ends_with('M'), "at {width}: {text}");
+                let digits = text.replace('1', "0");
+                assert!(
+                    *x >= crate::text::text_width(&digits, *size, 400),
+                    "at {width}"
+                );
+            }
+        }
+        assert_eq!(seen, 2, "at {width}");
+    }
+}

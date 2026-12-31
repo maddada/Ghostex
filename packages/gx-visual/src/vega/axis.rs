@@ -108,9 +108,20 @@ pub(crate) fn build(
             (Scale::Linear(scale), labels, widest)
         }
         AxisKind::Band {
-            labels, padding, ..
+            labels,
+            padding,
+            times,
         } => {
-            let widest = widest(&labels, size).min((width * 0.35).max(40.0));
+            // A cut time would lose its AM or PM, so times may take more of a narrow chart.
+            let widest = if times {
+                let whole = labels
+                    .iter()
+                    .map(|l| time_width(l, size))
+                    .fold(0.0, f32::max);
+                (whole + 1.0).min(width * 0.7)
+            } else {
+                widest(&labels, size).min((width * 0.35).max(40.0))
+            };
             let band = Band {
                 n: labels.len(),
                 r0: plot_top,
@@ -336,6 +347,12 @@ fn draw_x_axis(block: &mut Block, theme: &Theme, frame: &Frame, labels: &[String
     }
 }
 
+/// A date or time label's width. UI fonts draw every digit at one width; `text_width` takes "1" for
+/// half of one.
+fn time_width(label: &str, size: f32) -> f32 {
+    text_width(&label.replace('1', "0"), size, 400)
+}
+
 /// The x axis of dates and times. A cut one would lose its AM or PM, so each is written whole and
 /// fewer are shown when they don't all fit. The first and last keep inside the drawing.
 fn draw_times(block: &mut Block, theme: &Theme, frame: &Frame, labels: &[String], width: f32) {
@@ -343,8 +360,7 @@ fn draw_times(block: &mut Block, theme: &Theme, frame: &Frame, labels: &[String]
         return;
     };
     let size = theme.text_size;
-    // UI fonts draw every digit at one width; `text_width` takes "1" for half of one.
-    let half = |label: &String| text_width(&label.replace('1', "0"), size, 400).min(width) / 2.0;
+    let half = |label: &String| time_width(label, size).min(width) / 2.0;
     let places: Vec<(f32, f32)> = labels
         .iter()
         .enumerate()

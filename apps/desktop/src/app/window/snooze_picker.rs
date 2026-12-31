@@ -710,7 +710,7 @@ mod tests {
         let back = |amount, unit| end_after(amount, unit, now).map(|end| back_when(end, 2026));
         assert_eq!(
             back("90", SnoozeUnit::Minutes).unwrap(),
-            "Tue 22 Dec, 10:30 AM"
+            "Tue 22 Dec, 10:30\u{a0}AM"
         );
         assert_eq!(
             back("2", SnoozeUnit::Days).unwrap(),
