@@ -10,5 +10,5 @@ open "$APP"; ready; sleep 4; cli add-project "$PROJ" >/dev/null 2>&1; P=$(cli pr
 F=$(find "$S" -path '*components/cef/*' -name 'Chromium Embedded Framework' -type f | head -1); a=$(stat -f '%i %c' "$F"); p=$(apid); osascript -e 'tell application "Ghostex" to quit' >/dev/null 2>&1; for i in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep .5; done; ! kill -0 "$p" 2>/dev/null; ok $? "Ghostex quit by itself"
 mv "$OUT/mp4-result.json" "$OUT/mp4-result-1.json"; pkill -f site.py; n=$(grep -h '"gpui.cefRuntime.ready' "$LG"/*host-lifecycle*.log* | wc -l | tr -d ' '); open "$APP"; ready; sleep 4; browser "second start"; b=$(stat -f '%i %c' "$F"); [ "$a" = "$b" ]; ok $? "the same browser part, not fetched again"
 [ "$(grep -h '"gpui.cefRuntime.ready' "$LG"/*host-lifecycle*.log* | wc -l | tr -d ' ')" -gt "$n" ] && ! grep -hq '"gpui.cefRuntime.startFailed' "$LG"/*host-lifecycle*.log*; ok $? "the browser part started both times, no failed start"; asks "second start"
-. "$HERE/ctrlg.sh"; ctrlg; asks "after Ctrl+G"
+. "$HERE/livepage.sh"; livepage "second start"; . "$HERE/ctrlg.sh"; ctrlg; asks "after Ctrl+G"
 finish
