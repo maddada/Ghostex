@@ -17,6 +17,8 @@ const TRIGGERS: &[&str] = &[
 ];
 /// Coming back to the front and a new network arrive as several records of one moment.
 const SAME_MOMENT_MS: f64 = 1_500.0;
+/// A step whose end was never recorded holds its waterfall this long.
+const UNENDED_MS: f64 = 60_000.0;
 /// What the person waits for, in the order they matter.
 const GOALS: &[&str] = &["chat.live", "list.fresh", "chat.painted", "list.painted"];
 
@@ -71,7 +73,10 @@ pub struct Report {
     pub phones: Vec<Value>,
     pub connections: Vec<Connection>,
     pub usual: Vec<Usual>,
+    /// Connections that were lost.
     pub drops: Vec<Value>,
+    /// Connections the phone itself put a new one in the place of.
+    pub moves: Vec<Value>,
 }
 
 struct Run {
@@ -135,7 +140,9 @@ pub fn report(entries: &[Value], phone: Option<&str>, since_ms: Option<u64>) -> 
     }
     report.connections.sort_by_key(|one| one.at);
     report.usual = usual(&report.connections);
-    report.drops = drops(&report.connections);
+    (report.moves, report.drops) = drops(&report.connections)
+        .into_iter()
+        .partition(|drop| drop["attrs"]["cause"] == "replaced");
     report
 }
 
@@ -164,6 +171,9 @@ fn connections(
     // The current waterfall's start, and until when a dial of it runs.
     let mut from = 0.0;
     let mut dialling_until = f64::MIN;
+    // Until when a check or a dial runs, and until when a dial that takes the old connection's place.
+    let mut busy_until = f64::MIN;
+    let mut replacing_until = f64::MIN;
     let mut network = "unknown".to_string();
     let mut route = "unknown".to_string();
     for record in begun {
@@ -182,7 +192,21 @@ fn connections(
             }
             continue;
         }
+        // The app before 15.2 ends the old connection itself and then hears that it ended.
+        if name == "drop.detected"
+            && attrs.get("cause").is_some_and(|cause| cause == "sshEnded")
+            && at < replacing_until
+        {
+            attrs.insert("cause".to_string(), Value::from("replaced"));
+        }
+        let replaced = attrs.get("cause").is_some_and(|cause| cause == "replaced");
+        let ms = end.map(|end| end["ms"].as_f64().unwrap_or_else(|| mono(end) - at));
+        let until = at + ms.unwrap_or(UNENDED_MS);
         let joins = match name {
+            // The phone is connecting already, and the person waits since that began.
+            "drop.detected" if at < busy_until + if replaced { SAME_MOMENT_MS } else { 0.0 } => {
+                true
+            }
             // Opened while the phone is still connecting: that is what it waits for.
             "chat.open" => at < dialling_until,
             _ => found.last().is_some_and(|one| {
@@ -211,14 +235,24 @@ fn connections(
         let Some(one) = found.last_mut() else {
             continue;
         };
-        let ms = end.map(|end| end["ms"].as_f64().unwrap_or_else(|| mono(end) - at));
+        if name == "link.check" || name.starts_with("dial.") {
+            busy_until = busy_until.max(until);
+        }
+        if name == "dial.attempt"
+            && attrs
+                .get("replaces")
+                .is_some_and(|replaces| replaces == true)
+        {
+            replacing_until = replacing_until.max(until);
+        }
         if name.starts_with("dial.") {
-            dialling_until = dialling_until.max(ms.map_or(f64::MAX, |ms| at + ms));
+            dialling_until = dialling_until.max(until);
             if end.is_some_and(|end| end["outcome"] == "ok") {
                 let named = attrs.get("route").and_then(Value::as_str);
                 if let Some(taken) = named.or(match name {
                     "dial.tailscale" => Some("tailscale"),
                     "dial.easyConnect" => Some("easyConnect"),
+                    "dial.ssh" => Some("ssh"),
                     _ => None,
                 }) {
                     route = taken.to_string();
@@ -259,7 +293,8 @@ fn connections(
                 .and_then(|end| end["outcome"].as_str())
                 .map(str::to_string),
             computer: false,
-            moment: record["kind"] == "event",
+            // A replaced connection is told later, as a step without a length.
+            moment: record["kind"] == "event" || TRIGGERS.contains(&name),
             attrs,
         });
     }
@@ -267,18 +302,25 @@ fn connections(
     found.retain(|one| one.trigger == "drop.detected" || one.steps.iter().any(|step| !step.moment));
     for one in &mut found {
         one.steps.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
-        let reached = GOALS.iter().find_map(|goal| {
-            let step = one.steps.iter().find(|step| {
-                step.name == *goal && (step.moment || step.outcome.as_deref() == Some("ok"))
-            })?;
-            Some((step.start_ms + step.ms.unwrap_or(0.0), goal.to_string()))
-        });
-        if let Some((ms, goal)) = reached {
+        if let Some((ms, goal)) = reached(&one.steps, 0.0) {
             one.ready_ms = Some(ms);
             one.ready = Some(goal);
         }
     }
     found
+}
+
+/// The first of what the person waited for that was there after `from`, and when.
+fn reached(steps: &[Step], from: f64) -> Option<(f64, String)> {
+    GOALS.iter().find_map(|goal| {
+        steps
+            .iter()
+            .filter(|step| step.name == *goal)
+            .filter(|step| step.moment || step.outcome.as_deref() == Some("ok"))
+            .map(|step| step.start_ms + step.ms.unwrap_or(0.0))
+            .find(|at| *at >= from)
+            .map(|at| (at, goal.to_string()))
+    })
 }
 
 fn network_name(attrs: &Map<String, Value>) -> String {
@@ -359,10 +401,12 @@ fn drops(connections: &[Connection]) -> Vec<Value> {
                 .iter()
                 .filter(|step| step.name == "drop.detected")
                 .map(move |step| {
+                    let back = reached(&one.steps, step.start_ms);
                     json!({
                         "at": one.at + step.start_ms as i64, "phone": one.phone,
                         "network": one.network, "route": one.route,
-                        "attrs": step.attrs, "backMs": one.ready_ms, "back": one.ready,
+                        "attrs": step.attrs, "backMs": back.as_ref().map(|(at, _)| at - step.start_ms),
+                        "back": back.map(|(_, goal)| goal),
                     })
                 })
         })
@@ -443,5 +487,63 @@ mod tests {
         assert_eq!(triggers, ["app.start", "chat.open"]);
         assert_eq!(report.connections[1].route, "tailscale");
         assert_eq!(report.connections[1].ready_ms, Some(90.0));
+    }
+
+    /// The person waits since they came back, also when the phone gives up the old connection on the
+    /// way. The app before 15.2 tells that as an ended connection while it dials.
+    #[test]
+    fn a_connection_the_phone_replaces_is_no_loss_and_splits_no_wait() {
+        let read = |mut records: Vec<Value>, dial_from: f64, dial: Value| {
+            records.extend([
+                event(1, "app.resume", 0.0, json!({})),
+                event(9, "list.fresh", 9_500.0, json!({})),
+                event(
+                    20,
+                    "drop.detected",
+                    90_000.0,
+                    json!({ "cause": "sshEnded" }),
+                ),
+                event(21, "list.fresh", 92_000.0, json!({})),
+            ]);
+            records.extend(step(2, 1, "link.check", 10.0, 8_000.0, json!({})));
+            records.extend(step(4, 2, "dial.attempt", dial_from, 1_000.0, dial));
+            let run = json!({ "at": 1, "device": "p", "run": { "id": "r" }, "records": records });
+            report(&[run], None, None)
+        };
+        let before = vec![event(
+            6,
+            "drop.detected",
+            8_050.0,
+            json!({ "cause": "sshEnded" }),
+        )];
+        let told_later = step(
+            6,
+            3,
+            "drop.detected",
+            509.0,
+            0.0,
+            json!({ "cause": "replaced" }),
+        );
+        for (report, back) in [
+            (read(before, 8_011.0, json!({ "replaces": true })), 1_450.0),
+            (read(told_later.to_vec(), 510.0, json!({})), 8_991.0),
+        ] {
+            let waits: Vec<_> = report
+                .connections
+                .iter()
+                .map(|one| (one.trigger.as_str(), one.ready_ms))
+                .collect();
+            assert_eq!(
+                waits,
+                [
+                    ("app.resume", Some(9_500.0)),
+                    ("drop.detected", Some(2_000.0))
+                ]
+            );
+            assert_eq!((report.moves.len(), report.drops.len()), (1, 1));
+            assert_eq!(report.moves[0]["backMs"], back);
+            assert_eq!(report.drops[0]["backMs"], 2_000.0);
+            assert!(report.usual.iter().all(|one| one.step != "drop.detected"));
+        }
     }
 }

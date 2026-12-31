@@ -65,7 +65,7 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
     if json {
         super::output::print_json(&json!({
             "ok": true, "phones": report.phones, "connections": report.connections,
-            "slowest": slowest(&report, slow), "usual": report.usual, "drops": report.drops,
+            "slowest": slowest(&report, slow), "usual": report.usual, "drops": report.drops, "moves": report.moves,
         }));
         return Ok(());
     }
@@ -104,8 +104,12 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
             ms_text(row.slow_ms),
         );
     }
-    println!("\nDrops: {}", report.drops.len());
-    for drop in &report.drops {
+    println!(
+        "\nDrops: {}. Replaced by the phone itself: {}",
+        report.drops.len(),
+        report.moves.len()
+    );
+    for drop in report.drops.iter().chain(&report.moves) {
         let back = match (drop["backMs"].as_f64(), drop["back"].as_str()) {
             (Some(ms), Some(goal)) => format!("{goal} again after {}", ms_text(ms)),
             _ => "not back before the next event".to_string(),
