@@ -127,8 +127,8 @@ impl NativeChatView {
             && self.composer_rows.lines >= EXPAND_SHOWS_FROM_LINES
     }
 
-    /// Whether the row counts the button's width, shown or not: what folds into More actions must
-    /// not change when a text gets long, or the buttons beside it would move.
+    /// Whether the row keeps the button's place, shown or not: neither what folds into More actions
+    /// nor the model's name may change when a text gets long.
     pub(super) fn composer_maximize_has_place(&self) -> bool {
         self.maximized_window.is_some()
             || (!self.collab_guest()

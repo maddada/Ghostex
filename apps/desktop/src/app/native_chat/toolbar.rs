@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 /// This order is also the order controls fold into More actions. Files and links left this row for More actions on 2026-10-15 (actions.rs, `files_links_row`). On the phone, attaching left the rows under ••• for a tile above them on 2026-12-26 (gx-core sidebar_menu/layout.rs, `phone_chat_more`).
 ///
 /// CDXC:SessionChat 2026-12-31 DECISION:
-/// User: "I think we need to move the maximize button that appears in mobile and desktop chat box to be to the left of the 3 dots button". From four lines of text it stands directly left of •••, or where ••• would be in a box without one, looking like its neighbours; in the maximized box Minimize stands on the same spot of the screen (maximized.rs), so a second click undoes the first. The row is lined up at its right, so nothing right of the button moves when it comes or goes, and its width always counts (`composer_maximize_has_place`). In a narrow box Note folds first, then Terminal View, then the model's name is cut; ••• and Send never give way. Supersedes the text's top right corner of 2026-12-22.
+/// User: "I think we need to move the maximize button that appears in mobile and desktop chat box to be to the left of the 3 dots button". From four lines of text it stands directly left of •••, or where ••• would be in a box without one, looking like its neighbours; in the maximized box Minimize stands on the same spot of the screen (maximized.rs), so a second click undoes the first. The row is lined up at its right, and its place is kept empty while it is away (`composer_maximize_has_place`), so nothing moves when it comes or goes. In a narrow box Note folds first, then Terminal View, then the model's name is cut, the same with and without the button; ••• and Send never give way. Supersedes the text's top right corner of 2026-12-22.
 ///
 /// CDXC:SessionChat 2026-10-20 DECISION:
 /// User: "Please make the dictation button always show up here. At the bottom right next to the send button." Dictate is not in this list: `render_toolbar` draws it right before Send and it never folds into More actions. The phone does the same (apps/mobile/app/src/chat/native/composer/menus.ts).
@@ -293,17 +293,18 @@ impl NativeChatView {
         } else if self.composer_expand_shown() {
             Some(self.host_button("maximizeComposer", "titlebar/maximize.svg", p, cx))
         } else {
-            None
+            self.composer_maximize_has_place().then(|| {
+                div()
+                    .flex_shrink_0()
+                    .size(px(BUTTON_SIZE * p.scale))
+                    .into_any_element()
+            })
         };
         if self.in_gx_air {
             return self.finish_toolbar(toolbar.children(maximize), p, window, cx);
         }
         if let Some(v2_button) = self.render_coordinator_v2_toolbar_button(p, cx) {
             toolbar = toolbar.child(v2_button);
-            // The one thing left of the button's place, which it would push away.
-            if maximize.is_none() && self.composer_maximize_has_place() {
-                toolbar = toolbar.child(div().flex_shrink_0().size(px(BUTTON_SIZE * p.scale)));
-            }
         }
         toolbar = toolbar.children(maximize).child(self.host_button(
             "moreActions",
