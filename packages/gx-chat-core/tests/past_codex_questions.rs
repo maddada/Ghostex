@@ -1,5 +1,5 @@
 //! A question Codex asked before another agent got the chat (GitHub #3598), or before Codex started
-//! again: it is read in the chat, never answered on a card, and words typed for it are kept. A
+//! again: it is never on a card, and words typed for it are kept. A
 //! question of the Codex that has the chat now stays open. Every test drives the chat core the way
 //! a host does and reads the renderer document.
 
@@ -115,7 +115,7 @@ fn message_box(effects: &[Effect]) -> Option<&str> {
 }
 
 #[test]
-fn an_earlier_agents_question_is_read_in_the_chat_and_never_open() {
+fn an_earlier_agents_question_is_never_open() {
     let chat = Chat::open(
         "antigravity",
         json!(ALL_PAST),
@@ -123,25 +123,7 @@ fn an_earlier_agents_question_is_read_in_the_chat_and_never_open() {
     );
     assert_eq!(chat.open_question(), None);
     let drawn = chat.document().to_string();
-    assert!(
-        drawn.contains("Question from Codex: Which theme?"),
-        "{drawn}"
-    );
-    assert!(drawn.contains("- Light"));
-}
-
-#[test]
-fn an_answered_question_is_not_written_out_again() {
-    let chat = Chat::open(
-        "antigravity",
-        json!(ALL_PAST),
-        json!([question("q", ASKED_AT, "Which theme?"), {
-            "id": "a", "role": "user", "source": "transcript", "timestamp": ASKED_AT + 1,
-            "blocks": [{ "type": "text", "text": "> Which theme?\n\nDark" }],
-        }]),
-    );
-    assert_eq!(chat.open_question(), None);
-    assert!(!chat.document().to_string().contains("Question from Codex"));
+    assert!(drawn.contains("I am building the page meanwhile."));
 }
 
 /// The question of the Codex that has the chat now is the one thing this must never take away.

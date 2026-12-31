@@ -1,12 +1,11 @@
 //! Codex's questions that are not open any more, because its run ended or another agent has the
-//! chat now (`ChatState::session::async_questions_since`): the chat keeps them readable, and an
-//! answer the user was still giving to one is never lost.
+//! chat now (`ChatState::session::async_questions_since`): an answer the user was still giving to
+//! one is never lost.
 
 use crate::composer::review_comments::append_to_draft;
 use crate::effect::Effect;
-use crate::questions::async_answers::{async_answer_prefix, pending_async_questions};
+use crate::questions::async_answers::pending_async_questions;
 use crate::state::{ChatRow, ChatState};
-use ghostex_gx_protocol::{AsyncQuestion, ChatBlock, ChatRole};
 
 /// What the chat box says when a question went away under a typed answer.
 pub const WORDS_KEPT: &str = "Codex isn't waiting for this answer any more, so it was not sent. Your words are in the message box.";
@@ -15,60 +14,6 @@ pub const NOT_SENT: &str = "Codex isn't waiting for this answer any more, so it 
 
 fn is_past(message: &ChatRow, since: i64) -> bool {
     message.async_questions.is_some() && message.timestamp.is_some_and(|stamp| stamp < since)
-}
-
-/// Takes the open card away from every question older than `since`. One nobody answered stays in
-/// its message as text: Codex's own words there need not name it, and only the card showed it.
-pub fn retire(messages: &mut [ChatRow], since: i64) {
-    for at in 0..messages.len() {
-        if !is_past(&messages[at], since) {
-            continue;
-        }
-        let later = &messages[at + 1..];
-        let unanswered: Vec<AsyncQuestion> = messages[at]
-            .async_questions
-            .iter()
-            .flatten()
-            .filter(|question| {
-                let prefix = async_answer_prefix(&question.title);
-                !holds(&messages[at], |text| text.contains(question.title.trim()))
-                    && !later.iter().any(|message| {
-                        message.role == ChatRole::User
-                            && holds(message, |text| text.starts_with(&prefix))
-                    })
-            })
-            .cloned()
-            .collect();
-        let message = std::sync::Arc::make_mut(&mut messages[at]);
-        message.async_questions = None;
-        if !unanswered.is_empty() {
-            message.blocks.push(ChatBlock::Text {
-                text: as_text(&unanswered),
-            });
-        }
-    }
-}
-
-fn holds(message: &ChatRow, wanted: impl Fn(&str) -> bool) -> bool {
-    message
-        .blocks
-        .iter()
-        .any(|block| matches!(block, ChatBlock::Text { text } if wanted(text)))
-}
-
-fn as_text(questions: &[AsyncQuestion]) -> String {
-    questions
-        .iter()
-        .map(|question| {
-            let mut text = format!("Question from Codex: {}", question.title.trim());
-            for (at, option) in question.options.iter().flatten().enumerate() {
-                text.push_str(if at == 0 { "\n\n- " } else { "\n- " });
-                text.push_str(option.trim());
-            }
-            text
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
 }
 
 /// Gives back the answers the user was giving in this view to questions that are past now: the

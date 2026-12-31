@@ -149,16 +149,21 @@ fn the_running_codexs_questions_stay_open() {
     );
 }
 
-/// A chat imported from Codex, before and after Codex runs in it here.
+/// A sleeping chat that never left Codex keeps its card, also in another project.
 #[test]
-fn an_imported_chat_asks_nothing_until_its_codex_runs() {
-    let (_temp, state, project, session) = chat("codex", json!({}));
-    let mut row = stored(&state, &project, &session);
-    row["lifecycleState"] = json!("sleeping");
-    assert!(async_questions_since(&row).is_some_and(|since| since > ASKED_AT));
-    // Running, and its start not seen yet: a question that may be open is never hidden.
-    row["lifecycleState"] = json!("running");
-    assert_eq!(async_questions_since(&row), None);
+fn a_chat_that_never_left_codex_keeps_its_card() {
+    for joined in [
+        Value::Null,
+        json!({ "history": "/h.jsonl", "since": ASKED_AT + 60_000, "lastAgentId": "codex",
+            "divider": "fork-boundary:moved:folder:1" }),
+        json!({ "history": "/h.jsonl", "since": ASKED_AT + 60_000, "lastAgentId": "codex" }),
+    ] {
+        let (_temp, state, project, session) = chat("codex", json!({}));
+        let mut row = stored(&state, &project, &session);
+        row["lifecycleState"] = json!("sleeping");
+        row["runtimeSettings"]["joinedChat"] = joined;
+        assert_eq!(async_questions_since(&row), None);
+    }
 }
 
 #[test]
@@ -169,7 +174,8 @@ fn codex_back_in_its_chat_keeps_only_questions_after_the_line() {
         json!({
             // Its first run's start, which came back with its settings.
             "sessionChatCodexStartedAt": "2020-01-01T00:00:00.000Z",
-            "joinedChat": { "history": "/h.jsonl", "since": since,
+            "joinedChat": { "history": "/h.jsonl", "since": since, "lastAgentId": "claude",
+                "divider": "fork-boundary:switched:codex:1",
                 "start": { "path": "/rollout.jsonl", "offset": 900 } },
         }),
     );

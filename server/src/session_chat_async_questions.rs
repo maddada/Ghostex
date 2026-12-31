@@ -278,25 +278,40 @@ fn broadcast(
 /// Turn completion and compaction do not start a new run, so questions still pending there remain answerable.
 ///
 /// CDXC:SessionChat 2026-12-31 WHY:
-/// That start belongs to Codex, so a chat that changed its agent set it aside, and with no boundary every question Codex ever asked in the chat came back as an open card nobody could answer or skip (GitHub #3598). Another agent never has a question of Codex's open, and when Codex gets the chat back, what is above the last divider is past. The rows keep their questions: the chat shows them as past ones.
+/// That start belongs to Codex, so a chat that changed its agent set it aside, and with no boundary every question Codex ever asked in the chat came back as an open card nobody could answer or skip (GitHub #3598). Another agent never has a question of Codex's open, and when Codex gets the chat back, what is above the last divider is past. The rows keep their questions (joined_chat/past_questions.rs).
 pub(crate) fn async_questions_since(session: &Value) -> Option<i64> {
     let started = codex_run_started_at(session);
-    // An imported chat whose Codex never ran here has no start, and nothing open either.
-    let never_ran = started.is_none()
-        && matches!(
-            session.get("lifecycleState").and_then(Value::as_str),
-            Some("sleeping" | "stopped")
-        );
-    if never_ran || another_agent_has_chat(session) {
+    if another_agent_has_chat(session) {
         return Some(EVERY_QUESTION_IS_PAST);
     }
-    // The current agent's rows are all given a time after the divider (`settle_after`).
-    let divider = session
-        .pointer("/runtimeSettings/joinedChat/since")
-        .and_then(Value::as_i64)
-        .filter(|since| *since > 0)
-        .map(|since| since + 1);
-    started.max(divider)
+    started.max(codex_got_chat_back_at(session))
+}
+
+/// The first time a row can have since another agent had this chat of Codex's: its current agent's
+/// rows are all given one after the divider (`settle_after`). A chat that only went to another
+/// project or computer never left Codex.
+fn codex_got_chat_back_at(session: &Value) -> Option<i64> {
+    let joined = session.pointer("/runtimeSettings/joinedChat")?;
+    let text = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let divider = text(joined, "divider");
+    let last = text(joined, "lastAgentId");
+    // No line at all: the agent between said nothing (or a move was taken back).
+    let unmarked = divider.is_empty()
+        && joined
+            .get("parts")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| !parts.is_empty());
+    let left_codex = unmarked
+        || crate::joined_chat::dividers::is_switch(&divider)
+        || (!last.is_empty() && !last.eq_ignore_ascii_case(&text(session, "agentId")));
+    let since = joined.get("since")?.as_i64()?;
+    (left_codex && since > 0).then_some(since + 1)
 }
 
 /// The end of the year 9999: later than any question, and a whole number in every client.
