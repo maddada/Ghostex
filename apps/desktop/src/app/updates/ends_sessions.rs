@@ -24,7 +24,7 @@ impl crate::GhostexGpuiApp {
         if core.presentation().loaded_live(&MachineId::Local).is_none() {
             return EndingSessions::Unknown;
         }
-        match ghostex_gx_core::running_local_session_ids(core).len() {
+        match ghostex_gx_core::started_local_session_count(core) {
             0 => EndingSessions::None,
             count => EndingSessions::Some(count),
         }

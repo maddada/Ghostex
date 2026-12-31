@@ -139,7 +139,9 @@ pub use resolve::{
     local_project_group_project_id, view_has_action_project,
     NATIVE_PROJECT_PATH_ACTION_MESSAGE_TYPE, NATIVE_PROJECT_PATH_ACTION_MESSAGE_VERSION,
 };
-pub use sleep_sweep::{running_local_session_ids, titlebar_sleep_inactive_ids};
+pub use sleep_sweep::{
+    running_local_session_ids, started_local_session_count, titlebar_sleep_inactive_ids,
+};
 pub use snooze::{
     apply_snooze_answer, iso_string_from_ms, owns_snooze_action, owns_snooze_message,
     plan_snooze_action, plan_snooze_request, SnoozeAction, SnoozeCall, SnoozeFollowUp,
