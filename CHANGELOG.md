@@ -68,6 +68,7 @@
 - **Take its workers along when you move it.** Tick **Move all workers to the other computer**. Their code comes too, also what isn't committed or pushed yet; private files such as `.env` stay.
 - **Coordinators split huge requests between workers.** A long list or a big spec no longer goes to one worker that gets stuck on it. The coordinator splits it at once when the parts are clear, or first sends a worker to look and make a plan. The workers take turns with heavy builds and tests, and a worker whose task turns out too big says so.
 - **Coordinators are woken only when it matters.** A worker now writes to its coordinator itself: when it has a question, is stuck, or something else should start. Until now every pause of a worker woke it. If a worker stops without a word, Ghostex asks it first. Every half hour, if something changed, a small helper gives the coordinator a short summary of how the work stands.
+- **A coordinator tells you once when everything is done,** and no longer says Finished while its workers are still running.
 - **The chat shows what its threads sent to your Inbox,** where it came in, with a green check once you answered. Questions also reach a coordinator that sleeps.
 - **Hand over to a new coordinator** with the goal, rules, notes and open work. The finished work stays in the old chat.
 - **One main coordinator per project, also when the project is on several computers.** If a project is on several computers, the gold crown may first be on its oldest coordinator. To move it, right-click the one you want and choose Coordinator > Make Main Coordinator.
@@ -97,6 +98,7 @@
 - **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
 - **Live pages don't ask again what you already answered,** thanks to @suatkocar.
 - **A note beside picked answers goes with them, and a snoozed question always comes back,** thanks to @suatkocar.
+- **The end of the Inbox shows whole titles,** in the chat box and in the panel. The last one could stand there cut in half.
 
 ### 🌊 Sidebar and Flow
 
