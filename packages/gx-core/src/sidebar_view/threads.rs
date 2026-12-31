@@ -832,7 +832,8 @@ mod tests {
                 row("lead", "idle", None),
                 coordinator("l1", "lead"),
                 coordinator("l1x", "l1"),
-                row("t3", "working", Some("l1x")),
+                // Equally recent workers stand by id, so l1xx is the last one.
+                row("a3", "working", Some("l1x")),
                 coordinator("l1xx", "l1x"),
                 row("t4", "working", Some("l1xx")),
             ]
