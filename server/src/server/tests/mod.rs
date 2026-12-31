@@ -43,6 +43,7 @@ mod moved_chat_asks;
 mod named_session_reads;
 mod notification_failures;
 #[cfg(unix)]
+mod old_codex_questions;
 mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;

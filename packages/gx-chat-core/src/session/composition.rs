@@ -762,12 +762,6 @@ fn compose_after(
 /// An async question older than the retirement stamp is no longer offered.
 fn retire_async_questions(state: &ChatState, messages: &mut [ChatRow]) {
     if let Some(since) = state.session.async_questions_since {
-        for message in messages {
-            if message.async_questions.is_some()
-                && message.timestamp.is_some_and(|stamp| stamp < since)
-            {
-                std::sync::Arc::make_mut(message).async_questions = None;
-            }
-        }
+        crate::questions::past_questions::retire(messages, since);
     }
 }

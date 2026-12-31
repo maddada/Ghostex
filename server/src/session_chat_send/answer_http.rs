@@ -1232,7 +1232,10 @@ async fn answer_session_chat_prompt(
     // A notice action (Install OpenCode 2, Restart) is answered by gxserver, not by the OpenCode
     // conversation, which may not exist yet (session_chat_agent_restart.rs).
     if session_chat_agent_for_session(&target.session).as_deref() == Some("opencode")
-        && kind != "restartAgent"
+        && !matches!(
+            kind,
+            "restartAgent" | "asyncQuestion" | "dismissAsyncQuestion"
+        )
         && !crate::acp::session_is_acp(&target.session)
         && crate::acp::channel::live(&target.project_id, &target.session_id, "approve").is_none()
     {
@@ -1283,13 +1286,18 @@ async fn answer_session_chat_prompt(
                 },
             );
         };
-        if session_chat_agent_for_session(&target.session).as_deref() != Some("codex") {
+        // CDXC:SessionChat 2026-12-31 WHY:
+        // Skip only takes the card away, so it never depends on the agent: an old question of Codex's in a chat another agent has now, or one Codex's terminal can't close, stayed for good (GitHub #3598). Codex goes on without an answer either way.
+        let skip = kind == "dismissAsyncQuestion";
+        let codex_has_chat =
+            session_chat_agent_for_session(&target.session).as_deref() == Some("codex");
+        if !codex_has_chat && !skip {
             return domain_error_response(
                 endpoint_path,
                 request_id,
                 DomainStateError {
-                    code: "invalidParams",
-                    message: "Only Codex supports asynchronous questions.".into(),
+                    code: "conflict",
+                    message: "Codex asked this earlier and doesn't have this chat any more, so your answer was not sent.".into(),
                 },
             );
         }
@@ -1319,7 +1327,7 @@ async fn answer_session_chat_prompt(
         } else {
             None
         };
-        if crate::acp::session_is_acp(&target.session) {
+        if !codex_has_chat || crate::acp::session_is_acp(&target.session) {
             if let Some(text) = answer_text {
                 if let Err(error) = crate::acp::channel::steer(&state.paths, &target, &text).await {
                     return domain_error_response(endpoint_path, request_id, error);
@@ -1354,6 +1362,7 @@ async fn answer_session_chat_prompt(
         .await;
         let answer = match answer {
             Ok(Ok(answer)) => answer,
+            _ if skip => None,
             result => {
                 return domain_error_response(
                     endpoint_path,
@@ -1368,16 +1377,45 @@ async fn answer_session_chat_prompt(
                 );
             }
         };
+        // A skipped card is gone at once; closing the question in Codex's own list too is an extra.
+        if skip {
+            if let Err(error) = crate::session_chat_async_questions::dismiss(
+                state,
+                &target.project_id,
+                &target.session_id,
+                question_id,
+            ) {
+                return domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message: error.to_string(),
+                    },
+                );
+            }
+        }
         if let Some(answer) = answer {
-            if let Err(error) = execute_session_chat_send(
+            let driven = execute_session_chat_send(
                 &target.project_id,
                 &target.session_id,
                 &target.zmx_name,
                 "asyncQuestion",
                 vec![SessionChatSendStep::DriveCodexAsyncQuestion(answer)],
             )
-            .await
-            {
+            .await;
+            if let Err(error) = driven {
+                if skip {
+                    eprintln!(
+                        "[gxserver] a skipped question stays in Codex's own list: {}",
+                        error.message
+                    );
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::OK,
+                        rpc_success(request_id, json!({ "queued": false })),
+                    );
+                }
                 return domain_error_response(
                     endpoint_path,
                     request_id,
