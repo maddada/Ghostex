@@ -74,7 +74,7 @@ pub(crate) fn files_line_number_size() -> f32 {
 /// second copy of Inter.
 ///
 /// CDXC:Build 2026-12-31 WHY:
-/// `static`, not `const`, for every large embedded file: a `const` is copied into each compile unit that uses it, and the compiler picks the units. 15.1.0 had three Inter sets without a line about fonts changing.
+/// `static`, not `const`, for every large embedded file: a `const` is copied into each compile unit that uses it, and the compiler picks the units. 15.1.0 had three Inter sets on Linux and two on the Mac and Windows; a Mac trial build of the same night had three.
 /// SEE-ALSO: tooling/release-gpui/size-guard.mjs (`check-repeats`).
 pub(crate) static INTER_LIGHT_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Light.ttf");

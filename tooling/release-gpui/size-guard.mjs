@@ -301,8 +301,9 @@ const GEAR = Uint32Array.from({ length: 256 }, (_, value) =>
 /*
  * CDXC:Build 2026-12-31 WHY:
  * Finds data that sits in a program more than once. A Rust `const` with include_bytes!/include_str!
- * is copied into every compile unit that uses it, and the compiler picks the units, so 15.1.0 had
- * three sets of the Inter fonts (5 MB) without a line about fonts changing. A `static` sits there once.
+ * is copied into every compile unit that uses it, and the compiler picks the units: 15.1.0 had three
+ * sets of the Inter fonts on Linux and two on the Mac and Windows (2.5 MB each), a Mac trial build of
+ * the same night three. A `static` sits there once.
  * Two copies start at any address, so the program is cut where its own bytes say so (a rolling sum
  * over the last 32). When a piece was there before, the two copies are followed to their ends. One
  * pass, a second or two for a whole app.
