@@ -72,10 +72,13 @@ pub(crate) fn handle_coordinator_http_with_caller(
     // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
     // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
     // 60s built-in question Pings.
+    // CDXC:Notifications 2026-12-31: a coordinator's own `item ask` alerts the same way, and the end
+    // of its turn then says nothing (`its_ask_rang` in coordinators/quiet_turn_end.rs).
+    let worker_scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
     if endpoint_path == "/api/coordinatorWork"
         && params.get("op").and_then(Value::as_str) == Some("ask")
-        && output.result.get("workerScoped") == Some(&Value::Bool(true))
         && output.result.get("alreadyOpen").is_none()
+        && (worker_scoped || own_ask_rings(db, params))
     {
         let text = |v: &Value, key: &str| {
             v.get(key)
@@ -83,22 +86,22 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 .unwrap_or_default()
                 .to_string()
         };
-        let coord = (
-            text(&output.result, "coordinatorProjectId"),
-            text(&output.result, "coordinatorSessionId"),
-        );
-        let worker = (
+        let param = |key: &str| {
             params
-                .get("projectId")
+                .get(key)
                 .and_then(Value::as_str)
                 .unwrap_or_default()
-                .to_string(),
-            params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        );
+                .to_string()
+        };
+        let worker = (param("projectId"), param("sessionId"));
+        let coord = if worker_scoped {
+            (
+                text(&output.result, "coordinatorProjectId"),
+                text(&output.result, "coordinatorSessionId"),
+            )
+        } else {
+            worker.clone()
+        };
         let ask_title = params
             .get("text")
             .and_then(Value::as_str)
@@ -1075,4 +1078,28 @@ fn note_item_answer(
         coordinators::approval_with_note(&title, said, note),
     );
     noted.note_in(result);
+}
+
+/// Whether the ask a coordinator just put on its board rings here, and not where its chat or a page
+/// asked the question it names (`--tag`).
+fn own_ask_rings(db: &rusqlite::Connection, params: &Map<String, Value>) -> bool {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    };
+    let tag = text("tag");
+    tag.is_empty()
+        || coordinators::list_work_items(
+            db,
+            &(text("projectId").to_string(), text("sessionId").to_string()),
+        )
+        .is_ok_and(|items| {
+            items
+                .iter()
+                .flat_map(|item| &item.asks)
+                .any(|ask| ask.tag.eq_ignore_ascii_case(tag) && ask.rings_when_asked())
+        })
 }
