@@ -343,6 +343,9 @@ pub fn thread_brief_with_custom(
         "\n\nMatch your title to your latest task: before starting a different one, run `ghostex coordinator rename-self \"<3 to 6 words>\"` (keep it if the user renamed you).",
     );
     // CDXC:Coordinators 2026-12-25 DECISION: user picked "Threads say what they added on their own" (W1025, Q2831): "On the page where you approve the work, and again when it is finished". Moving a chat to another project had shipped as an agent's own addition, approved as one line on a page about something else, and the user later wrote "i dont remember explicitly asking for this". On the same page they turned down sending coordinators the question with each answer, because it "would eat up more tokens which i'm trying to avoid". The rule says "extra sentence" because the first thread that used it named its additions only in its final message and kept the `item done` summary, which is what the user sees on the work item, to the usual two sentences.
+    brief.push_str(
+        "\n\nFor builds, tests and checks, run one command in your background tool and let its completion notification bring you back. On a local worker use `ghostex wait --for 2h \"Build and tests\" -- <program> [args...]` in that tool to pause quiet reminders. If your tool cannot notify you, wait in one command. Read just the relevant lines of large output.",
+    );
     if custom.owns_ticket {
         brief.push_str(
             "\n\nRules (v2 self-service):\n\
