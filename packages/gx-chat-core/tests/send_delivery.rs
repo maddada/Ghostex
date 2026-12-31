@@ -769,6 +769,26 @@ mod queue_waiting {
         );
     }
 
+    /// The phone's app goes to the background while the queued one still waits behind another.
+    #[test]
+    fn leaving_the_app_does_not_send_a_queued_one_into_the_running_turn() {
+        let mut host = working(true);
+        host.enter("a");
+        host.enter_with("b", json!({ "interrupt": true }));
+        assert_eq!(
+            host.held[1]["interrupt"], true,
+            "its copy would stop the agent"
+        );
+        host.act(json!({ "type": "sendWaitingNow", "appLeft": true }));
+        assert!(host.delivered.is_empty(), "gxserver has both copies");
+        host.queue_at(1);
+        host.act(json!({ "type": "sendWaitingNow", "appLeft": true }));
+        assert_eq!(host.went(), list(&[(SEND, "a"), (QUEUE, "b")]));
+        let (_, queued) = &host.delivered[1];
+        assert_eq!(queued["heldAs"], "unsend-b");
+        assert!(queued.get("interrupt").is_none());
+    }
+
     #[test]
     fn unsend_on_the_one_before_lets_them_go() {
         let mut host = working(true);

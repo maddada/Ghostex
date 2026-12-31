@@ -139,6 +139,8 @@ pub struct WaitingMessage {
     /// The agent worked at some moment of the wait, so Queue stands beside it. It stays once it is
     /// there: buttons that move in these few seconds make a press land on the wrong one.
     can_queue: bool,
+    /// It was queued while gxserver kept its copy as a plain send ([`queue`]).
+    copy_sends: bool,
     /// The draft push ahead of the copy: its call, and whether gxserver has the revision.
     push: Option<u64>,
     pushed: bool,
@@ -463,6 +465,7 @@ pub fn intercept(
         due_ms: now + wait_ms,
         copy: Copy::None,
         can_queue: false,
+        copy_sends: false,
         push: None,
         pushed: false,
     });
@@ -865,6 +868,7 @@ pub fn queue(state: &mut ChatState, context: &ChatContext, message: Option<&str>
     for (at, waiting) in state.composer.unsend.waiting.iter_mut().enumerate() {
         if at >= first && waiting.can_queue && queues_instead(waiting) {
             waiting.action.kind = ActionKind::Queue;
+            waiting.copy_sends = matches!(waiting.copy, Copy::Kept { .. });
             waiting.action.params.remove("interrupt");
             waiting.due_ms = waiting.due_ms.min(ahead_ms);
             bubbles.extend(waiting.pending_id.take());
@@ -946,16 +950,18 @@ pub fn send_before_change(state: &mut ChatState) -> bool {
 
 /// The phone is about to stop running this chat (the app went to the background, where the clock
 /// stands still): what gxserver has no confirmed copy of leaves now, so no message sits on a
-/// locked phone. A copy it has goes out by itself.
+/// locked phone. A copy it has goes out by itself, unless the message was queued since: that copy
+/// would go into the running turn, or stop it.
 pub fn send_uncopied(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let last = state.composer.unsend.waiting.iter().rposition(|waiting| {
-        !matches!(
-            waiting.copy,
-            Copy::Kept {
-                confirmed: true,
-                ..
-            }
-        )
+        waiting.copy_sends
+            || !matches!(
+                waiting.copy,
+                Copy::Kept {
+                    confirmed: true,
+                    ..
+                }
+            )
     });
     match last.map(|at| shown_id(&state.composer.unsend.waiting[at])) {
         Some(message) => end_wait(state, context, Some(&message)),
