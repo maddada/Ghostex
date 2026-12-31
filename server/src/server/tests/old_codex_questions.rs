@@ -75,8 +75,14 @@ async fn press(state: &AppState, project: &str, session: &str, mut press: Value)
 async fn another_agents_chat_closes_codexs_old_question_and_refuses_its_answer() {
     for agent in ["antigravity", "claude", "opencode"] {
         // The ids an older Ghostex could leave behind on the row.
-        let (_temp, state, project, session) =
-            chat(agent, json!({ "sessionChatAsyncQuestionIds": ["q:0"] }));
+        let (_temp, state, project, session) = chat(
+            agent,
+            json!({
+                "sessionChatAsyncQuestionIds": ["q:0"],
+                "joinedChat": { "history": "/h.jsonl", "since": ASKED_AT + 60_000,
+                    "lastAgentId": "codex", "divider": "fork-boundary:switched:claude:1" },
+            }),
+        );
         let row = stored(&state, &project, &session);
         assert_eq!(pending_question_count(&row), 0, "{agent} asks nothing");
         assert!(async_questions_since(&row).is_some_and(|since| since > ASKED_AT));

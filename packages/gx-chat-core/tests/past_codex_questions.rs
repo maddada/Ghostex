@@ -3,6 +3,7 @@
 //! question of the Codex that has the chat now stays open. Every test drives the chat core the way
 //! a host does and reads the renderer document.
 
+use ghostex_gx_chat_core::session::composition::compose;
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatFrame, ChatRpcMethod, ChatSnapshotFrame, ChatStateFrame,
     ComposerBootRead, Effect, Event, RpcOutcome, StartConfig, UserAction,
@@ -122,8 +123,9 @@ fn an_earlier_agents_question_is_never_open() {
         json!([question("q", ASKED_AT, "Which theme?")]),
     );
     assert_eq!(chat.open_question(), None);
-    let message = &chat.core.state().messages.list[0];
-    assert_eq!(message.id, "q", "the message itself stays in the chat");
+    let drawn = compose(chat.core.state(), None, true);
+    let message = drawn.iter().find(|message| message.id == "q");
+    let message = message.expect("the message itself stays in the chat");
     assert!(message.async_questions.is_none());
 }
 
