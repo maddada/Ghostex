@@ -11,6 +11,7 @@
 - **The Inbox's projects menu is quicker.** It has buttons for **Select all**, **Deselect all** and **Invert**, and **Only** on each project when you point at it. Muted projects are folded at its end, and a click on one unmutes it.
 - **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
 - **Queue a message you just sent.** While the agent works, a clock stands beside Unsend: press it and the message waits in the queue until the agent or coordinator has finished its reply, then goes by itself. On the computer Tab does the same while the chat box is empty. On the phone too.
+- **A queued message has its buttons in its popup too.** Click a queued message: **Edit**, **Pause** and **Send now** are at the bottom right, and **Delete** at the bottom left.
 
 ## 15.1.0 - 2026-12-31
 
