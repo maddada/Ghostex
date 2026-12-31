@@ -48,6 +48,16 @@ pub(crate) enum UpdateQuestion {
     Declined,
 }
 
+impl UpdateQuestion {
+    /// An update item's `question` (Settings > Updates).
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Declined => "declined",
+        }
+    }
+}
+
 /// What follows a request that was answered.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AfterRequest {

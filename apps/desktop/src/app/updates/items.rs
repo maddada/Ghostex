@@ -201,10 +201,7 @@ impl GhostexGpuiApp {
                 item.insert("state".into(), json!(state));
                 item.insert(
                     "question".into(),
-                    json!(update.question.map(|question| match question {
-                        UpdateQuestion::Open => "open",
-                        UpdateQuestion::Declined => "declined",
-                    })),
+                    json!(update.question.map(UpdateQuestion::wire)),
                 );
                 item.insert("canUpdate".into(), json!(supported && available && !busy));
                 item.insert("canAuto".into(), json!(supported));

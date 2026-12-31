@@ -15,6 +15,7 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::model::command_pane_focus_return::*;
+use crate::app::remote_conn::app_update::UpdateQuestion;
 use crate::app::window::modal_window_frame::*;
 use crate::app::window::native_modal_kit::palette::*;
 use crate::app::window::native_modal_kit::shell::*;
@@ -706,6 +707,9 @@ impl GhostexGpuiApp {
         if kind == GpuiAppModalKind::RemoteUpdateConfirm {
             self.remote_update_question_closed(cx);
         }
+        if kind == GpuiAppModalKind::UpdateAvailable {
+            self.set_own_update_question(UpdateQuestion::Declined, cx);
+        }
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
@@ -803,6 +807,9 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::RemoteUpdateConfirm {
             self.decline_remote_update_questions(cx);
+        }
+        if modal.kind == GpuiAppModalKind::UpdateAvailable {
+            self.set_own_update_question(UpdateQuestion::Declined, cx);
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::Downgrade {
