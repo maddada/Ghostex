@@ -116,13 +116,14 @@ pub(crate) fn create_started_workspace_terminal(
     let project = repository.get_project(&project_id)?.ok_or_else(|| {
         DomainStateError::not_found(format!("Project {project_id} does not exist."))
     })?;
-    let cwd = string_field(&project, "path")
-        .filter(|path| cwd_exists(path))
-        .ok_or_else(|| {
-            ZmxEndpointError::DependencyUnavailable(
-                "Cannot start terminal because the project directory is missing.".to_string(),
-            )
-        })?;
+    let path = string_field(&project, "path").unwrap_or_default();
+    if !cwd_exists(&path) {
+        return Err(ZmxEndpointError::DependencyUnavailable(format!(
+            "The terminal can't start because the project's folder can't be reached: {path}."
+        ))
+        .into());
+    }
+    let cwd = path;
     // The new terminal's daemon runs from a copy of the app that outlives updates (zmx/session_host.rs).
     let zmx = super::session_daemon_zmx(require_zmx()?);
     let mut create_params = Map::new();
