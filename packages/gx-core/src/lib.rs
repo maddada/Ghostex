@@ -290,6 +290,7 @@ pub use crate::sidebar_menu::{
     NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, NEW_SPACE_ACTION, SHOW_ONLY_TAGGED_LABEL,
     TOGGLE_PROJECTS_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
+pub use crate::sidebar_menu::{same_name_notes, PROJECT_PICKER_PLACEHOLDER};
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
 pub mod session_menu_layout {

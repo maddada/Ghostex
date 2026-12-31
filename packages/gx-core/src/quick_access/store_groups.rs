@@ -30,6 +30,7 @@ pub fn quick_access_store_groups(
                 }
                 .to_workspace_project_id()
             }),
+            project_path: (core.project_context.as_ref()).map(|project| project.path.clone()),
             remote_machine_id: core
                 .remote_machine
                 .as_ref()

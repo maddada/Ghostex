@@ -168,32 +168,38 @@ impl GpuiFindPromptsModalWindow {
             )
             .enumerate()
             .collect(),
-            FindMenu::Project => self
-                .project_menu_rows()
-                .into_iter()
-                .enumerate()
-                .map(|(position, row)| {
-                    let row = match row.and_then(|index| self.project_facets.get(index)) {
-                        None => MenuRow {
-                            label: SharedString::new_static("All projects"),
-                            dot: None,
-                            checked: self.project.is_none(),
-                            tooltip: None,
-                            hint: None,
-                            disabled: false,
-                        },
-                        Some(facet) => MenuRow {
-                            label: facet.name.clone().into(),
-                            dot: None,
-                            checked: self.project.as_deref() == Some(facet.path.as_str()),
-                            tooltip: Some(facet.path.clone()),
-                            hint: None,
-                            disabled: false,
-                        },
-                    };
-                    (position, row)
-                })
-                .collect(),
+            FindMenu::Project => {
+                let places: Vec<(&str, &str)> = (self.project_facets.iter())
+                    .map(|facet| (facet.name.as_str(), facet.path.as_str()))
+                    .collect();
+                let notes = ghostex_gx_core::same_name_notes(&places);
+                self.project_menu_rows()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(position, row)| {
+                        let note = row.and_then(|index| notes.get(index).cloned().flatten());
+                        let row = match row.and_then(|index| self.project_facets.get(index)) {
+                            None => MenuRow {
+                                label: SharedString::new_static("All projects"),
+                                dot: None,
+                                checked: self.project.is_none(),
+                                tooltip: None,
+                                hint: None,
+                                disabled: false,
+                            },
+                            Some(facet) => MenuRow {
+                                label: facet.name.clone().into(),
+                                dot: None,
+                                checked: self.project.as_deref() == Some(facet.path.as_str()),
+                                tooltip: Some(facet.path.clone()),
+                                hint: note,
+                                disabled: false,
+                            },
+                        };
+                        (position, row)
+                    })
+                    .collect()
+            }
             FindMenu::Actions => self.action_menu_rows(),
         };
         let highlight = self.menu_highlight.min(rows.len().saturating_sub(1));

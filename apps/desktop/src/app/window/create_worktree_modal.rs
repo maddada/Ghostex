@@ -643,6 +643,7 @@ impl GpuiCreateWorktreeModalWindow {
                 (
                     vec![ModalSearchableSelectRow {
                         label: EXISTING_EMPTY_ROW.to_string(),
+                        note: None,
                         disabled: true,
                     }],
                     vec![None],
@@ -663,6 +664,7 @@ impl GpuiCreateWorktreeModalWindow {
             if modal_select_filter_matches(&query, &search_text) {
                 rows.push(ModalSearchableSelectRow {
                     label,
+                    note: None,
                     disabled: false,
                 });
                 indices.push(Some(index));
@@ -678,6 +680,7 @@ impl GpuiCreateWorktreeModalWindow {
                 (
                     vec![ModalSearchableSelectRow {
                         label: BRANCH_EMPTY_ROW.to_string(),
+                        note: None,
                         disabled: true,
                     }],
                     vec![None],
@@ -693,6 +696,7 @@ impl GpuiCreateWorktreeModalWindow {
             if modal_select_filter_matches(&query, &label) {
                 rows.push(ModalSearchableSelectRow {
                     label,
+                    note: None,
                     disabled: false,
                 });
                 indices.push(Some(index));
