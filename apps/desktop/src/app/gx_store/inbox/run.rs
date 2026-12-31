@@ -331,9 +331,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Later: the item stays in the Inbox and the run goes on.
+    /// Skip: the item stays in the Inbox and the run goes on.
     pub(crate) fn inbox_run_later(&mut self, on: &InboxStepId, cx: &mut gpui::Context<Self>) {
-        self.inbox_run_send(on, InboxMark::Later, "Kept for later", Vec::new(), true, cx);
+        self.inbox_run_send(
+            on,
+            InboxMark::Later,
+            ghostex_i18n::tr("Skipped"),
+            Vec::new(),
+            true,
+            cx,
+        );
     }
 
     pub(crate) fn inbox_run_skip(&mut self, project: &str, cx: &mut gpui::Context<Self>) {

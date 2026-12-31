@@ -1,4 +1,4 @@
-//! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Later as plain text at the
+//! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Tomorrow as plain text at the
 //! left, Reply, Comment + queue and Queue it (both icons) at the right in the card's neutral button look. Queue it shows the next
 //! suggestion in the same card (suggestion_queue.rs). Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
@@ -36,8 +36,8 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let s = p.scale;
-        // Both clear the card without telling the agent: Dismiss for good, Later until tomorrow. A
-        // snoozed suggestion's card has no Later.
+        // Both clear the card without telling the agent: Dismiss for good, Tomorrow until then. A
+        // snoozed suggestion's card has no Tomorrow.
         let mut left = Vec::new();
         for (name, id) in [
             ("notNow", "suggestion-not-now"),
