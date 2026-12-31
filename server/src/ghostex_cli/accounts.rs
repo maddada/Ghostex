@@ -38,7 +38,8 @@ bucket — it does NOT reset regular weekly (`7d`) usage for Opus or Sonnet.
 
 `accounts use-reset` spends one available limit reset (by default the soonest expiring one that
 helps with what ran out; resets that only cover a model with room are left alone unless you name
-one with `--reset <n>`, in `accounts status` order) and prints the outcome and updated usage reading.
+one with `--reset <n>`, in `accounts status` order; name one only when the user still wants it)
+and prints the outcome and updated usage reading.
 Never spend a limit reset on your own; agents may run `use-reset` only when the user asks for it.
 Before running `use-reset` on a `scope`-labeled reset (even when the user asks to use a reset),
 check that bucket's current usage first (`ghostex accounts status` or `--json`). If that bucket
@@ -754,6 +755,8 @@ pub(crate) struct LimitResetSummary {
     pub(crate) count: u64,
     pub(crate) resets: Vec<LimitResetItem>,
     pub(crate) error: Option<String>,
+    /// One of the account's limits is used up.
+    ran_out: bool,
 }
 
 impl LimitResetSummary {
@@ -796,8 +799,8 @@ impl LimitResetSummary {
     }
 
     /// The reset `use-reset` spends when none is named, with its number: the soonest expiring one
-    /// that helps with what ran out, else the soonest for all usage. `None` when all are for a
-    /// model that has room (or can't give any), which only the user may spend.
+    /// that helps with what ran out; else the soonest for all usage, but only while nothing ran
+    /// out or its computer doesn't say what it clears. `None`: spending one is the user's call.
     fn pick(&self) -> Option<(usize, &LimitResetItem)> {
         let first = |wanted: &dyn Fn(&LimitResetItem) -> bool| {
             self.resets
@@ -807,10 +810,29 @@ impl LimitResetSummary {
                 .map(|(index, item)| (index + 1, item))
         };
         let usable = |item: &LimitResetItem| item.id.is_some() && !item.is_paused();
+        let general = |item: &LimitResetItem| {
+            item.scope.is_none() && (!self.ran_out || item.fit == ResetFit::Unknown)
+        };
         first(&|item| usable(item) && item.fit == ResetFit::Helps)
-            .or_else(|| first(&|item| usable(item) && item.scope.is_none()))
-            .or_else(|| first(&|item| item.id.is_some() && item.scope.is_none()))
-            .or_else(|| first(&|item| item.scope.is_none()))
+            .or_else(|| first(&|item| usable(item) && general(item)))
+            .or_else(|| first(&|item| item.id.is_some() && general(item)))
+            .or_else(|| first(&general))
+    }
+
+    /// Why [`Self::pick`] named none.
+    fn why_none(&self, row: &Value) -> String {
+        if self
+            .resets
+            .iter()
+            .any(|item| item.is_paused() && item.fit == ResetFit::Helps)
+        {
+            return "The reset that would help is paused by Anthropic for now.".into();
+        }
+        let credits = row["resetCreditDetails"].as_array();
+        credits
+            .filter(|credits| reset_rule::all_for(credits).is_some())
+            .and_then(|credits| reset_rule::only_resets_line(row, &credits[0]))
+            .unwrap_or_else(|| "No reset it has clears the limit that ran out.".into())
     }
 }
 
@@ -873,6 +895,7 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
             count: resets.len() as u64,
             resets,
             error,
+            ran_out: reset_rule::ran_out(row),
         };
     }
     let count = row["resetCredits"].as_u64().unwrap_or(0);
@@ -880,6 +903,7 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
         count,
         resets: Vec::new(),
         error,
+        ran_out: reset_rule::ran_out(row),
     }
 }
 
@@ -1133,18 +1157,11 @@ fn run_use_reset(args: &[String]) -> CliResult<()> {
         None => match summary.pick() {
             Some(picked) => picked,
             None => {
-                let message = match (row["resetCreditDetails"].as_array(), &summary.resets[0].id) {
-                    (Some(credits), Some(id)) => credits
-                        .iter()
-                        .find(|credit| credit["id"].as_str() == Some(id))
-                        .and_then(|credit| reset_rule::only_resets_line(row, credit)),
-                    _ => None,
-                };
                 finish_use_reset(
                     "nothingToReset",
                     &format!(
-                        "{} Nothing was used. To use one anyway, name it with --reset 1.",
-                        message.unwrap_or_else(|| "No reset helps with what ran out.".into())
+                        "{} Nothing was used. Tell the user; only if they still want it, name it with --reset <n>.",
+                        summary.why_none(row)
                     ),
                     row,
                     None,
@@ -1446,6 +1463,26 @@ mod tests {
         assert_eq!(picked(&row(100., 0., &[true, false])), Some(2));
         // Nothing ran out: the soonest for all usage, as before.
         assert_eq!(picked(&row(60., 0., &[false, false])), Some(1));
+        // Fable ran out, and the one for all usage doesn't clear Fable's limit.
+        let mut leaves_fable = row(60., 100., &[false]);
+        leaves_fable["resetCreditDetails"][0]["clears"] = json!(["five_hour", "seven_day"]);
+        assert_eq!(picked(&leaves_fable), None);
+        let why = |row: &Value| limit_resets(row, chrono::Utc::now()).why_none(row);
+        assert_eq!(
+            why(&leaves_fable),
+            "No reset it has clears the limit that ran out."
+        );
+        let mut only_short = row(100., 0., &[false]);
+        only_short["resetCreditDetails"][0]["clears"] = json!(["five_hour"]);
+        assert_eq!(picked(&only_short), None);
+        // Its computer doesn't say what it clears: as before.
+        let mut unsaid = row(100., 0., &[false]);
+        unsaid["resetCreditDetails"][0]["clears"] = Value::Null;
+        assert_eq!(picked(&unsaid), Some(1));
+        let mut paused = row(60., 100., &[true]);
+        paused["resetCreditDetails"][0]["note"] = json!("Paused by Anthropic for now.");
+        assert_eq!(picked(&paused), None);
+        assert!(why(&paused).contains("paused"));
     }
 
     #[test]

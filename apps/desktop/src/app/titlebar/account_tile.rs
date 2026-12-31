@@ -86,9 +86,17 @@ pub(super) fn tile_fill(
 
 /// Whether `account`'s saved resets are worth a mark on its tile now: one of them helps with what
 /// ran out in `reading`, the usage the tile shows.
-pub(super) fn reset_worth_showing(account: &Value, reading: &Value, fill: &TileFill) -> bool {
+pub(super) fn reset_worth_showing(
+    account: &Value,
+    reading: &Value,
+    fill: &TileFill,
+    now: i64,
+) -> bool {
+    let expired = |at: &str| {
+        chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|at| at.timestamp_millis() <= now)
+    };
     matches!(fill, TileFill::Numbers { .. })
-        && ghostex_gx_protocol::limit_resets::has_helpful_reset(account, reading)
+        && ghostex_gx_protocol::limit_resets::has_helpful_reset(account, reading, expired)
 }
 
 #[cfg(test)]
@@ -148,14 +156,25 @@ mod tests {
         let fable = account(json!(["seven_day_overage_included"]));
         let all = account(json!(["five_hour", "seven_day"]));
         let shown = numbers(&[0.0, 100.0]);
-        assert!(!reset_worth_showing(&fable, &reading(100.0, 0.0), &shown));
-        assert!(reset_worth_showing(&fable, &reading(60.0, 100.0), &shown));
-        assert!(reset_worth_showing(&all, &reading(100.0, 0.0), &shown));
-        assert!(!reset_worth_showing(&all, &reading(60.0, 0.0), &shown));
+        assert!(!reset_worth_showing(
+            &fable,
+            &reading(100.0, 0.0),
+            &shown,
+            0
+        ));
+        assert!(reset_worth_showing(
+            &fable,
+            &reading(60.0, 100.0),
+            &shown,
+            0
+        ));
+        assert!(reset_worth_showing(&all, &reading(100.0, 0.0), &shown, 0));
+        assert!(!reset_worth_showing(&all, &reading(60.0, 0.0), &shown, 0));
         assert!(!reset_worth_showing(
             &all,
             &reading(100.0, 0.0),
-            &TileFill::Word(TileWord::SignIn)
+            &TileFill::Word(TileWord::SignIn),
+            0
         ));
     }
 }

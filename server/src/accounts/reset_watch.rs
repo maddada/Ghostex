@@ -20,6 +20,7 @@ use crate::{
     server::AppState,
 };
 use chrono::{DateTime, Duration as Span, Utc};
+use ghostex_gx_protocol::limit_resets::ResetFit;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -124,9 +125,14 @@ pub(crate) fn decide(
     let fresh = is_fresh(account, now);
     let limited = used_up(account);
     // One that leaves a used-up limit in place gives no room, and Anthropic's status refuses it.
+    // Codex names no limits and nobody is asked again, so there the shared rule decides: one
+    // model's used-up week doesn't spend a reset for the whole account.
     let clears = match first.clears {
         Some(_) => super::autopilot_reset::frees(first, &limited),
-        None => account.provider == Provider::Codex,
+        None => {
+            account.provider == Provider::Codex
+                && super::autopilot_reset::fit(account, first) == ResetFit::Helps
+        }
     };
     let mut redeem = None;
     let mut wait = None;
@@ -144,6 +150,8 @@ pub(crate) fn decide(
         } else {
             redeem = Some(RedeemReason::LastCall);
         }
+    } else if at_limit && fresh && remaining <= Span::hours(24) && !limited.is_empty() {
+        wait = Some("This reset doesn't clear the limit that ran out.");
     }
     Some(Decision {
         credit_id: first.id.clone(),
@@ -1245,10 +1253,29 @@ mod tests {
         assert_eq!(warned(&both).as_deref(), Some("all"));
         let all = account(100., 0., &[("all", 20, false)]);
         assert_eq!(redeemed(&all), Some(RedeemReason::AtLimit));
+        assert!(decide(&idle, now, true).unwrap().wait.is_some());
         // Nothing ran out: a reset for all usage is warned about as before.
         assert_eq!(
             warned(&account(10., 0., &[("all", 20, false)])).as_deref(),
             Some("all")
         );
+    }
+    /// One Codex model at its limit doesn't spend a reset for the whole account.
+    #[test]
+    fn a_codex_reset_waits_for_the_accounts_own_limit() {
+        let codex = |week: f64| {
+            let mut account = account(week, 0., &[("codex", 20, false)]);
+            account.provider = Provider::Codex;
+            account.usage[1].model = Some("Spark".into());
+            account.usage[1].used_percent = 100.;
+            for credit in account.reset_credit_details.as_mut().unwrap() {
+                credit.clears = None;
+            }
+            account
+        };
+        let redeemed =
+            |account: &DiscoveredAccount| decide(account, Utc::now(), true).unwrap().redeem;
+        assert_eq!(redeemed(&codex(60.)), None);
+        assert_eq!(redeemed(&codex(100.)), Some(RedeemReason::AtLimit));
     }
 }

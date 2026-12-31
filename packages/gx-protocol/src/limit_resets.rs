@@ -137,19 +137,26 @@ pub fn fit_of(account: &Value, credit: &Value) -> ResetFit {
     )
 }
 
+/// Whether something of the account has run out.
+pub fn ran_out(account: &Value) -> bool {
+    limits(account).iter().any(Limit::is_out)
+}
+
 /// Whether one of the resets `owner` has can be used now and helps with what ran out in `reading`,
-/// the same account's usage (maybe another computer's newer reading of it).
-pub fn has_helpful_reset(owner: &Value, reading: &Value) -> bool {
+/// the same account's usage (maybe another computer's newer reading of it). `expired` says whether
+/// an RFC 3339 time has passed.
+pub fn has_helpful_reset(owner: &Value, reading: &Value, expired: impl Fn(&str) -> bool) -> bool {
     if owner["resetCredits"].as_u64().unwrap_or(0) == 0 {
         return false;
     }
-    let paused = |credit: &Value| {
+    let gone = |credit: &Value| {
         text(credit, "note").is_some_and(|note| note.to_ascii_lowercase().contains("paused"))
+            || text(credit, "expiresAt").is_some_and(&expired)
     };
     match owner["resetCreditDetails"].as_array() {
         Some(credits) => credits
             .iter()
-            .any(|credit| !paused(credit) && fit_of(reading, credit) == ResetFit::Helps),
+            .any(|credit| !gone(credit) && fit_of(reading, credit) == ResetFit::Helps),
         // Only a count: Codex's resets are all alike, a Claude one could be for one model.
         None => fit_of(reading, &Value::Null) == ResetFit::Helps,
     }
@@ -238,7 +245,7 @@ mod tests {
     }
 
     fn marked(account: &Value) -> bool {
-        has_helpful_reset(account, account)
+        has_helpful_reset(account, account, |at| at < "2027-01-01")
     }
 
     #[test]
@@ -294,6 +301,9 @@ mod tests {
         let mut paused = credit(ALL, None);
         paused["note"] = json!("Paused by Anthropic for now.");
         assert!(!marked(&claude(4.0, 100.0, 0.0, vec![paused])));
+        let mut expired = credit(ALL, None);
+        expired["expiresAt"] = json!("2026-12-31T00:00:00Z");
+        assert!(!marked(&claude(4.0, 100.0, 0.0, vec![expired])));
         assert!(!marked(&claude(4.0, 100.0, 0.0, vec![])));
         // Only a count from a computer that could not read the details.
         let mut counted = claude(4.0, 100.0, 0.0, vec![credit(ALL, None)]);
