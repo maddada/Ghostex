@@ -469,6 +469,9 @@ impl Pictures {
             let Some(body) = body(id).filter(shows) else {
                 continue;
             };
+            if self.outlives_a_start(id, body, cx) {
+                continue;
+            }
             let Some((group, missing)) = window.capture_shown(id.0, &body.view()) else {
                 continue;
             };
@@ -488,6 +491,19 @@ impl Pictures {
                 Err(error) => log::error!("no picture of an island that leaves: {error:#}"),
             }
         }
+    }
+
+    /// Its web page was started since its picture was taken, and still loads. The picture says more
+    /// until that is done.
+    fn outlives_a_start(&self, id: ContentId, body: &Body, cx: &App) -> bool {
+        let Body::Page(pane) = body else {
+            return false;
+        };
+        let picture = self.kept.get(&id).filter(|picture| picture.is_there());
+        let since = pane.read(cx).loads_since(cx);
+        let before =
+            |(picture, since): (&Picture, Instant)| picture.is_saved() || picture.taken < since;
+        picture.zip(since).is_some_and(before)
     }
 
     /// Whether a picture of it may show that its chat asks for a secret. Asked with every draw.
@@ -785,6 +801,10 @@ impl Pictures {
         let (id, size) = (look.id, look.place.size);
         if let Some(picture) = self.kept.get(&id) {
             if picture.failed() {
+                return false;
+            }
+            // It says so when its page has loaded.
+            if self.outlives_a_start(id, look.body, cx) {
                 return false;
             }
             // Its page says so when it draws. Until then another try would show no more.

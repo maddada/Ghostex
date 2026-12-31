@@ -2,10 +2,11 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window, div,
+    Render, Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
 
 use ghostex_islands_core::ContentId;
@@ -17,6 +18,7 @@ use crate::app::browser_page_crash::crash_card;
 use crate::app::consts::BROWSER_KEY_CONTEXT;
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::web_runtime::web_runtime_install_prompt;
+use crate::app::model::runtime_state::PROJECT_WORKAREA_PAGE_SKELETON_MAX;
 use crate::app::model::{GpuiBrowserMediaPermissionPrompt, PageCrash};
 use crate::app::page_find_bar::PageFind;
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
@@ -45,6 +47,8 @@ pub(crate) struct PagePane {
     /// What the page's site wants to use, the first one asked about first.
     pub(super) questions: VecDeque<GpuiBrowserMediaPermissionPrompt>,
     pub(super) first_picture: FirstPicture,
+    /// Since when the page loads what it was started with.
+    first_load: Option<(Instant, Task<()>)>,
 }
 
 impl PagePane {
@@ -58,6 +62,7 @@ impl PagePane {
             find: PageFind::default(),
             questions: VecDeque::new(),
             first_picture: FirstPicture::default(),
+            first_load: None,
         }
     }
 
@@ -78,6 +83,21 @@ impl PagePane {
     pub(super) fn was_blank(&self, cx: &App) -> bool {
         let page = self.page();
         page.is_some_and(|page| page.read(cx).lacks_its_picture())
+    }
+
+    /// Its page loads for the first time, since then. It paints its empty ground before it has
+    /// anything to show.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
+        let browser = self.page()?.read(cx).browser()?;
+        let (since, _) = self.first_load.as_ref()?;
+        browser.is_loading().then_some(*since)
+    }
+
+    pub(super) fn loaded(&mut self, cx: &mut Context<Self>) {
+        if self.first_load.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
@@ -102,6 +122,19 @@ impl PagePane {
         self.questions.clear();
         self.shows = shows;
         self.watch_first_picture(cx);
+        let new = self.page();
+        let new = new.is_some_and(|page| !page.read(cx).has_drawn_windowless_frame());
+        self.first_load = new.then(|| {
+            // One that goes on and on counts as loaded then, as a view's page does.
+            let long = cx.spawn(async move |this, cx| {
+                let timer = cx
+                    .background_executor()
+                    .timer(PROJECT_WORKAREA_PAGE_SKELETON_MAX);
+                timer.await;
+                let _ = this.update(cx, |this, cx| this.loaded(cx));
+            });
+            (Instant::now(), long)
+        });
         // It is drawn inside this view, which is drawn again only when it is told.
         self.watched = match &self.shows {
             Shows::Page(surface) => Some(cx.observe(surface, |_, _, cx| cx.notify())),
