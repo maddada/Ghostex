@@ -101,7 +101,7 @@ pub(super) async fn flush_post_compaction_batch(
             })
             .collect();
         let combined = format!(
-            "Ghostex batched {count} thread updates that arrived while you were busy:\n\n{}",
+            "Ghostex batched {count} thread updates:\n\n{}",
             sections.join("\n\n")
         );
         let ledger_key = (coordinator.clone(), combined.clone());
