@@ -311,8 +311,8 @@ async fn a_worker_that_asked_is_not_done_until_its_answer_is_worked_off() {
     assert!(!shop.turn(REPORT));
 }
 
-/// A stuck worker has had its own alert: it does not silence the user's answers for good, and it is
-/// not done either.
+/// A stuck worker is its coordinator's to heal: it does not silence the user's answers for good, and
+/// it is not done either.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stuck_worker_neither_runs_nor_is_done() {
     let shop = Shop::new();

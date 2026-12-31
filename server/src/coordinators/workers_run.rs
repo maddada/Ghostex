@@ -79,8 +79,9 @@ fn thread_runs(thread: &ThreadRecord, session: Option<&Value>, now: &str) -> boo
 
 /// Whether a worker is held up: it is stuck, or waits for the user's approval, or for the answer to
 /// a question it put on the coordinator's board before it ended its turn, or waits on another
-/// computer. It has not ended, so all is not done; what holds it up has rung. A question the user
-/// put off counts as nothing until it is back.
+/// computer. It has not ended, so all is not done. Approvals and questions have rung; a stuck worker
+/// is its coordinator's to heal, and rings for the user only as Settings > Notifications > Workers
+/// says (worker_alerts.rs). A question the user put off counts as nothing until it is back.
 pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &SessionKey) -> bool {
     let db = repository.connection();
     let open: Vec<ThreadRecord> = list_threads_for(db, &key.0, &key.1)
