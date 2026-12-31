@@ -49,11 +49,14 @@ func newLab(t *testing.T, regionID int64) *lab {
 	return newLabOn(t, regionID, "127.0.0.1")
 }
 
+// overRelayOnly is for the tests about the relay path; on one computer a direct path would win at once. Set once: a
+// tunnel of an earlier lab may be reading it.
+var overRelayOnly = sync.OnceFunc(func() { envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "true") })
+
 // newLabOn names the relay, so two labs can count as two relays.
 func newLabOn(t *testing.T, regionID int64, relayHost string) *lab {
 	t.Helper()
-	// The tests are about the relay path; on one computer a direct path would win at once.
-	envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "true")
+	overRelayOnly()
 	forgetSilentRelays()
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	relay := httptest.NewUnstartedServer(derpserver.Handler(d))
@@ -162,7 +165,8 @@ func loopbackRTT(t *testing.T) time.Duration {
 }
 
 // pausableLink is a TCP path to the relay. cut makes every connection open now fall silent, the way a path does when
-// the phone changes networks: nothing is closed and nothing arrives. New connections work.
+// the phone changes networks: nothing is closed and nothing arrives. New connections work. hold stops everything, new
+// connections too, and later lets it arrive.
 type pausableLink struct {
 	listener net.Listener
 	target   string
@@ -170,9 +174,12 @@ type pausableLink struct {
 	open     map[*linkConn]bool
 	refusing bool
 	dials    int
+	// held is closed when hold ends; nil without one.
+	held chan struct{}
 }
 
 type linkConn struct {
+	link *pausableLink
 	a, b net.Conn
 	mu   sync.Mutex
 	cut  bool
@@ -210,7 +217,7 @@ func (l *pausableLink) accept() {
 			a.Close()
 			continue
 		}
-		c := &linkConn{a: a, b: b}
+		c := &linkConn{link: l, a: a, b: b}
 		l.mu.Lock()
 		l.open[c] = true
 		l.mu.Unlock()
@@ -229,6 +236,7 @@ func (c *linkConn) pump(from, to net.Conn) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := from.Read(buf)
+		c.link.waitHeld()
 		if c.isCut() {
 			// Silent: read on so nothing backs up, deliver nothing, close nothing.
 			if err != nil {
@@ -260,6 +268,27 @@ func (l *pausableLink) cut() {
 		c.cut = true
 		c.mu.Unlock()
 		delete(l.open, c)
+	}
+}
+
+// hold lets nothing through in either direction, as in a gap of the network, until it is called with false.
+func (l *pausableLink) hold(on bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if on && l.held == nil {
+		l.held = make(chan struct{})
+	} else if !on && l.held != nil {
+		close(l.held)
+		l.held = nil
+	}
+}
+
+func (l *pausableLink) waitHeld() {
+	l.mu.Lock()
+	held := l.held
+	l.mu.Unlock()
+	if held != nil {
+		<-held
 	}
 }
 

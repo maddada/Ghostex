@@ -35,6 +35,10 @@ const (
 
 var errTunnelDead = errors.New("the tunnel does not answer, also over a new relay connection")
 
+// errSilent is a tunnel over which nothing at all comes from the computer; without it the path answered, but not the
+// session.
+var errSilent = fmt.Errorf("%w: nothing comes from the computer", errTunnelDead)
+
 // checkRun is one check of a settled tunnel; callers that come while it runs share it.
 type checkRun struct {
 	done     chan struct{}
@@ -220,6 +224,9 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 		case <-run.relink:
 			return errNetworkChanged
 		case <-ctx.Done():
+			if !pathAnswered {
+				return fmt.Errorf("%w (%v)", errSilent, elapsed(start))
+			}
 			return fmt.Errorf("%w (%v)", errTunnelDead, elapsed(start))
 		}
 	}
