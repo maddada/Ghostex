@@ -194,19 +194,36 @@ struct Picture {
 #[derive(Default)]
 struct Trouble {
     tries: u32,
-    /// What could not be drawn. The states of its chat, such as where a code block is scrolled to,
-    /// are kept with it.
+    /// What could not be drawn, or was cut off. The states of its chat, such as where a code block is
+    /// scrolled to, are kept with it.
     _group: Option<PaintedGroup>,
 }
 
 impl Trouble {
     fn came(&mut self, group: PaintedGroup) {
         self.tries += 1;
+        self.hold(group);
+    }
+
+    fn hold(&mut self, group: PaintedGroup) {
         self._group = Some(group);
     }
 }
 
 impl Picture {
+    /// Nothing yet, so the island has its card.
+    fn to_come(size: Size<Pixels>, stands: Stands) -> Self {
+        Self {
+            drawn: Rc::default(),
+            size,
+            stands,
+            taken: Instant::now(),
+            stale: true,
+            unsaved: false,
+            trouble: Rc::default(),
+        }
+    }
+
     /// The island has its card then. After the first time it is tried once more, as the graphics
     /// device may only have been on its way back.
     fn failed(&self) -> bool {
@@ -790,9 +807,19 @@ impl Pictures {
         if self.live.get(&id).is_some_and(|had| same_size(*had, size))
             && let Some((group, missing)) = window.capture_shown(id.0, &look.body.view())
         {
+            let part = missing > UNDER_THE_BORDER;
+            if part && self.still {
+                // No zoom brings into view what the window cut off, so a part of it would be all
+                // there is. The one from before stays, or the card, until it is drawn whole.
+                let picture = self.kept.entry(id);
+                let picture = picture.or_insert_with(|| Picture::to_come(size, stands));
+                picture.stale = true;
+                picture.trouble.borrow_mut().hold(group);
+                self.due_in(Duration::ZERO);
+                return false;
+            }
             let drawn = window.draw_group(&group, workspace_column_background());
             // What the window cut off comes into view now, so that one is drawn whole right after.
-            let part = missing > UNDER_THE_BORDER;
             if !part {
                 self.owed.remove(&id);
             }
