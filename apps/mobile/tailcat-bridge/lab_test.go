@@ -49,11 +49,14 @@ func newLab(t *testing.T, regionID int64) *lab {
 	return newLabOn(t, regionID, "127.0.0.1")
 }
 
+// overRelayOnly is for the tests about the relay path; on one computer a direct path would win at once. Set once: a
+// tunnel of an earlier lab may be reading it.
+var overRelayOnly = sync.OnceFunc(func() { envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "true") })
+
 // newLabOn names the relay, so two labs can count as two relays.
 func newLabOn(t *testing.T, regionID int64, relayHost string) *lab {
 	t.Helper()
-	// The tests are about the relay path; on one computer a direct path would win at once.
-	envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "true")
+	overRelayOnly()
 	forgetSilentRelays()
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	relay := httptest.NewUnstartedServer(derpserver.Handler(d))
