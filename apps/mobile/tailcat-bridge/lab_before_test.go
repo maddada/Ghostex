@@ -1,7 +1,9 @@
 package tailcatbridge
 
 import (
+	"fmt"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -93,4 +95,52 @@ func TestLabOpenStreamOverDeadRelayLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	report(t, "dead relay link: open stream", time.Since(start), rtt)
+}
+
+// An SSH connection is open, nothing comes from the computer for a while, and the app dials beside it after a second:
+// how long after the network is back until either of the two connections answers.
+func TestLabSilence(t *testing.T) {
+	usePhoneKey(t)
+	rtt := loopbackRTT(t)
+	var all sync.WaitGroup
+	for i, seconds := range []int{3, 5, 8, 10, 12, 14, 17, 20} {
+		l, id, lasts := newLab(t, int64(940+i)), fmt.Sprintf("silence%d", i), time.Duration(seconds)*time.Second
+		c := dialEcho(t, mustStart(t, l, id))
+		echo(t, c, 10*time.Second)
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			l.link.hold(true)
+			back := time.Now().Add(lasts)
+			time.AfterFunc(lasts, func() { l.link.hold(false) })
+			works := make(chan string, 2)
+			ask := func(c net.Conn, who string) {
+				_ = c.SetDeadline(back.Add(20 * time.Second))
+				if _, err := c.Write([]byte{'x'}); err != nil {
+					return
+				}
+				if _, err := c.Read(make([]byte, 1)); err == nil {
+					works <- who
+				}
+			}
+			go ask(c, "the open one")
+			go func() {
+				time.Sleep(time.Second)
+				port, err := StartForward(id, l.address, labEchoPort)
+				if err != nil {
+					return
+				}
+				if c, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", itoa(port))); err == nil {
+					ask(c, "a new one")
+				}
+			}()
+			select {
+			case who := <-works:
+				report(t, fmt.Sprintf("%d s of silence: %s", seconds, who), time.Since(back), rtt)
+			case <-time.After(lasts + 21*time.Second):
+				t.Logf("MEASURE %d s of silence: no answer in 20 s", seconds)
+			}
+		}()
+	}
+	all.Wait()
 }
