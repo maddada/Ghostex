@@ -70,7 +70,7 @@ pub(crate) fn gate(
             if let Some(message) =
                 commandcode_mode_route_refusal(state, caller, endpoint_path, &params)
             {
-                return Some(forbidden(endpoint_path, request_id, message));
+                return Some(forbidden(endpoint_path, request_id, &message));
             }
             if let Some(message) =
                 super::flagged_card_gate::refusal(state, caller, endpoint_path, &params)
@@ -553,21 +553,22 @@ fn is_mode_command(message: &str) -> bool {
 /// Why a caller that is not one of the user's own devices may not use this chat route on a Command
 /// Code session, or `None`: the Shift+Tab key walks into Accept edits and Bypass, and a chat or
 /// queued message that starts with `/mode` sets a mode by name (CDXC:Security 2026-11-30 at
-/// `mode_needs_owner` in session_chat_model_selection.rs).
+/// `mode_needs_owner` in session_chat_model_selection.rs). An agent on a connected computer is no
+/// such device (connected_computers/user_acted.rs).
 fn commandcode_mode_route_refusal(
     state: &AppState,
     caller: &Principal,
     endpoint_path: &str,
     params: &Map<String, Value>,
-) -> Option<&'static str> {
-    if caller.is_user_device() {
+) -> Option<String> {
+    if caller.may_raise_level() {
         return None;
     }
     let message = match endpoint_path {
         "/api/sendSessionChatMessage"
             if text(params, "key").is_some_and(|key| key.eq_ignore_ascii_case("shift-tab")) =>
         {
-            "Only your own devices can raise a session's approval level."
+            crate::acp::channel::RAISE_REFUSED
         }
         "/api/sendSessionChatMessage"
         | "/api/queueSessionChatPrompt"
@@ -577,6 +578,10 @@ fn commandcode_mode_route_refusal(
             "Only your own devices can send /mode to Command Code; an agent can pick Default or Plan instead."
         }
         _ => return None,
+    };
+    let message = match caller {
+        Principal::Peer { .. } => crate::connected_computers::user_acted::raise_refusal(caller)?,
+        _ => message.to_string(),
     };
     let (project_id, session_id) = (text(params, "projectId")?, text(params, "sessionId")?);
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {

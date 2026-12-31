@@ -752,6 +752,7 @@ mod tests {
         let peer = Principal::Peer {
             server_id: "S2".into(),
             name: "Laptop".into(),
+            user_acted: None,
         };
         // What the route does: `prepare`, then the handler records the send it accepts.
         let accept = |caller: &Principal, body: &mut Value| {

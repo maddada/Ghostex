@@ -686,7 +686,7 @@ pub(super) fn switch_permits(server: &str) -> bool {
             .is_none_or(|c| c.agent_access && c.waiting.is_none())
 }
 pub(crate) fn authorize_peer_token(provided: &str) -> Option<PeerAuthorization> {
-    if provided.starts_with("gxpeer_pair_") {
+    if super::pairs::is_link_token(provided) {
         return super::pairs::authorize(provided);
     }
 

@@ -18,6 +18,8 @@ static SAVED_NAMES: RwLock<Vec<(Provider, String, String)>> = RwLock::new(Vec::n
 /// slot): provider, id and the name cards show, kept the same way for the coordinator's relayed
 /// account cards (coordinators/relay.rs `relay_card`, built without a database).
 static SWITCHABLE: RwLock<Vec<(Provider, String, String)>> = RwLock::new(Vec::new());
+/// The accounts that keep their chats apart (apart.rs), kept the same way for that card.
+static KEPT_APART: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Whether the registry was read since gxserver started (so `user_disabled` is known).
 pub(crate) fn loaded() -> bool {
@@ -60,7 +62,18 @@ fn remember_user_disabled(registry: &Registry) {
         })
         .map(|account| (account.provider, account.id.clone(), account.display_name()))
         .collect();
+    *KEPT_APART.write().unwrap_or_else(|e| e.into_inner()) = registry
+        .accounts
+        .iter()
+        .filter(|account| account.keep_apart)
+        .map(|account| account.id.clone())
+        .collect();
     LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+/// Whether the account `id` keeps its chats apart.
+pub(crate) fn keeps_apart(id: &str) -> bool {
+    let kept = KEPT_APART.read().unwrap_or_else(|e| e.into_inner());
+    kept.iter().any(|kept| kept == id)
 }
 /// The saved logins of `provider` a session could be switched to by hand: `(id, name)`.
 pub(crate) fn switchable(provider: Provider) -> Vec<(String, String)> {
@@ -152,6 +165,7 @@ fn take_grok(registry: &mut Registry) -> Registry {
             .collect(),
         grok_at_limit: std::mem::take(&mut registry.grok_at_limit),
         limits_order: Vec::new(),
+        kept_apart: Default::default(),
     }
 }
 pub(crate) fn read(db: &Connection) -> Result<Registry, DomainStateError> {

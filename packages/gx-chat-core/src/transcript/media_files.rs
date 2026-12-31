@@ -31,6 +31,14 @@ pub fn media_file_noun(path: &str) -> Option<&'static str> {
         "File" => {}
         _ => return None,
     }
+    document_or_archive_noun(path)
+}
+
+/// `Document`, or `File` for an archive or an installer: the kinds no browser and no player shows,
+/// so they are only ever downloaded.
+///
+/// SEE-ALSO: server/src/project_docs/browser_link.rs (which of them a Download gets a link to).
+pub fn document_or_archive_noun(path: &str) -> Option<&'static str> {
     let name = path.rsplit(['/', '\\']).next()?;
     let (stem, extension) = name.rsplit_once('.')?;
     let extension = extension.to_ascii_lowercase();

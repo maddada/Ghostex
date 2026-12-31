@@ -1,4 +1,4 @@
-use super::{helpers, model::*, store};
+use super::{apart::Stays, helpers, model::*, store};
 use crate::{
     agent_cli::answers::{self, Question},
     agents::{command_word, quote_shell_arg, reusable_account_command},
@@ -601,6 +601,12 @@ pub(crate) fn apply_new_session(
     {
         return Ok(None);
     }
+    // Explicit `"accountId": null` marks a chat switched onto this computer's own login
+    // (`endpoint::select_target(None)`): later draft/no-conversation launch rebuilds keep it
+    // unbound instead of re-binding a saved account.
+    if runtime.get("accountId").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
     let registry = store::read(db)?;
     // CDXC:AgentProviders 2026-09-11 DECISION: User: use the current CLI login until an account is added to Ghostex for that provider (2026-09-09); once accounts exist, a launch without an explicit account uses the provider's Account for new sessions rule from Settings (Most limit remaining by default, see default_account.rs), which supersedes the lowest-slot choice. When that rule yields no account the launch keeps the current CLI login, so a normal CLI launch needs no account switcher.
     let snapshot = super::runtime::current_snapshot();
@@ -836,10 +842,19 @@ pub(crate) fn validate_session(
             runtime["accountSlot"].as_str().unwrap_or(""),
             runtime["accountName"].as_str().unwrap_or(""),
         );
+        let next = match super::removed_account::stays(repository.db, &registry, session) {
+            Stays::WithRemoved => "It kept its chats apart, so this chat stays with it. Add the account again in Settings > Accounts to go on with it".to_string(),
+            Stays::With(account) => format!("This conversation belongs to {account}, which keeps its chats apart. Switch to it to go on"),
+            Stays::Unclear => "This conversation belongs to an account that keeps its chats apart, so it can't go on here".to_string(),
+            Stays::No if provider == Some(Provider::Grok) => {
+                "Switch the session to another account before resuming it".to_string()
+            }
+            Stays::No => "Switch the session to another account or use this computer's login before resuming it".to_string(),
+        };
         return Err(account_refusal(
             session,
             provider,
-            &format!("{label}, which was removed from Ghostex. Switch the session to another account before resuming it"),
+            &format!("{label}, which was removed from Ghostex. {next}"),
         ));
     };
     validate_identity(&home()?, account).map_err(|_| {
@@ -1067,14 +1082,14 @@ mod tests {
             &session,
             Some(Provider::Claude),
             &format!(
-                "{}, which was removed from Ghostex. Switch the session to another account before resuming it",
+                "{}, which was removed from Ghostex. Switch the session to another account or use this computer's login before resuming it",
                 account_label("3", "Work")
             ),
         );
         assert_eq!(error.code, ACCOUNT_UNAVAILABLE);
         assert_eq!(
             error.message,
-            "“Fix login bug” (Claude) is on Claude account Work, which was removed from Ghostex. Switch the session to another account before resuming it."
+            "“Fix login bug” (Claude) is on Claude account Work, which was removed from Ghostex. Switch the session to another account or use this computer's login before resuming it."
         );
         let untitled = account_refusal(&json!({}), None, &account_label("", ""));
         assert_eq!(untitled.message, "This session is on an account.");

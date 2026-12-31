@@ -184,6 +184,7 @@ async fn who_starts_a_worker() {
     let peer = Principal::Peer {
         server_id: "S9t".to_string(),
         name: "Studio".to_string(),
+        user_acted: None,
     };
     let thread = json!({ "coordinatorThread": true });
     let subworker = json!({ "runtimeSettings": { "remoteSubworkerOf": "S9t:P1a:G1a" } });

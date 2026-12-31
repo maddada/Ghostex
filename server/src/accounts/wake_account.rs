@@ -45,7 +45,8 @@ fn rebind(
     if account.provider == Provider::Claude
         && launch::home()
             .and_then(|home| {
-                super::conversation_link::bring_claude_conversation(&home, &session, &account)
+                let own = super::apart::own_files(&store::read(repository.db)?)?;
+                super::conversation_link::bring_claude_conversation(&home, &own, &session, &account)
             })
             .is_err()
     {
@@ -113,6 +114,11 @@ pub(super) fn move_conversation(
         session["projectId"].as_str().unwrap_or_default(),
         session["sessionId"].as_str().unwrap_or_default(),
         switched_at,
+    );
+    super::removed_account::sync_session_from_db(
+        repository,
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
     );
     Ok(updated)
 }
@@ -256,6 +262,13 @@ pub(crate) fn rebind_target(
     let Some(account) = new_session_account.or_else(|| ranked.into_iter().next()) else {
         return Ok(None);
     };
+    // Its conversation may belong to an account kept apart, whichever the chat is saved with.
+    if super::apart::Moves::of(repository.db, &registry, session)?
+        .refusal(Some(&account.id))
+        .is_some()
+    {
+        return Ok(None);
+    }
     // A login cswap cannot launch right now keeps the wake on the saved account, as before this rule.
     let Ok(command) = launch::home().and_then(|home| launch::launch_command(&home, account)) else {
         return Ok(None);

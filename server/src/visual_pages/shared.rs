@@ -25,6 +25,15 @@ use super::{
 pub(crate) const SHARED_PAGE_CONTENT_SECURITY_POLICY: &str =
     "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src data: https:; connect-src 'self' https:; media-src 'self' data: blob: https:; frame-src 'none'; form-action 'self'; base-uri 'none'";
 
+/// Goes before that policy in the response header (a page's own policy tag can't carry a sandbox).
+/// It lets the page do all it could before but download: its visitors save a file through
+/// `/__gx_share/save` (saves.rs). `allow-same-origin` keeps the visitor's typed answers and
+/// passcode, which belong to the share's own address. Not `allow-popups-to-escape-sandbox`: in
+/// Firefox a page could then save any number of files from an empty popup after one click. A link to
+/// a file on the web, which a sandboxed popup can't show or save, goes through that page too.
+pub(crate) const SHARED_PAGE_SANDBOX: &str =
+    "sandbox allow-scripts allow-forms allow-modals allow-popups allow-same-origin";
+
 /// A frozen, share-ready snapshot of a single Live page.
 pub(crate) struct SharedPage {
     pub(crate) id: String,
@@ -59,7 +68,7 @@ pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedP
         false,
         SHARED_PAGE_CONTENT_SECURITY_POLICY,
     );
-    let html = String::from_utf8(html).unwrap_or_default();
+    let html = super::saves::without_media_names(String::from_utf8(html).unwrap_or_default());
     let html = in_head(html, &shared_marker(id, &title, answerable));
     Some(SharedPage {
         id: id.to_string(),
@@ -115,7 +124,7 @@ pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Optio
     );
     Some(OnlinePage {
         html: in_head(
-            String::from_utf8(html).ok()?,
+            super::saves::without_media_names(String::from_utf8(html).ok()?),
             &format!("<script>{ONLINE_PAGE_SCRIPT}</script>{marker}"),
         ),
         films_left_out,

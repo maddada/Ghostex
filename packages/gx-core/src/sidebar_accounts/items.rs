@@ -145,31 +145,56 @@ pub(crate) fn session_account_page(
         .as_ref()
         .and_then(|session| session.provider.as_deref());
     let current = data.session_account_id();
-    let mut items: Vec<MenuItem> = data
+    let account_removed = data
+        .session
+        .as_ref()
+        .is_some_and(|session| session.account_removed);
+    let mut items: Vec<MenuItem> = Vec::new();
+    if account_removed {
+        let detail = match provider {
+            Some("codex") => "Uses Codex's own sign-in on this computer.",
+            _ => "Uses Claude Code's own sign-in on this computer.",
+        };
+        items.push(MenuItem {
+            label: Some("Use this computer's login".to_string()),
+            detail: Some(detail.to_string()),
+            agent_icon: provider.map(str::to_string),
+            image_data_url: logo(provider),
+            checked: false,
+            disabled: working,
+            keep_open: true,
+            command: Some(MenuCommand::session_accounts(
+                session_id,
+                "selectOwnLogin",
+                None,
+            )),
+            ..MenuItem::default()
+        });
+    }
+    let offered = data
         .registered_for(provider)
-        .filter(|account| !account.refuses_chat)
-        .map(|account| {
-            let is_current = account.id.is_some() && account.id.as_deref() == current;
-            // The launcher's usage line, so a flyout (the sidebar's and the terminal bar's) shows
-            // what the chat's Switch Account panel shows beside each account.
-            let usage = account_usage_detail(account, provider.unwrap_or_default());
-            MenuItem {
-                label: Some(account_text(&account.name, hide_account_emails)),
-                detail: (!usage.is_empty()).then_some(usage),
-                agent_icon: account.provider.clone(),
-                image_data_url: logo(account.provider.as_deref()),
-                checked: is_current,
-                disabled: working || is_current || account.status.as_deref() != Some("ready"),
-                keep_open: true,
-                command: Some(MenuCommand::session_accounts(
-                    session_id,
-                    "select",
-                    account.id.as_deref(),
-                )),
-                ..MenuItem::default()
-            }
-        })
-        .collect();
+        .filter(|account| !account.refuses_chat);
+    items.extend(offered.map(|account| {
+        let is_current = account.id.is_some() && account.id.as_deref() == current;
+        // The launcher's usage line, so a flyout (the sidebar's and the terminal bar's) shows
+        // what the chat's Switch Account panel shows beside each account.
+        let usage = account_usage_detail(account, provider.unwrap_or_default());
+        MenuItem {
+            label: Some(account_text(&account.name, hide_account_emails)),
+            detail: (!usage.is_empty()).then_some(usage),
+            agent_icon: account.provider.clone(),
+            image_data_url: logo(account.provider.as_deref()),
+            checked: is_current,
+            disabled: working || is_current || account.status.as_deref() != Some("ready"),
+            keep_open: true,
+            command: Some(MenuCommand::session_accounts(
+                session_id,
+                "select",
+                account.id.as_deref(),
+            )),
+            ..MenuItem::default()
+        }
+    }));
     if items.is_empty() {
         items.push(disabled("No saved accounts.".to_string()));
     }

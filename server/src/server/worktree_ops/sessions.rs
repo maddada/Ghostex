@@ -96,11 +96,7 @@ pub(crate) async fn handle_worktree_session_http(
         "/api/createWorktreeSession" => {
             // Read before the request is narrowed to the session's own params.
             let makes_subworker = crate::agents::subworker_links::create_makes_subworker(&params);
-            match crate::acp::approval::guard_create_session_params(
-                &params,
-                caller.is_user_device(),
-                false,
-            ) {
+            match crate::acp::approval::guard_create_from(caller, &params, false) {
                 Ok(params) => match place_worktree_session_create(state, caller, params) {
                     Ok(params) => {
                         let created = create_worktree_session(state, &params).await;
@@ -212,7 +208,7 @@ pub(crate) async fn create_worktree_session(
     }
     // A named account is checked against a current usage reading (accounts/launch.rs
     // `requested_account`) before the checkout, so a refused account leaves no worktree behind.
-    if request.agent_session_params.contains_key("account") {
+    if crate::accounts::named_by::names_account(&request.agent_session_params) {
         state.accounts.refresh(&state.paths.home_dir, false);
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
@@ -374,6 +370,7 @@ pub(crate) fn normalize_worktree_session_create_request(
         crate::agents::codex_lean::LEAD_WORKER_KEY,
         // `start-thread --account <n> --user-named` (accounts/launch.rs `requested_account`).
         "accountUserNamed",
+        crate::accounts::named_by::BY_AGENT,
     ] {
         if params.get(key).and_then(Value::as_bool) == Some(true) {
             agent_session_params.insert(key.to_string(), Value::Bool(true));

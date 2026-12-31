@@ -280,6 +280,24 @@ async fn private_mesh_participant() {
                 }
                 json!({"status":status.as_u16(),"ok":body["ok"],"message":body["message"]})
             }
+            // Any call to another computer, made by the user here or by an agent.
+            "relay" => {
+                let token = match ask["agent"] == true {
+                    true => state.security.session_tokens.mint_session(
+                        "P1",
+                        "G1",
+                        crate::security::SessionRole::Agent,
+                    ),
+                    false => state.auth_token.clone(),
+                };
+                let path = format!(
+                    "/api/computers/{}/relay{}",
+                    ask["target"].as_str().unwrap(),
+                    ask["path"].as_str().unwrap()
+                );
+                let (status, body) = post(&state, &path, &token, ask["params"].clone()).await;
+                json!({"status":status.as_u16(),"body":body})
+            }
             other => panic!("unknown step {other}"),
         };
         println!("PRIVATE {answer}");

@@ -44,6 +44,7 @@ fn others() -> Vec<Principal> {
         Principal::Peer {
             server_id: "S2".into(),
             name: "Laptop".into(),
+            user_acted: None,
         },
         Principal::Guest {
             share_id: "x".into(),

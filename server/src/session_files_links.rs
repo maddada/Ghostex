@@ -231,7 +231,7 @@ async fn chat_names_file(
                     && (Path::new(candidate).is_absolute() || candidate.starts_with('~'))
             })
             // A named path that is itself a link names the link, not the file it points at: that
-            // file counts only when the chat names it too (`linked_target` in chat_file.rs).
+            // file counts only when the chat names it too (`BrowserLinkTarget::Outside` in browser_link.rs).
             .filter(|candidate| {
                 !std::fs::symlink_metadata(crate::project_docs::expanded_chat_file_path(
                     candidate.trim(),

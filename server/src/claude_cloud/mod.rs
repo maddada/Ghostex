@@ -35,7 +35,7 @@ pub(crate) use create::{
 };
 
 pub(crate) use record::{
-    close_keeps_session_asleep, is_cloud_session_id, presentation_cloud_value,
+    close_keeps_session_asleep, is_cloud_session_id, presentation_cloud_value, RECORD_KEY,
 };
 
 /// `runtimeSettings` key of a local Claude session's create that teleports a cloud session on

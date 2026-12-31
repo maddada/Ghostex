@@ -69,6 +69,9 @@ struct HeldSend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     send_request_id: Option<String>,
     held_at_ms: i64,
+    /// The user sent it, not an agent here (user_acted.rs).
+    #[serde(default)]
+    user_acted: bool,
     /// Why it came back unsent; the chat puts it back in the box with this note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     returned: Option<String>,
@@ -344,6 +347,7 @@ pub(crate) fn handle_held_sends_http(
     endpoint_path: String,
     request_id: String,
     body: &Value,
+    user_acted: bool,
 ) -> RoutedResponse {
     let refuse = |status: StatusCode, code: &str, message: String, endpoint: String, id: String| {
         routed_json(Some(endpoint), status, rpc_error(code, message, Some(id)))
@@ -361,7 +365,7 @@ pub(crate) fn handle_held_sends_http(
         }
     };
     let result = match endpoint_path.as_str() {
-        "/api/holdSessionChatSend" => hold(&state.paths, &params),
+        "/api/holdSessionChatSend" => hold(&state.paths, &params, user_acted),
         "/api/cancelHeldSessionChatSend" => cancel(&state.paths.app_state_dir, &params),
         _ => Ok(list(&state.paths.app_state_dir, &params)),
     };
@@ -393,6 +397,7 @@ fn text_param(params: &Map<String, Value>, key: &str) -> Option<String> {
 fn hold(
     paths: &GxserverPaths,
     params: &Map<String, Value>,
+    user_acted: bool,
 ) -> Result<Value, (&'static str, String)> {
     let bad = |message: &str| ("badRequest", message.to_string());
     let project_id =
@@ -464,6 +469,7 @@ fn hold(
         image_paths,
         send_request_id,
         held_at_ms,
+        user_acted,
         returned: None,
     };
     let answer = json!({ "held": view(&send, false) });
@@ -742,7 +748,7 @@ fn deliver_in_order(computer: &Ways, sends: Vec<HeldSend>) {
             Delivery::Wait
         } else {
             deliver(computer, &send, |path, body| {
-                super::relay::send_over_link(&computer.server_id, path, body)
+                super::relay::send_over_link(&computer.server_id, path, body, send.user_acted)
             })
         };
         let mut store = store();
@@ -793,7 +799,7 @@ fn deliver(
 ) -> Delivery {
     let body = send_body(send);
     if let Some(own) = &computer.own {
-        match deliver_directly(own, &body) {
+        match deliver_directly(own, &body, send.user_acted) {
             Direct::Ended(outcome) => return outcome,
             Direct::NothingSent(outcome) if !computer.link => return outcome,
             Direct::NothingSent(_) => {}
@@ -833,7 +839,7 @@ enum Direct {
     NothingSent(Delivery),
 }
 
-fn deliver_directly(computer: &ConnectedComputer, body: &[u8]) -> Direct {
+fn deliver_directly(computer: &ConnectedComputer, body: &[u8], user_acted: bool) -> Direct {
     use super::reachability::{record_success, record_transport_failure, Route};
     let base = &computer.base_url;
     let epoch = super::reachability::route_recovery_epoch(&computer.server_id, Route::Direct);
@@ -876,6 +882,10 @@ fn deliver_directly(computer: &ConnectedComputer, body: &[u8]) -> Direct {
         .header(
             crate::constants::GXSERVER_PROTOCOL_HEADER,
             &crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .header(
+            super::user_acted::HEADER,
+            super::user_acted::header_value(user_acted),
         )
         .config()
         .timeout_global(Some(SEND_TIMEOUT))

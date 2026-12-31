@@ -75,6 +75,8 @@ pub struct AccountSession {
     /// The session runs on its own login, so its flyout offers no account (gxserver's
     /// `CDXC:AgentProviders 2026-10-09` in server/src/accounts/launch.rs).
     pub uses_own_login: bool,
+    /// The session's bound saved account was removed from Ghostex (`accountRemoved`).
+    pub account_removed: bool,
 }
 
 /// `AgentAccountsState`, the part the account menus read.
@@ -120,6 +122,7 @@ impl AccountsState {
                 provider: optional_text(session.get("provider")).ok_or_else(invalid)?,
                 account_id: optional_text(session.get("accountId")).ok_or_else(invalid)?,
                 uses_own_login: truthy(session.get("usesOwnLogin")),
+                account_removed: truthy(session.get("accountRemoved")),
             }),
             Some(_) => return Err(invalid()),
         };
@@ -158,6 +161,9 @@ impl AccountsState {
             );
             if session.uses_own_login {
                 entry.insert("usesOwnLogin".to_string(), Value::Bool(true));
+            }
+            if session.account_removed {
+                entry.insert("accountRemoved".to_string(), Value::Bool(true));
             }
             object.insert("session".to_string(), Value::Object(entry));
         }

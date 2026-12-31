@@ -4,7 +4,7 @@
 use super::*;
 
 /// Serves `state` on a loopback port the way gxserver does, and returns its address.
-async fn serve(state: Arc<AppState>) -> String {
+pub(super) async fn serve(state: Arc<AppState>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -18,7 +18,12 @@ async fn serve(state: Arc<AppState>) -> String {
     format!("http://127.0.0.1:{}", address.port())
 }
 
-fn request(method: Method, path: &str, token: &str, body: Option<Value>) -> Request<Body> {
+pub(super) fn request(
+    method: Method,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> Request<Body> {
     let builder = Request::builder()
         .method(method)
         .uri(path)
@@ -76,7 +81,7 @@ pub(super) async fn post(
 }
 
 /// The token `issuer` gives `holder_server_id`, as the desktop asks for it.
-async fn grant(
+pub(super) async fn grant(
     issuer: &Arc<AppState>,
     holder_server_id: &str,
     agent_access: bool,
@@ -1034,6 +1039,7 @@ fn a_peers_user_send_needs_the_relays_header() {
     let peer = crate::security::Principal::Peer {
         server_id: "S2b".into(),
         name: "Laptop".into(),
+        user_acted: None,
     };
     let body = || json!({ "params": { "text": "see #M1", "userSend": true } });
     let mut headers = axum::http::HeaderMap::new();
