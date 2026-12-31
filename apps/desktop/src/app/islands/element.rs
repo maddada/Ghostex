@@ -31,6 +31,8 @@ use crate::app::helpers::*;
 
 /// The card under the pointer while an island is dragged.
 const GHOST_RADIUS: f32 = 12.0;
+/// What the corner with the window's own buttons has left of the first of them (caption.rs).
+pub(super) const BEFORE_BUTTONS: f32 = 6.0;
 /// The least an island's bar shrinks to in the overview, so its title can still be read.
 const BAR_LEAST: f32 = 24.0;
 /// How far out a bar begins and ends to turn from a picture of itself into its title: from about
@@ -465,10 +467,10 @@ impl IslandsStage {
                         // Before the window's own buttons, for a pane that reaches under them.
                         let under = self.place.caption > 0.0 && rect.y < HEADER_H;
                         let under = match under {
-                            true => rect.right() - self.caption_left(),
+                            true => self.under_caption(rect.right()),
                             false => 0.0,
                         };
-                        let room = (rect.w - past - under.max(0.0)).max(0.0);
+                        let room = (rect.w - past - under).max(0.0);
                         // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
                         let cut = under > 0.0;
                         let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
@@ -551,8 +553,8 @@ impl IslandsStage {
         let (corner, width, bottom) = match self.place.lights {
             Some((right, bottom)) => (StepCorner::Left, right - place.x, bottom),
             None if self.place.caption > 0.0 => {
-                let (left, bottom) = (self.caption_left(), self.scene.header);
-                (StepCorner::Right, place.right() - left, bottom)
+                let width = self.under_caption(place.right());
+                (StepCorner::Right, width, self.scene.header)
             }
             None => return None,
         };
@@ -568,9 +570,16 @@ impl IslandsStage {
         (under && room).then_some((corner, WorkAreaCardNotch { width, height }))
     }
 
-    /// Where the window's own buttons start in the stage.
-    fn caption_left(&self) -> f32 {
-        self.size.width.as_f32() - self.place.margin - self.place.caption
+    /// How far a pane that ends at `right` reaches into the corner with the window's own buttons:
+    /// not at all while it ends in the room before the first of them, where it needs no step.
+    fn under_caption(&self, right: f32) -> f32 {
+        let corner = self.size.width.as_f32() - self.place.margin - self.place.caption;
+        let under = right - corner;
+        if under > BEFORE_BUTTONS * self.scale {
+            under
+        } else {
+            0.0
+        }
     }
 
     /// A card on the ground: every island, and what a strip with nothing open has in its place.

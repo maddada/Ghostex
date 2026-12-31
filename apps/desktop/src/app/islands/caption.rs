@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::bar::{BUTTON, RADIUS};
+use super::element::BEFORE_BUTTONS;
 use super::middle::ICON;
 use crate::app::consts::TITLEBAR_WINDOW_BUTTON_WIDTH;
 use crate::app::helpers::{
@@ -22,9 +23,6 @@ use crate::app::helpers::{
 };
 use crate::app::native_chat::zoom::chat_scale;
 use crate::{GhostexGpuiApp, GpuiWindowCaptionControl};
-
-/// What the corner has left of its first button.
-const BEFORE: f32 = 6.0;
 
 impl GhostexGpuiApp {
     /// How far the corner with the window's buttons reaches into the strip from its right edge.
@@ -37,7 +35,8 @@ impl GhostexGpuiApp {
         } else {
             2.0
         };
-        (buttons * TITLEBAR_WINDOW_BUTTON_WIDTH + BEFORE) * chat_scale() - WORK_AREA_FRAME_MARGIN
+        (buttons * TITLEBAR_WINDOW_BUTTON_WIDTH + BEFORE_BUTTONS) * chat_scale()
+            - WORK_AREA_FRAME_MARGIN
     }
 
     /// They reach the window's very corner, past the strip's margin, so throwing the pointer there
