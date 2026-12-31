@@ -427,6 +427,7 @@ pub(crate) fn view_order_items(
     let order = ViewOrder::new(
         &values.value(BUILT_IN_VIEW_ORDER_KEY),
         &values.value(VIEW_ORDER_KEY),
+        canvas_added(installed),
     );
     // The sort is stable: views without a place keep their order at the end.
     items.sort_by_cached_key(|item| order.rank(&item.id));
@@ -454,14 +455,15 @@ const BUILT_IN_VIEW_ORDER: [&str; 12] = [
 const BUILT_IN_VIEW_ORDER_KEY: &str = "builtInViewOrder";
 const VIEW_ORDER_KEY: &str = "titlebarViewOrder";
 
-/// Whether Arrange views lists the view with this slug.
-pub(crate) fn view_can_be_arranged(slug: &str) -> bool {
-    // The Community's Canvas is one the user added, and has the id of Ghostex's own.
-    #[cfg(not(ghostex_web))]
-    if slug == "extension:canvas" && crate::app::canvas::canvas_extension_installed() {
-        return true;
-    }
-    !BUILT_IN_VIEW_ORDER.contains(&slug)
+/// Whether the user added the view with this slug, so that Arrange views lists it. The Community's
+/// Canvas (`canvas_added`: it is installed) has the id of Ghostex's own.
+pub(crate) fn view_can_be_arranged(slug: &str, canvas_added: bool) -> bool {
+    canvas_added && slug == "extension:canvas" || !BUILT_IN_VIEW_ORDER.contains(&slug)
+}
+
+/// Whether the Community's Canvas is among `installed`.
+pub(crate) fn canvas_added(installed: &[InstalledExtension]) -> bool {
+    installed.iter().any(|extension| extension.id() == "canvas")
 }
 
 /// The order of the views, Ghostex's own first.
@@ -473,25 +475,31 @@ pub(crate) fn view_can_be_arranged(slug: &str) -> bool {
 pub(crate) struct ViewOrder {
     built_in: Vec<String>,
     added: Vec<String>,
+    canvas_added: bool,
 }
 
 impl ViewOrder {
-    fn new(built_in: &Value, added: &Value) -> Self {
+    fn new(built_in: &Value, added: &Value, canvas_added: bool) -> Self {
         Self {
             built_in: string_list(Some(built_in)),
             added: string_list(Some(added)),
+            canvas_added,
         }
     }
 
-    pub(crate) fn saved() -> Self {
-        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-        let value = |key| settings.object().get(key).cloned().unwrap_or_default();
-        Self::new(&value(BUILT_IN_VIEW_ORDER_KEY), &value(VIEW_ORDER_KEY))
+    /// The one saved in `settings`.
+    pub(crate) fn of(settings: &Map<String, Value>, canvas_added: bool) -> Self {
+        let value = |key| settings.get(key).unwrap_or(&Value::Null);
+        Self::new(
+            value(BUILT_IN_VIEW_ORDER_KEY),
+            value(VIEW_ORDER_KEY),
+            canvas_added,
+        )
     }
 
     /// Where the view `slug` sorts: by group, then its saved place, then its usual one.
     pub(crate) fn rank(&self, slug: &str) -> (bool, usize, usize) {
-        let added = view_can_be_arranged(slug);
+        let added = view_can_be_arranged(slug, self.canvas_added);
         let usual = match added {
             false => BUILT_IN_VIEW_ORDER.iter().position(|id| *id == slug),
             // Websites, then the others by name, in Settings as in the picker.
@@ -514,7 +522,9 @@ impl ViewOrder {
     /// keep their places.
     #[cfg(not(ghostex_web))]
     pub(crate) fn reordered(&self, shown: &[String]) -> (&'static str, Value) {
-        let added = shown.first().is_some_and(|id| view_can_be_arranged(id));
+        let added = shown
+            .first()
+            .is_some_and(|id| view_can_be_arranged(id, self.canvas_added));
         let (key, mut order) = if added {
             (VIEW_ORDER_KEY, self.added.clone())
         } else {
