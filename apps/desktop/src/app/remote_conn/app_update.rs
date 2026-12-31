@@ -21,6 +21,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const FOLLOW_POLL: Duration = Duration::from_secs(2);
 /// An install is followed this long, through the machine's restart, before it is given up on.
 const FOLLOW_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// A gxserver waits this long for its app to take an install and records it only then (`ACTION_TIMEOUT_MS` in server/src/app_update/status.rs), so until then "nothing runs" isn't the last word on an install whose answer got lost.
+const LOST_INSTALL_WAIT: Duration = Duration::from_secs(16);
 /// How often a connected machine's version and update are read again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// A read that failed (the machine was restarting, its tunnel was replaced) is tried again after this long, not after `REFRESH_INTERVAL`, so the version shown never outlives the next answer by half an hour.
@@ -589,11 +591,14 @@ impl GhostexGpuiApp {
                 let pending = status
                     .get("pendingInstall")
                     .is_some_and(|pending| !pending.is_null());
-                let done = !pending
-                    && !matches!(
-                        phase.as_str(),
-                        "checking" | "downloading" | "installing" | "restarting"
-                    );
+                let updating = pending
+                    || matches!(phase.as_str(), "downloading" | "installing" | "restarting");
+                ran |= updating
+                    || (from_version.is_some()
+                        && remote_running_version(&status) != from_version.as_deref());
+                let done = !updating
+                    && phase != "checking"
+                    && (ran || started.elapsed() >= LOST_INSTALL_WAIT);
                 with_updates(|updates| {
                     let entry = updates.entry(machine_id.clone()).or_default();
                     entry.status = Some(status.clone());
@@ -603,9 +608,6 @@ impl GhostexGpuiApp {
                         entry.following = false;
                     }
                 });
-                ran |= !done
-                    || (from_version.is_some()
-                        && remote_running_version(&status) != from_version.as_deref());
                 let finished = (done && install && ran).then(|| status.clone());
                 let machine = machine_id.clone();
                 let from = from_version.clone();
