@@ -263,7 +263,7 @@ impl GpuiFeedbackModalWindow {
 
     /// The way to report while gxserver does not answer (CDXC:Feedback 2026-10-22 DECISION in
     /// offline_issue.rs), shown under the error it answers.
-    fn render_offline_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_offline_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette;
         if let Some(notice) = self.offline_notice.clone() {
             return Some(modal_hint(&p, notice).into_any_element());
@@ -433,10 +433,7 @@ impl Render for GpuiFeedbackModalWindow {
         let content = match &self.step {
             FeedbackStep::Compose => {
                 let mut content = self.render_compose(window, cx);
-                if let Some(error) = self.error.clone() {
-                    content.push(modal_error(&p, error));
-                }
-                content.extend(self.render_offline_offer(cx));
+                content.extend(self.render_trouble(window, cx));
                 content
             }
             FeedbackStep::Review => self.render_review(window, cx),

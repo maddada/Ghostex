@@ -26,17 +26,47 @@ pub(super) enum ReportState {
     Refused,
 }
 
-/// The first page fills a window of a fixed height and its text box takes what is left, so the
-/// window grows by the height of the list instead of squeezing that box flat.
+/// The first page fills a window of a fixed height and its text box takes what is left. So the
+/// window grows by what comes and goes on it: the list would squeeze that box flat, and an error
+/// would stand below the edge, where nobody sees that something failed.
 #[derive(Clone, Default)]
-pub(super) struct KeptRoom {
-    /// The window's height without the list.
+pub(super) struct ExtraRoom {
+    list: Rc<Cell<f32>>,
+    trouble: Rc<Cell<f32>>,
+    /// The window's height without them.
     opened: Rc<Cell<Option<f32>>>,
     asked: Rc<Cell<Option<f32>>>,
 }
 
-impl KeptRoom {
-    pub(super) fn make(&self, extra: f32, window: &mut Window, cx: &mut App) {
+#[derive(Clone, Copy)]
+enum ExtraPart {
+    List,
+    Trouble,
+}
+
+impl ExtraRoom {
+    /// `block` as one part of the page, with room made for it.
+    fn around(&self, part: ExtraPart, block: impl IntoElement) -> AnyElement {
+        let room = self.clone();
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .on_children_prepainted(move |bounds, window, cx| {
+                if let Some(block) = bounds.first() {
+                    let height = f32::from(block.size.height) + MODAL_SECTION_GAP;
+                    room.make(part, height, window, cx);
+                }
+            })
+            .child(block)
+            .into_any_element()
+    }
+
+    fn make(&self, part: ExtraPart, height: f32, window: &mut Window, cx: &mut App) {
+        match part {
+            ExtraPart::List => self.list.set(height),
+            ExtraPart::Trouble => self.trouble.set(height),
+        }
+        let extra = self.list.get() + self.trouble.get();
         let opened = match self.opened.get() {
             Some(opened) => opened,
             None if extra == 0.0 => return,
@@ -204,10 +234,9 @@ impl GpuiFeedbackModalWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.kept.is_empty() && self.kept_notice.is_none() {
-            self.kept_room.make(0.0, window, cx);
+            self.extra_room.make(ExtraPart::List, 0.0, window, cx);
             return None;
         }
-        let room = self.kept_room.clone();
         let p = self.palette;
         let rows = self.kept.iter().enumerate().map(|(index, report)| {
             let id = report.id.clone();
@@ -271,19 +300,30 @@ impl GpuiFeedbackModalWindow {
                     .clone()
                     .map(|notice| modal_hint(&p, notice)),
             );
-        Some(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .on_children_prepainted(move |bounds, window, cx| {
-                    if let Some(list) = bounds.first() {
-                        let height = f32::from(list.size.height);
-                        room.make(height + MODAL_SECTION_GAP, window, cx);
-                    }
-                })
-                .child(list)
-                .into_any_element(),
-        )
+        Some(self.extra_room.around(ExtraPart::List, list))
+    }
+
+    /// What went wrong on the first page, and the way around it.
+    pub(super) fn render_trouble(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let error = self
+            .error
+            .clone()
+            .map(|error| modal_error(&self.palette, error));
+        let offer = self.render_offline_offer(cx);
+        if error.is_none() && offer.is_none() {
+            self.extra_room.make(ExtraPart::Trouble, 0.0, window, cx);
+            return None;
+        }
+        let trouble = v_flex()
+            .w_full()
+            .gap(px(MODAL_SECTION_GAP))
+            .children(error)
+            .children(offer);
+        Some(self.extra_room.around(ExtraPart::Trouble, trouble))
     }
 
     pub(super) fn render_waiting(&self, message: &str) -> Vec<AnyElement> {
