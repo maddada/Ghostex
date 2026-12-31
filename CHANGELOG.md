@@ -137,6 +137,7 @@
 - **Queued messages are one line** that opens in the keyboard's place.
 - **Write notes on a Live page** in a box that floats over it, and tap a picture to open it large.
 - **All your computers are in one list.**
+- **Spaces on your phone match your computer:** the same order, Home in place, and Autopilot only where your computer keeps it in view. Active projects also shows Ghostex AI and chats without a project while they are recent.
 
 ### 🩹 Fixes
 
