@@ -1738,6 +1738,28 @@ fn a_call_that_breaks_off_after_the_computer_answered_goes_again_at_once() {
     assert_eq!(phone.called(Send), 3);
 }
 
+/// The sign came during the message before, which arrived: the next one has none of its own.
+#[test]
+fn a_message_keeps_its_steps_when_the_computer_answered_during_the_one_before() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.answers();
+    // Pictures only: its calls are not timed like those of a message with words.
+    let pictures: UserAction = serde_json::from_value(json!({ "type": "send", "text": "",
+        "imagePaths": ["/tmp/p.png"], "sendRequestId": "id-2",
+        "draftVersion": { "draftId": "draft-id-2", "revision": 1 } }))
+    .expect("the action parses");
+    phone.drive(Event::Action(Box::new(pictures)));
+    phone.ok(Send);
+    assert_eq!(phone.called(Save), 2);
+    phone.lost(Save);
+    phone.wait(1_900.0);
+    assert_eq!(phone.called(Save), 2, "it waits for its own next try");
+    phone.wait(100.0);
+    assert_eq!(phone.called(Save), 3);
+}
+
 /// The connection was there for a moment and is gone again: the short steps begin anew.
 #[test]
 fn a_try_that_fails_after_the_computer_answered_is_soon_followed_by_the_next() {
