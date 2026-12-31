@@ -198,16 +198,12 @@ impl GpuiFeedbackModalWindow {
         .detach();
     }
 
-    pub(super) fn shows_kept_reports(&self) -> bool {
-        !self.kept.is_empty() || self.kept_notice.is_some()
-    }
-
     pub(super) fn render_kept_reports(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.shows_kept_reports() {
+        if self.kept.is_empty() && self.kept_notice.is_none() {
             self.kept_room.make(0.0, window, cx);
             return None;
         }
