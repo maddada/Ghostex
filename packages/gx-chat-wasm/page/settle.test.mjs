@@ -111,3 +111,44 @@ test('a core that keeps asking ends in an error instead of holding the page', as
     error: { code: 'unsettled' },
   });
 });
+
+test('what comes along behind a message answers the reads that one left open, before its own events', async () => {
+  const { ask, log } = await pageWith({
+    start: [{ type: 'subscribe' }, boot, { type: 'readRetainedSnapshot' }],
+    composerBootRead: [{ type: 'readStorage', key: unsend }],
+  });
+  const first = ask('settle', [events('start'), '{}', {}, null, 5]).result;
+  expect([first.lead, first.left, first.frame]).toEqual([0, 0, null]);
+  const stored = {
+    readComposerBoot: events('composerBootRead'),
+    readRetainedSnapshot: events('retainedSnapshotLoaded'),
+    records: { 'unsend\u0000a': 'kept' },
+  };
+  const second = ask('settle', [events('live'), '{}', stored, null, 6, true]).result;
+  expect(log).toEqual(['start', 'composerBootRead', 'retainedSnapshotLoaded', 'live', 'storageLoaded:kept', 'frame']);
+  expect([second.lead, second.left]).toEqual([2, 0]);
+  expect(second.effects).toEqual([[], [], [], []]);
+  expect(second.frame).toEqual({ revision: 7, last: -1, now: 6 });
+});
+
+test('a read that is still open after what came along is counted, and no frame is made', async () => {
+  const { ask, log } = await pageWith({
+    start: [boot, { type: 'readRetainedSnapshot' }],
+    live: [{ type: 'subscribe' }, { type: 'sendRpc' }],
+  });
+  ask('settle', [events('start'), '{}', {}, null, 5]);
+  const second = ask('settle', [events('live'), '{}', { readComposerBoot: events('composerBootRead') }, null, 6, true]).result;
+  expect([second.lead, second.left, second.frame]).toEqual([1, 1, null]);
+  const third = ask('settle', [[], '{}', { readRetainedSnapshot: events('late') }, null, 7, true]).result;
+  expect([third.lead, third.left]).toEqual([1, 0]);
+  expect(third.frame).toEqual({ revision: 7, last: -1, now: 7 });
+  expect(log).toEqual(['start', 'composerBootRead', 'live', 'late', 'frame']);
+});
+
+test('without the word that it comes along, a message leaves the open reads to the phone', async () => {
+  const { ask, log } = await pageWith({ start: [boot] });
+  ask('settle', [events('start'), '{}', {}, null, 5]);
+  const next = ask('settle', [events('composerBootRead'), '{}', { readComposerBoot: events('twice') }, null, 6]).result;
+  expect([next.lead, next.left]).toEqual([0, 0]);
+  expect(log).toEqual(['start', 'composerBootRead', 'frame']);
+});

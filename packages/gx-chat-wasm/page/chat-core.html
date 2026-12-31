@@ -51,14 +51,20 @@
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
     frameAt        H [last, nowMs]  -> the frame envelope object  (last: number or null for none)
-    settle         H [events, ctx, stored, last, nowMs]
-                                    -> {"effects": [<effects per event>], "frame": <envelope>|null}
+    settle         H [events, ctx, stored, last, nowMs, along?]
+                                    -> {"lead": N, "left": N, "effects": [<effects per event>],
+                                        "frame": <envelope>|null}
                                        (events in order as JSON texts, all under one ctx. stored is
                                        what the host has ready for the core's reads: event texts
                                        under readComposerBoot and readRetainedSnapshot, and records
                                        {"<store>\u0000<suffix>": string|null}. A read answered from it
                                        is not in the effects; the lists of the rounds that adds
-                                       follow the host's. frame is null while a read is left open.)
+                                       follow the host's. frame is null while a read is left open.
+                                       along: the host sent this without waiting for the answer to
+                                       its last settle, so the reads that one left open are answered
+                                       from stored first. Their events' lists come first (lead of
+                                       them); left is how many of those reads are still open, the
+                                       last ones.)
     query          H [name, args]   -> the helper's answer        (args is the JSON argument array)
     nextWakeMs     H                -> number or null
     revision       H                -> number
@@ -187,6 +193,7 @@
       }
       case 'dispose':
         live.delete(handle);
+        delete owed[handle];
         wasm.gx_core_dispose(handle);
         return { value: null };
       case 'handle':
@@ -256,13 +263,23 @@
   // Events in order, then the frame, in one answer: `{"effects":[<one list per event>],"frame":…}`. An effect that asks
   // for something in `stored` is answered here, as the host would: after the round it came in, in the order of asking.
   // Its own rounds' lists follow the host's. While something is asked for that is not here, the frame is null: what the
-  // chat shows waits for it, and the core counts a frame it made as shown.
+  // chat shows waits for it, and the core counts a frame it made as shown. `owed` keeps what a handle's last settle
+  // left open, for one that comes along behind it.
+  var owed = {};
   function settle(handle, args) {
     var context = str(args[1]);
     var stored = args[2] || {};
     var lists = [];
-    var events = args[0];
-    var open = false;
+    var left = [];
+    var lead = [];
+    (args[5] === true && owed[handle] || []).forEach(function (effect) {
+      var answers = left.length > 0 ? null : storedAnswer(effect, stored);
+      if (answers === null) left.push(effect);
+      else lead = lead.concat(answers);
+    });
+    var events = lead.concat(args[0]);
+    var open = left.length > 0;
+    var asked = owed[handle] = left.slice();
     for (var round = 0; events.length > 0 && round < 8; round++) {
       var next = [];
       for (var i = 0; i < events.length; i++) {
@@ -271,21 +288,21 @@
           lists.push(text);
           continue;
         }
-        var left = JSON.parse(text).filter(function (effect) {
+        var kept = JSON.parse(text).filter(function (effect) {
           if (typeof effect.type !== 'string' || effect.type.lastIndexOf('read', 0) !== 0) return true;
           var answers = open ? null : storedAnswer(effect, stored);
-          if (answers === null) return (open = true);
+          if (answers === null) return asked.push(effect), (open = true);
           next = next.concat(answers);
           return false;
         });
-        lists.push(JSON.stringify(left));
+        lists.push(JSON.stringify(kept));
       }
       events = next;
     }
     if (events.length > 0) return { error: { code: 'unsettled', message: 'The stored answers never ended.' } };
     var last = typeof args[3] === 'number' ? args[3] : -1;
     var frame = open ? 'null' : take(wasm.gx_core_frame_at(handle, last, typeof args[4] === 'number' ? args[4] : Date.now()));
-    return { raw: '{"effects":[' + lists.join(',') + '],"frame":' + frame + '}' };
+    return { raw: '{"lead":' + lead.length + ',"left":' + left.length + ',"effects":[' + lists.join(',') + '],"frame":' + frame + '}' };
   }
 
   function errorReply(id, error) {
