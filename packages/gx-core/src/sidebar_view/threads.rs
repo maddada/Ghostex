@@ -417,7 +417,11 @@ pub(crate) fn nest_threads(
     let mut crews: HashMap<usize, Arc<CrewOrder>> = HashMap::new();
     for (&parent, list) in &children {
         let id = sessions[parent].row.sidebar_session_id.as_str();
-        if lead_parent[parent] || is_collapsed[parent] || resting == Some(id) {
+        // What a folded one above hides is not sorted either. No loops: they stand on their own.
+        let undrawn = std::iter::successors(Some(parent), |at| parent_of[*at]).any(|at| {
+            is_collapsed[at] || resting == Some(sessions[at].row.sidebar_session_id.as_str())
+        });
+        if lead_parent[parent] || undrawn {
             continue;
         }
         let workers: Vec<(&str, WorkerFacts)> = list

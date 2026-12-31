@@ -248,7 +248,7 @@ pub(super) fn nest_unified_rows(
         let facts = gather(top, filter, folds, now_ms);
         // A card kept only for what is under it shows the way to the match.
         let narrowed = narrowing || !top.matched;
-        lay_out(top, folds, narrowing, narrowed, facts.matched, now_ms);
+        lay_out(top, folds, narrowing, narrowed, facts.matched, true, now_ms);
         mark_active(top, false);
         mark_active_below(top);
         lift(top);
@@ -334,6 +334,7 @@ fn lay_out(
     query: bool,
     narrowing: bool,
     subtree_matched: bool,
+    drawn: bool,
     now_ms: u64,
 ) {
     row.subtree_matched = subtree_matched;
@@ -360,7 +361,7 @@ fn lay_out(
         unfolded || forced
     };
     let lead_parent = !row.session.row.is_coordinator;
-    let order = (open && !narrowed && !forced && !lead_parent)
+    let order = (drawn && open && !narrowed && !forced && !lead_parent)
         .then(|| sort_threads(row, folds, &key, older_shown, now_ms));
     let listed = row.threads.iter().filter(|child| child.shown).count();
     let mut tally = ThreadTally::default();
@@ -453,7 +454,15 @@ fn lay_out(
     });
     for child in &mut row.threads {
         let matched = child.subtree_matched;
-        lay_out(child, folds, query, narrowing, matched, now_ms);
+        lay_out(
+            child,
+            folds,
+            query,
+            narrowing,
+            matched,
+            drawn && open,
+            now_ms,
+        );
     }
 }
 

@@ -9,6 +9,9 @@ use ghostex_gx_core::{ChangeSummary, WorkerOrder};
 use crate::GhostexGpuiApp;
 
 const RESORT_EVERY: Duration = Duration::from_secs(60);
+/// A pointer that lies still over the sidebar this long holds no sort: the user may be typing in a
+/// chat for an hour with it there.
+const POINTER_RESTS: Duration = Duration::from_secs(5);
 /// How soon a sort that waits for the pointer looks again.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
@@ -28,8 +31,11 @@ impl GhostexGpuiApp {
                         this.gx_store.worker_resort_runs = false;
                         return None;
                     }
-                    // No row moves away under the pointer or under an open menu.
-                    if this.native_sidebar.pointer_inside
+                    // No row moves away under a pointer in use or under an open menu.
+                    let pointer = &this.native_sidebar;
+                    if (pointer.pointer_inside
+                        && (pointer.pointer_moved_at)
+                            .is_some_and(|moved| moved.elapsed() < POINTER_RESTS))
                         || this.native_sidebar.menu.is_some()
                         || cx.has_active_drag()
                     {

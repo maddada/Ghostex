@@ -115,7 +115,7 @@ impl WorkerFacts {
 
 /// The order `workers` are drawn in: `kept`, with what cannot wait for the next sort taken in, or a
 /// new sort without one. A worker the sort did not see and that is no new one (its computer came
-/// back) waits at the end for the next sort.
+/// back, or it was handed over) goes to the end, and is listed at once only when it is active.
 pub(crate) fn crew_order(
     kept: Option<&Arc<CrewOrder>>,
     workers: &[(&str, WorkerFacts)],
@@ -129,21 +129,24 @@ pub(crate) fn crew_order(
     };
     let mut late: Vec<&(&str, WorkerFacts)> = workers
         .iter()
-        .filter(|(id, facts)| !kept.lists(id) && (facts.held || is_new(id, facts)))
+        .filter(|(id, facts)| !kept.places.contains_key(*id) || (facts.held && !kept.lists(id)))
         .collect();
     if late.is_empty() {
         return Arc::clone(kept);
     }
     let mut crew = CrewOrder::clone(kept);
-    // One started since the sort goes on top, the newest of several first.
-    late.sort_by_key(|(id, facts)| (facts.at_ms, Reverse(*id)));
-    let mut top = crew.places.values().copied().min().unwrap_or(0);
-    for (id, facts) in late {
-        crew.listed.insert(id.to_string());
-        if is_new(id, facts) {
-            top -= 1;
-            crew.places.insert(id.to_string(), top);
+    // One started since the sort goes on top. Of several the newest is the highest, in both places.
+    late.sort_by_key(|(id, facts)| (Reverse(facts.at_ms), *id));
+    let top = crew.places.values().copied().min().unwrap_or(0) - late.len() as i64;
+    let end = crew.places.values().copied().max().unwrap_or(0) + 1;
+    for ((id, facts), nth) in late.into_iter().zip(0..) {
+        let new = is_new(id, facts);
+        if new || facts.active || facts.held {
+            crew.listed.insert(id.to_string());
         }
+        crew.places
+            .entry(id.to_string())
+            .or_insert(if new { top } else { end } + nth);
     }
     Arc::new(crew)
 }
@@ -173,5 +176,101 @@ fn sort(workers: &[(&str, WorkerFacts)], now_ms: i64) -> CrewOrder {
             .collect(),
         listed,
         sorted_at_ms: now_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_800_000_000_000;
+    const MINUTE: i64 = 60_000;
+
+    fn worker(minutes_ago: i64, works: bool) -> WorkerFacts {
+        let at_ms = NOW as i64 - minutes_ago * MINUTE;
+        WorkerFacts {
+            works,
+            active: works,
+            held: false,
+            recent: true,
+            at_ms,
+            created_ms: at_ms - MINUTE,
+        }
+    }
+
+    fn crew(count: i64, working: i64) -> Vec<(String, WorkerFacts)> {
+        (0..count)
+            .map(|nth| (format!("w{nth:02}"), worker(nth + 1, nth < working)))
+            .collect()
+    }
+
+    fn order(kept: Option<&Arc<CrewOrder>>, crew: &[(String, WorkerFacts)]) -> Arc<CrewOrder> {
+        let workers: Vec<_> = crew
+            .iter()
+            .map(|(id, facts)| (id.as_str(), *facts))
+            .collect();
+        crew_order(kept, &workers, NOW)
+    }
+
+    fn drawn<'a>(order: &CrewOrder, crew: &'a [(String, WorkerFacts)]) -> Vec<&'a str> {
+        let mut ids: Vec<&str> = crew.iter().map(|(id, _)| id.as_str()).collect();
+        ids.retain(|id| order.lists(id));
+        ids.sort_by_key(|id| order.place(id));
+        ids
+    }
+
+    #[test]
+    fn lists_the_ten_newest_or_every_active_one_when_more_are() {
+        let quiet = crew(30, 0);
+        let ten: Vec<&str> = quiet[..10].iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(drawn(&order(None, &quiet), &quiet), ten);
+        let busy = crew(30, 14);
+        assert_eq!(drawn(&order(None, &busy), &busy).len(), 14);
+    }
+
+    #[test]
+    fn nothing_moves_until_the_next_sort() {
+        let mut crew = crew(30, 0);
+        let kept = order(None, &crew);
+        let before: Vec<String> = drawn(&kept, &crew)
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        crew[20].1 = worker(0, true);
+        assert_eq!(drawn(&order(Some(&kept), &crew), &crew), before);
+        assert_eq!(drawn(&order(None, &crew), &crew)[0], "w20");
+    }
+
+    #[test]
+    fn one_that_asks_the_user_and_a_new_one_show_at_once() {
+        let mut crew = crew(30, 0);
+        let kept = order(None, &crew);
+        crew[20].1.held = true;
+        crew.push((
+            "fresh".into(),
+            WorkerFacts {
+                created_ms: NOW as i64,
+                ..worker(0, true)
+            },
+        ));
+        let kept = order(Some(&kept), &crew);
+        let drawn = drawn(&kept, &crew);
+        assert_eq!((drawn[0], drawn[11], drawn.len()), ("fresh", "w20", 12));
+    }
+
+    #[test]
+    fn workers_the_sort_did_not_see_keep_one_place_at_the_end() {
+        let mut crew = crew(12, 0);
+        let kept = order(None, &crew);
+        crew.push(("back-a".into(), worker(9, true)));
+        crew.push(("back-b".into(), worker(5, false)));
+        let kept = order(Some(&kept), &crew);
+        assert_eq!(drawn(&kept, &crew).last(), Some(&"back-a"));
+        assert!(!kept.lists("back-b"));
+        let places = (kept.place("back-b"), kept.place("back-a"));
+        crew[12].1 = worker(0, true);
+        let later = order(Some(&kept), &crew);
+        assert_eq!((later.place("back-b"), later.place("back-a")), places);
+        assert!(places.0 < places.1 && kept.place("w11") < places.0);
     }
 }
