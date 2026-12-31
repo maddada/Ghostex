@@ -603,7 +603,7 @@ fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     effects
 }
 
-fn hold_id(id: &str) -> String {
+pub(super) fn hold_id(id: &str) -> String {
     format!("unsend-{id}")
 }
 
@@ -1103,7 +1103,7 @@ fn cancel_call(request_id: u64, id: &str) -> Effect {
 }
 
 /// No answer from Ghostex's service: it is away, or still starting.
-fn unanswered(code: Option<&str>) -> bool {
+pub(crate) fn unanswered(code: Option<&str>) -> bool {
     code.is_none()
         || crate::session::reads::is_unreachable(code)
         || matches!(code, Some("serverStarting" | "computerUnreachable"))
@@ -1333,7 +1333,9 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 moved: None,
             })
         });
-    let not_sent = composer.unsent.iter().map(|unsent| {
+    // One another computer is being asked to hold is nowhere else until that answers.
+    let holding = crate::session::computer::holding(state);
+    let not_sent = composer.unsent.iter().chain(holding).map(|unsent| {
         let text = masked(&unsent.typed);
         // A Retry must send what was typed, so words that are kept masked come back into the
         // chat box instead, for the reader to put right.
@@ -1387,6 +1389,7 @@ fn sync_record(state: &mut ChatState) -> Vec<Effect> {
         && composer.submitting.is_none()
         && composer.waiting.is_empty()
         && composer.unsent.is_empty()
+        && crate::session::computer::holding(state).next().is_none()
     {
         return Vec::new();
     }

@@ -384,10 +384,12 @@ pub(crate) fn advance(state: &mut ChatState, context: &ChatContext) -> Vec<Effec
             // Its Retry queues it paused.
             (Press::Paused(true), Some(_)) => continue,
             (Press::Delete, Some(row)) => {
-                effects.extend(crate::composer::delivery::remove_unsent(state, &row));
+                effects.extend(crate::composer::delivery::remove_unsent(
+                    state, context, &row,
+                ));
             }
             (Press::Edit, Some(row)) => {
-                effects.extend(crate::composer::delivery::edit_unsent(state, &row));
+                effects.extend(crate::composer::delivery::edit_unsent(state, context, &row));
             }
             _ => {}
         }
