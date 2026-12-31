@@ -73,6 +73,11 @@ impl InboxHost {
         }
     }
 
+    /// The Projects menu is about to open: what an earlier opening noted no longer counts.
+    pub(crate) fn projects_menu_opens(&mut self) {
+        self.when_opened = None;
+    }
+
     pub(crate) fn projects_when_opened(&self) -> Option<&HashSet<String>> {
         self.when_opened.as_ref()
     }
@@ -104,13 +109,17 @@ impl GhostexGpuiApp {
                     next.map(|choice| choice.params.clone())
                 });
                 let Ok(Some(params)) = next else { return };
-                let Some((call, answer)) = change_inbox(&this, &machine, params, cx).await else {
+                let change = change_inbox(&this, &machine, params.clone(), cx).await;
+                let Some((call, answer)) = change else {
                     return;
                 };
                 let landed = this.update(cx, |this, cx| {
                     let choices = &mut this.gx_store.inbox.choices;
                     if let Some(at) = choices.iter().position(|choice| choice.machine == machine) {
                         choices.remove(at);
+                    }
+                    if answer.is_err() {
+                        this.take_back_unmute_notice(&machine, &params, cx);
                     }
                     let failed = "Your choice was not saved";
                     this.gx_store_take_inbox_update(machine.clone(), call, answer, failed, cx);
@@ -121,6 +130,24 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
+    }
+
+    /// The unmute was refused: the notice that says it was done goes.
+    fn take_back_unmute_notice(
+        &mut self,
+        machine: &MachineId,
+        params: &Value,
+        cx: &mut Context<Self>,
+    ) {
+        let refused = params["op"] == "mute" && params["muted"] == false;
+        let said = &mut self.gx_store.inbox.unmuted;
+        let same = |said: &ProjectKey| {
+            said.machine == *machine && params["projectId"] == said.project_id.as_str()
+        };
+        if refused && said.as_ref().is_some_and(same) {
+            *said = None;
+            self.remove_gpui_app_toast(TOAST_ID, cx);
+        }
     }
 
     fn gx_store_leave_out(&mut self, project: &ProjectKey, left_out: bool, cx: &mut Context<Self>) {
@@ -218,6 +245,7 @@ impl GhostexGpuiApp {
         if left_out {
             self.gx_store_leave_out(&project, false, cx);
         }
+        let unmuted = project.clone();
         let app = cx.weak_entity();
         let run: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
             let _ = app.update(cx, |app, cx| {
@@ -239,6 +267,7 @@ impl GhostexGpuiApp {
             run,
             cx,
         );
+        self.gx_store.inbox.unmuted = Some(unmuted);
     }
 
     /// The main project of a worktree, its name and whether it is muted itself.
@@ -269,6 +298,7 @@ impl GhostexGpuiApp {
         run: Rc<dyn Fn(&mut App)>,
         cx: &mut Context<Self>,
     ) {
+        self.gx_store.inbox.unmuted = None;
         let toast = GpuiAppToast {
             id: TOAST_ID.to_string(),
             level,

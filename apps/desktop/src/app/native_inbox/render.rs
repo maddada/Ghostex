@@ -24,7 +24,7 @@ use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
-use super::projects_menu::{nothing_picked_words, projects_menu};
+use super::projects_menu::{WAITS_UNTICKED, nothing_picked_words, projects_menu};
 use super::rows::{ROW, text};
 use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
@@ -251,6 +251,7 @@ impl InboxPage {
                 let Some(bounds) = this.projects_button.get() else {
                     return;
                 };
+                this.with_app(cx, |app, _| app.gx_store.inbox.projects_menu_opens());
                 this.show_menu(
                     PROJECTS_MENU.to_string(),
                     items.clone(),
@@ -960,7 +961,11 @@ fn render_empty(list: &InboxList, p: &ModalPalette) -> AnyElement {
         Some((title, words)) => (title, Some(words)),
         None if list.loaded => (
             "All caught up",
-            Some("Nothing waits in the projects shown here."),
+            Some(if list.waits_unticked() {
+                ghostex_i18n::tr(WAITS_UNTICKED)
+            } else {
+                "Nothing waits in the projects shown here."
+            }),
         ),
         None => ("Looking through your projects\u{2026}", None),
     };

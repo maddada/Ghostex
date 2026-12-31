@@ -237,6 +237,9 @@ impl GhostexGpuiApp {
     }
 }
 
+/// Under "All caught up" when a project that isn't ticked has something waiting.
+pub(super) const WAITS_UNTICKED: &str = "Nothing waits in the projects shown here. More waits in projects that aren't ticked in the menu above.";
+
 /// What an empty Inbox says while the menu is why: nothing in it is ticked. `None` otherwise.
 pub(super) fn nothing_picked_words(list: &InboxList) -> Option<(&'static str, &'static str)> {
     if !list.nothing_picked() {

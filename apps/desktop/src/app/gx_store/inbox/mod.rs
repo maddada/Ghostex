@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use ghostex_gx_core::{
     INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, InboxMark, MachineId, MachineInbox,
-    SessionKey, joined_inbox, sidebar_project_order,
+    ProjectKey, SessionKey, joined_inbox, sidebar_project_order,
 };
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
@@ -246,6 +246,8 @@ pub(crate) struct InboxHost {
     choices: Vec<choices::Choice>,
     /// While the Projects menu is open: the projects it opened with (`InboxProject::key`).
     when_opened: Option<HashSet<String>>,
+    /// The project whose unmute the notice with Undo speaks of.
+    unmuted: Option<ProjectKey>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -490,6 +492,14 @@ impl GhostexGpuiApp {
             .collect();
         store.inbox.settle_asked();
         let ordered = self.gx_store_inbox_order(&machines);
+        let every: Vec<Vec<String>> = (machines.iter())
+            .map(|(machine, ..)| {
+                let loaded = self.gx_store.core.presentation().loaded(machine);
+                (loaded.into_iter().flat_map(|loaded| loaded.projects()))
+                    .map(|project| project.project_id.clone())
+                    .collect()
+            })
+            .collect();
         let choosing = self.inbox_projects_menu_is_open();
         let store = &mut self.gx_store;
         store.inbox.note_projects_menu(choosing);
@@ -505,13 +515,15 @@ impl GhostexGpuiApp {
         let computers: Vec<MachineInbox<'_>> = machines
             .iter()
             .zip(lists.iter().zip(&store.inbox.ordered))
+            .zip(&every)
             .map(
-                |((machine, name, online), (list, (_, order)))| MachineInbox {
+                |(((machine, name, online), (list, (_, order))), every)| MachineInbox {
                     machine,
                     machine_name: name,
                     online: *online,
                     list: list.as_ref(),
                     order,
+                    every,
                 },
             )
             .collect();
