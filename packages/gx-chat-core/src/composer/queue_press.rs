@@ -187,6 +187,21 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
     rows
 }
 
+/// Whether row `prompt_id` is already on its way out (sent, deleted or back to the chat box), so
+/// another press must not send it a second time or take it from under the first.
+pub(crate) fn leaves(state: &ChatState, prompt_id: &str) -> bool {
+    let presses = state.composer.queue_mutations.iter();
+    presses
+        .filter_map(|mutation| mutation.press.as_ref())
+        .any(|press| {
+            press.prompt_id == prompt_id
+                && matches!(
+                    press.shows,
+                    Shows::Deleted(_) | Shows::TakenBack | Shows::Sending(_)
+                )
+        })
+}
+
 /// Whether a delete on its way takes the answers to this form or page.
 pub(crate) fn deletes_answers(state: &ChatState, page_id: &str) -> bool {
     let presses = state.composer.queue_mutations.iter();

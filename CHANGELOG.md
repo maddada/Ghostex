@@ -10,6 +10,7 @@
 - **No more crown on a project's row.** A project with just one coordinator now shows only its name, and a click still opens that coordinator. With several coordinators, unfold the project: the gold crown is on the main one's own row. To change it, right-click another one, or press `⋯` in its chat box, and choose **Coordinator > Make Main Coordinator**.
 - **The Inbox's projects menu is quicker.** It has buttons for **Select all**, **Deselect all** and **Invert**, and **Only** on each project when you point at it. Muted projects are folded at its end, and a click on one unmutes it.
 - **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
+- **A queued message has its buttons in its popup too.** Click a queued message: **Edit**, **Pause** and **Send now** are at the bottom right, and **Delete** at the bottom left.
 
 ## 15.1.0 - 2026-12-31
 
