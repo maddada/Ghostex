@@ -566,6 +566,8 @@ fn edit_without_a_connection_goes_ahead_and_the_same_words_stay_the_same_message
     assert_eq!(phone.boxed, ["hello"]);
     assert!(phone.toasts[0].contains("The agent may already have this message"));
     phone.offline(false);
+    // A computer with an older Ghostex can't take it back.
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
     phone.send("hello", "id-2");
     phone.ok(Save);
     phone.ok(Send);
@@ -1281,4 +1283,143 @@ fn a_message_removed_twice_comes_off_the_computer_that_never_answered() {
         vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
     phone.wait(6_000.0);
     assert_eq!(phone.called(Unhold), 1);
+}
+
+/// The parameters of the last question about a message.
+fn asked_last(phone: &Phone) -> &Value {
+    let mut calls = phone.calls.iter().rev();
+    &calls
+        .find(|(method, _)| *method == Ask)
+        .expect("a question")
+        .1
+}
+
+fn never_comes() -> Value {
+    json!({ "sent": false, "waiting": false, "takenBack": true })
+}
+
+/// The computer refuses the first id from then on, so the edited words go as a new message, also
+/// when they are the same ones.
+#[test]
+fn an_edited_message_goes_under_a_new_id_once_the_computer_refuses_the_first() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    assert!(
+        asked_last(&phone).get("takeBack").is_none(),
+        "nobody pressed anything"
+    );
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.press("editUnsent", "hello");
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.says_of_it(never_comes());
+    assert_eq!(phone.boxed, ["hello"]);
+    assert!(phone.toasts.is_empty());
+    phone.send("hello", "id-2");
+    phone.ok(Save);
+    assert_eq!(phone.ids(Send).last(), Some(&"id-2"));
+}
+
+/// Pressed while the ordinary question was out: that one took nothing back.
+#[test]
+fn a_question_from_before_the_press_does_not_count_as_taking_back() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.called(Ask), 1);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    assert_eq!(phone.not_sent(), ["hello"], "not yet");
+    assert_eq!(phone.called(Ask), 2);
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.says_of_it(never_comes());
+    assert!(phone.not_sent().is_empty());
+    phone.wait(600_000.0);
+    assert_eq!(phone.called(Ask), 2);
+}
+
+/// Removed without a connection: the computer hears it once it is back, and until it answered.
+#[test]
+fn a_message_removed_while_its_computer_was_away_is_taken_back_once_it_is_there() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    assert!(phone.not_sent().is_empty());
+    assert_eq!(phone.called(Ask), 0);
+    phone.offline(false);
+    assert_eq!(phone.called(Ask), 1);
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.lost(Ask);
+    phone.wait(15_000.0);
+    phone.says_of_it(json!({ "sent": false, "waiting": true }));
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Ask), 3);
+    phone.says_of_it(never_comes());
+    phone.wait(600_000.0);
+    assert_eq!(phone.called(Ask), 3);
+    assert!(phone.rows().is_empty());
+}
+
+/// Edited without a connection and sent again before the computer heard of it: now it is wanted.
+#[test]
+fn a_message_sent_again_is_not_taken_back_behind_its_back() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.press("editUnsent", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.send("hello", "id-2");
+    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.offline(false);
+    assert_eq!(phone.ids(Ask), ["id-1"]);
+    assert!(asked_last(&phone).get("takeBack").is_none());
+}
+
+/// The computer took the message back and its answer got lost: the same words, sent again, are
+/// refused under the first id and go under another one without anybody pressing anything.
+#[test]
+fn a_message_refused_because_it_was_taken_back_goes_again_as_a_new_one() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.press("editUnsent", "hello");
+    phone.lost(Ask);
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.send("hello", "id-2");
+    phone.ok(Save);
+    phone.refused(Send, "sendTakenBack");
+    let ids = phone.ids(Send);
+    assert_eq!(ids[..2], ["id-1", "id-1"]);
+    assert_eq!(ids.len(), 3);
+    assert!(!ids[2].is_empty() && ids[2] != "id-1", "{ids:?}");
+    phone.ok(Send);
+    assert_eq!(phone.boxed, ["hello"], "nothing came back");
+    assert!(phone.not_sent().is_empty());
+    assert_eq!(phone.rows().len(), 1);
+}
+
+/// Another computer still had a copy of a removed message, which the chat's computer refused: its
+/// words don't come back into the chat box.
+#[test]
+fn a_removed_message_that_comes_back_refused_stays_removed() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    phone.held = vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: You took this message back." })];
+    phone.lost(Hold);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.held.clear();
+    phone.wait(6_000.0);
+    assert_eq!(phone.boxed, ["hello"], "only from the press");
 }

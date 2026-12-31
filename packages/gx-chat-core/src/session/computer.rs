@@ -549,7 +549,7 @@ fn on_its_way(state: &ChatState, id: &str) -> bool {
 }
 
 /// Whether a message goes under this id again: then it is no longer one that was taken back.
-fn goes_under(state: &ChatState, id: &str) -> bool {
+pub(crate) fn goes_under(state: &ChatState, id: &str) -> bool {
     let mut rows = state.composer.unsent.iter();
     on_its_way(state, id) || rows.any(|row| row.send_request_id.as_deref() == Some(id))
 }
@@ -902,8 +902,12 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
         }
         match row["returned"].as_str() {
             Some(reason) => {
-                if state.session.computer.returned_seen.contains(&message.id) {
-                    // Its words are in the chat box; only the cancel got lost.
+                let id = message.send_request_id.as_deref();
+                let mut unsure = state.session.computer.unsure_holds.iter();
+                let revoked = unsure.any(|hold| hold.revoked && Some(hold.id.as_str()) == id)
+                    && !id.is_some_and(|id| goes_under(state, id));
+                if revoked || state.session.computer.returned_seen.contains(&message.id) {
+                    // Its words are in the chat box or were removed; only the cancel got lost.
                     there.extend(message.send_request_id.clone());
                     effects.push(cancel_call(
                         state,

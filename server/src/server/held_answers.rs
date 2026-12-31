@@ -244,6 +244,20 @@ pub(crate) mod pages {
     }
 }
 
+/// Whether the message was taken back for good by this `check` (`takeBack`).
+fn took_back(
+    state: &AppState,
+    params: &Value,
+    send: &crate::session_chat_send_requests::SendRequestKey,
+) -> Option<crate::session_chat_send_requests::TakeBack> {
+    let named = [&send.project_id, &send.session_id, &send.send_request_id];
+    if params["takeBack"] != true || named.iter().any(|name| name.is_empty()) {
+        return None;
+    }
+    // One that can't be written now is answered like a `check` of an older Ghostex.
+    crate::session_chat_send_requests::take_back(&state.paths, send).ok()
+}
+
 /// What a `check` says, from what the disk knows of the message (`on_disk`).
 fn check_answer<E>(waiting: bool, known: &Result<Option<Option<Value>>, E>) -> Value {
     let sent = !waiting && matches!(known, Ok(Some(Some(_))));
@@ -258,7 +272,9 @@ fn check_answer<E>(waiting: bool, known: &Result<Option<Option<Value>>, E>) -> V
 /// holdId}` (Undo) drops it, and says `sent` when it was too late; `{op: "check", holdId,
 /// sendRequestId}` says whether that message went out (`sent`) or still may (`waiting`), and drops
 /// a hold that did neither, so it cannot go after the client took the message back. `unknown` beside a `sent` of false:
-/// the message was cut off by a restart while it was typed, or what became of it can't be read now. `body` is the held call's own
+/// the message was cut off by a restart while it was typed, or what became of it can't be read now. With `takeBack` (Edit,
+/// Remove) a message that did not go out is refused from then on whenever a copy of it comes, and the answer says `takenBack`;
+/// an older gxserver leaves both out. `body` is the held call's own
 /// params; its session is the outer one, which the client's host stamps on every call. `then` is
 /// the message that follows a board answer, which the client itself sends only once the answer is
 /// recorded: it goes after the copy, unless gxserver already took the answer to a thread. With
@@ -303,18 +319,26 @@ pub(super) fn handle(
         );
         // A chat closed right after Enter and opened again asks while its message is still being
         // typed: "not sent" there would hand the words back for a second send.
-        let waiting = match locked().get(&key) {
+        let held = match locked().get(&key) {
             Some(Held::Waiting(..)) => true,
             Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
             _ => false,
-        } || crate::session_chat_send_requests::in_flight(&send);
+        };
+        use crate::session_chat_send_requests::TakeBack;
+        let took = (!held).then(|| took_back(state, params, &send)).flatten();
+        let waiting = held
+            || took == Some(TakeBack::InFlight)
+            || crate::session_chat_send_requests::in_flight(&send);
         let known = if waiting {
             Ok(None)
         } else {
             crate::session_chat_send_requests::on_disk(&state.paths, &send)
         };
-        let answer = check_answer(waiting, &known);
-        if !waiting && answer["sent"] == false {
+        let mut answer = check_answer(waiting, &known);
+        if took == Some(TakeBack::Done) {
+            answer = json!({ "waiting": false, "sent": false, "takenBack": true });
+        }
+        if answer["waiting"] == false && answer["sent"] == false {
             locked().insert(key, Held::Dropped(Instant::now()));
         }
         return done(answer);
