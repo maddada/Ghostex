@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
+- **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
+- **Agents can go on using this computer's screen while it is locked,** when you let them use it. Tried on Linux so far.
+- **Update all computers no longer stays on "Updating"** when the connection is lost on the way.
+- **No more crown on a project's row.** A project with just one coordinator now shows only its name, and a click still opens that coordinator. With several coordinators, unfold the project: the gold crown is on the main one's own row. To change it, right-click another one, or press `⋯` in its chat box, and choose **Coordinator > Make Main Coordinator**.
+- **The Inbox's projects menu is quicker.** It has buttons for **Select all**, **Deselect all** and **Invert**, and **Only** on each project when you point at it. Muted projects are folded at its end, and a click on one unmutes it.
+- **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
+
 ## 15.1.0 - 2026-12-31
 
 **Ghostex 15.1.0 is out.** Every chat folds the work between replies into one line, the Library shows everything your agents made, What's New opens after an update, and Downgrade takes you back if one doesn't suit you.
@@ -9,6 +17,7 @@
 ### 🧭 Before you update
 
 - **Update all your connected computers together:** some actions between 15.0 and 15.1 ask for the update first.
+- **On Windows, updating ends running terminals and agents.** Your chats stay. 15.0.2 says there that agents keep running; that is wrong.
 - **Phones say "Bots mode" while computers on 15.0.2 still say "Gx Air".** It is the same thing under its new name.
 - **On Linux with several screens, Capture Screen now takes the screen your mouse is on, and a selected area stays within one screen, as on Mac and Windows.** One picture of all screens at once is no longer possible: take them one after the other, and the prompt box collects the pictures.
 
