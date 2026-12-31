@@ -704,6 +704,7 @@ async fn locked_host_refuses_snapshot_windows_screenshot_input_and_confirms_lock
         let other = Principal::Peer {
             server_id: "S1".into(),
             name: "Other".into(),
+            user_acted: None,
         };
         let (st, body) = call_endpoint(&state, &other, endpoint, params).await;
         assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
