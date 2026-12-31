@@ -761,11 +761,22 @@ pub(crate) fn handle_needs_you_request_with_window(
                 if !note.pull_requests.is_empty() {
                     super::merge_asks::settle(db, &owner, &mut record);
                 }
+                super::news::note(db, &owner, &mut record, &note.id);
                 store::write(db, &owner.0, &owner.1, &record)?;
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
-            crate::coordinators::note_answer_line(db, &owner, &note.id, &note.title);
+            let sender = thread.as_ref().map(|_| crate::coordinators::NewsSender {
+                thread: from_thread.clone(),
+                thread_ref: format!("{project_id}:{session_id}"),
+            });
+            crate::coordinators::note_answer_line(
+                db,
+                &owner,
+                &note.id,
+                &note.title,
+                sender.unwrap_or_default(),
+            );
             drop(_lock);
             if !note.pull_requests.is_empty() {
                 super::merge_asks::alert(state, repository, &owner);
@@ -1472,11 +1483,19 @@ pub(crate) fn add_auto_status_note_with_extras(
             if known {
                 return Ok(None);
             }
-            // The item finished again before the user read its last card: the new words replace it.
+            // The item finished again before the user read its last card: the new words replace it,
+            // whatever its title says now, unless the last one waits for a pull request this one
+            // doesn't name.
             if !item_trimmed.is_empty() && !extras.pre_seen {
-                record
-                    .statuses
-                    .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+                let links =
+                    super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+                record.statuses.retain(|existing| {
+                    let replaced = same_work(existing)
+                        || (existing.item.eq_ignore_ascii_case(item_trimmed)
+                            && !existing.is_suggestion()
+                            && (existing.pull_requests.iter()).all(|link| links.contains(link)));
+                    !(existing.seen_at.is_empty() && replaced)
+                });
             }
         }
         let now = crate::coordinators::now_iso();
@@ -1517,6 +1536,9 @@ pub(crate) fn add_auto_status_note_with_extras(
         }
         if !extras.links.is_empty() {
             super::merge_asks::settle(db, &owner, &mut record);
+        }
+        if !item.trim().is_empty() {
+            super::news::note(db, &owner, &mut record, &note.id);
         }
         store::write(db, project_id, session_id, &record)?;
         Ok(Some((record, note)))

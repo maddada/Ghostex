@@ -146,6 +146,13 @@ pub struct Asker {
 }
 
 impl Asker {
+    /// Whether the chat draws what asks, so "Show in chat" has somewhere to go. A thread's page
+    /// that waits stands only in the Inbox.
+    pub fn in_chat(&self) -> bool {
+        !self.message_id.is_empty()
+            && !crate::transcript::published_pages::waits_in_the_inbox(&self.message_id)
+    }
+
     /// How many of its questions still wait on the reader here while it is unanswered: a form's
     /// questions (given `form`, the form it is) and a page's tags, less those superseded, at least
     /// one. A form without its parsed questions counts its tags.

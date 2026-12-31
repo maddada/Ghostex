@@ -9,6 +9,7 @@ mod import;
 mod item;
 mod item_page;
 mod playbook;
+mod progress_page;
 mod read_grants;
 mod request_rows;
 mod setup;

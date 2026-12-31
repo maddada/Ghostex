@@ -330,6 +330,7 @@ pub(super) fn chat_settings() -> ChatSettings {
                     .get("chatQuietViewExpandLast")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                bubbles: true,
             }
         }),
         // The desktop draws its own status line, which is what its gxserver sends the phone

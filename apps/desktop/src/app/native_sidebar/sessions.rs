@@ -517,6 +517,20 @@ impl GhostexGpuiApp {
                 scale,
             ));
         }
+        let news = session.has_unseen_news
+            && !matches!(session.activity.as_str(), "working" | "attention")
+            && !session.has_background_work
+            && !hides_status
+            && !question
+            && !approval
+            && !failed
+            && !quota_waiting
+            && timer.is_none()
+            && folded_dots.is_none()
+            && elsewhere_dot.is_none();
+        if news && !buttons_shown {
+            trailing.push(super::status::news_indicator(scale));
+        }
         if worker_working_dot && !buttons_shown {
             trailing.extend(super::status::activity_indicator(
                 "working", false, false, scale,
@@ -532,6 +546,7 @@ impl GhostexGpuiApp {
             && !failed
             && !quota_waiting
             && !worker_working_dot
+            && !news
             && elsewhere_dot.is_none()
             && (timer.is_some()
                 || (show_time

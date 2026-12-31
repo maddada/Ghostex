@@ -421,6 +421,7 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-11-26 WHY:
     /// Profiled on the user's Mac: on an 8,307-message chat the UI thread froze 4 to 10 seconds per burst of updates, once 41.5s, inside this function. It deserialized both snapshots' stretches on every frame and compared them with `contains` scans, O(N^2) in the number of lines, even when nothing changed. It now reads the JSON in place, matches lines by key (O(N)), and `pump` calls it once per drained batch against the snapshot drawn before it, not once per frame.
     pub(super) fn remeasure_changed_quiet_rows(&mut self, before: &Value) {
+        self.remeasure_joined_bubbles();
         fn stretches(snapshot: &Value) -> &[Value] {
             snapshot["quietView"]["stretches"]
                 .as_array()
@@ -559,6 +560,24 @@ impl NativeChatView {
                 || self.held_quiet_lines.contains(line.key.as_str()))
     }
 
+    /// Whether row `index` is inside a shut line and nothing of it stays in view.
+    pub(super) fn quiet_draws_nothing(&self, index: usize) -> bool {
+        let lines = self.quiet_lines();
+        lines.rows.get(&index).is_some_and(|at| {
+            let line = &lines.lines[*at];
+            (index != line.start || line.hidden)
+                && line.tail_at(index).is_none()
+                && !self.quiet_open(line)
+        })
+    }
+
+    /// Whether what row `index` ends with is in view: all of it, or what a line keeps of it.
+    pub(super) fn quiet_row_shows_its_end(&self, index: usize) -> bool {
+        let lines = self.quiet_lines();
+        !lines.after.contains_key(&index)
+            && (lines.rows.get(&index)).is_none_or(|at| lines.lines[*at].tail_at(index).is_some())
+    }
+
     /// The gap row `index` keeps below it when a line changes it (transcript.rs): none on an opened
     /// line's rail, which runs on to the next row; a shut line's own small gap above the reply that
     /// ends it.
@@ -567,7 +586,7 @@ impl NativeChatView {
         let line = &lines.lines[*lines.rows.get(&index)?];
         let tail_row = line.tail.as_ref().map(|tail| tail.row);
         if self.quiet_open(line) || self.disclosure_moving(&line.key) {
-            (tail_row != Some(index) && index + 1 < line.end).then_some(0.0)
+            (line.tail_at(index).is_none() && index + 1 < line.end).then_some(0.0)
         } else {
             (index == line.start && tail_row.is_some_and(|row| row > index))
                 .then(|| LINE_TO_REPLY * p.scale)
@@ -618,8 +637,13 @@ impl NativeChatView {
                     let drawn = self.quiet_view_line(line, open, Vec::new(), p, cx);
                     parts.push((balanced_line(drawn, shift, p), 0.0));
                 }
-                let tail = line.tail.as_ref().filter(|tail| tail.row == index);
-                if shown {
+                let tail = line.tail_at(index);
+                // A bubble the line goes on past is a row of its own, off the rail.
+                let bubble = tail.is_some_and(|tail| tail.turns.is_empty());
+                if bubble {
+                    parts.push((self.item_content(item, next, true, p, window, cx), 0.0));
+                }
+                if shown && !bubble {
                     let mut nested: Vec<AnyElement> = Vec::new();
                     if index == line.start {
                         let cards = self.quiet_cards(line);
@@ -671,7 +695,7 @@ impl NativeChatView {
                     );
                     parts.push((drawn, gap));
                 }
-                if let Some(tail) = tail {
+                if let Some(tail) = tail.filter(|_| !bubble) {
                     let kept = kept_parts(item, tail);
                     let mut drawn: Vec<(AnyElement, bool)> = Vec::new();
                     self.hide_file_changes = true;
@@ -748,7 +772,8 @@ impl NativeChatView {
                 }
             }
         }
-        if let Some(line) = place.after.map(|at| &lines.lines[at]) {
+        let after = place.after.map(|at| &lines.lines[at]);
+        if let Some(line) = after.filter(|line| !line.hidden) {
             let open = self.quiet_open(line);
             // Under its reply's time line, 8px below it and a row gap above the next row: midway
             // between the two.

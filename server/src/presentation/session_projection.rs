@@ -756,6 +756,11 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     );
     insert_optional_string(
         &mut output,
+        "unseenNewsAt",
+        crate::coordinators::unseen_news_at(session),
+    );
+    insert_optional_string(
+        &mut output,
         "modelSelectionFailure",
         crate::session_chat_model_selection_alert::session_model_selection_failure(session),
     );

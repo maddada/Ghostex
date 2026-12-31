@@ -118,7 +118,7 @@ impl NativeChatView {
             let alpha = if p.light { v.tint.light } else { v.tint.dark };
             bubble
                 .bg(p.accent.opacity(alpha))
-                .child(self.bubble_sender_line(key, None, card, p, cx))
+                .child(self.bubble_sender_line(key, card, p, cx))
         };
         let bubble = bubble.child(words).children(more);
         let failure = self.agent_card_failure_note(key, card, sent, p, cx);
@@ -180,12 +180,10 @@ impl NativeChatView {
     }
 
     /// A received bubble's top line: the sender's mark, its name (which opens its session), the
-    /// time, and the status while it is not plainly delivered. `lead` is a word before all of it
-    /// ("From", over what a thread sent to the Inbox).
-    pub(super) fn bubble_sender_line(
+    /// time, and the status while it is not plainly delivered.
+    fn bubble_sender_line(
         &self,
         key: &str,
-        lead: Option<&'static str>,
         card: &Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
@@ -201,7 +199,6 @@ impl NativeChatView {
             .min_w_0()
             .text_size(px(12.0 * s))
             .text_color(p.muted)
-            .children(lead.map(|lead| div().flex_shrink_0().child(lead)))
             .child(self.agent_logo(card, VISUAL.logo * s, p))
             .child(
                 div()

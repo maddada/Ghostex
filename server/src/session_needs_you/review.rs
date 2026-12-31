@@ -631,6 +631,10 @@ pub(super) fn handle(
                     {
                         note.review_cleared = clear;
                         settle_why(note);
+                        // Back from Recent, where it went by itself (news.rs).
+                        if !clear && note.news == super::news::News::Waited {
+                            note.seen_at.clear();
+                        }
                     }
                 } else if clear {
                     keep(&mut record.review_cleared_pages, id);

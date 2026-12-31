@@ -684,7 +684,8 @@ impl NativeChatView {
                             .min_w_0()
                             .truncate()
                             .text_color(p.card_muted)
-                            .child(text(value, "counts")),
+                            // The list beside it has the numbers behind its names.
+                            .when(!show_list, |counts| counts.child(text(value, "counts"))),
                     ),
                 cx,
             ))

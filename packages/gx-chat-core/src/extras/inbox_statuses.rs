@@ -1001,7 +1001,7 @@ pub fn read_rows(
             .transcript_view
             .askers
             .iter()
-            .find(|asker| asker.id.eq_ignore_ascii_case(id) && !asker.message_id.is_empty())
+            .find(|asker| asker.id.eq_ignore_ascii_case(id) && asker.in_chat())
             .map(|asker| {
                 json!({
                     "type": "showInChat",
@@ -1101,7 +1101,7 @@ pub fn read_rows(
             }),
             None => json!({ "type": "openResource", "id": asker.id }),
         };
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })

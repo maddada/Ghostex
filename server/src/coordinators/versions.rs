@@ -373,6 +373,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "25f2fb96cf7004f8",
         changes: "- **Workers can move with you:** in Move Coordinator the user can tick \"Move all workers\" to take your workers to the other computer too. Mark a thread whose brief needs this very computer with `ghostex coordinator stays <ref>`, so it doesn't go along (`--off` takes the mark back).",
     },
+    CoordinatorRelease {
+        version: "2.61",
+        instructions: "2981143b673e5014",
+        changes: "- **Asked for an update:** when the user asks how it is going, run `ghostex coordinator progress`: it makes a Live page from your work items and puts it in the Inbox. Answer in the chat right after it: where things stand in at most four short lines, and that the page is there. Stop answering such a question with only `ok`, and don't start a thread for that page.\n- **One place at a time:** finished work and answers that ask nothing are a line in your chat and stand under Recent; a page, a pull request or a question stands only in the Inbox until the user dealt with it. Stop telling the user in the chat what waits in the Inbox.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

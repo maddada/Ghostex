@@ -13,7 +13,7 @@ use ghostex_gx_protocol::InboxDelivery;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::coordinators::{WorkAsk, WorkItem, WorkThread};
-use crate::session_needs_you::StatusNote;
+use crate::session_needs_you::{News, StatusNote};
 
 /// The newest a chat keeps and shows.
 const KEPT: i64 = 300;
@@ -124,10 +124,11 @@ fn prune(db: &Connection, key: (&str, &str)) -> rusqlite::Result<()> {
 }
 
 /// How a status a thread sent reads now. `None` for the chat's own, and for one Ghostex put
-/// straight into Recent, which never arrived anywhere.
+/// straight into Recent, which never arrived anywhere (session_needs_you/news.rs).
 fn of_status(note: &StatusNote, stored: Option<&InboxDelivery>) -> Option<InboxDelivery> {
     if (note.thread.is_empty() && note.thread_ref.is_empty())
         || note.is_held()
+        || note.news == News::Quiet
         || (stored.is_none() && note.seen_at == note.sent_at)
     {
         return None;
@@ -264,7 +265,7 @@ fn of_ask(ask: &WorkAsk, thread: String, thread_ref: String) -> Option<InboxDeli
 
 /// A thread's title as this computer knows it, and its reference: `<project>:<session>`, with its
 /// computer before it when it runs on another one.
-fn sender(db: &Connection, thread: &WorkThread) -> rusqlite::Result<(String, String)> {
+pub(crate) fn sender(db: &Connection, thread: &WorkThread) -> rusqlite::Result<(String, String)> {
     let (server, project, session) = (&thread.server_id, &thread.project_id, &thread.session_id);
     let title = |sql: &str, keys: &[&String]| {
         db.prepare_cached(sql)?

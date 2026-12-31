@@ -102,6 +102,7 @@ mod inbox_search;
 mod inbox_statuses;
 pub(crate) mod item_sender;
 pub(crate) mod steady_list;
+mod thread_bubble;
 pub(crate) use inbox_statuses::{review_blue, review_icon, suggestion_icon, suggestion_word};
 pub(crate) use notice_card::{answers_explained, short_label};
 pub(crate) use row_rest::{
