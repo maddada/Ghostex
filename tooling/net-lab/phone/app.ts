@@ -39,11 +39,14 @@ g.WebSocket = class extends WebSocket {
 /** For whoever reads phone.log: every request to a gxserver, when it left and how it ended. */
 const trace = (words: string) => console.error(`${Math.round(performance.timeOrigin + performance.now())} ${words}`);
 const realFetch = g.fetch;
+/** Hears the name of each request in the moment it leaves the phone. */
+export const leaving = new Set<(method: string) => void>();
 g.fetch = async (input: unknown, options?: RequestInit) => {
   const method = /\/api\/(\w+)/.exec(String(input))?.[1];
   if (method === undefined) return realFetch(input, options);
   const from = performance.now();
   trace(`${method} leaves`);
+  for (const heard of leaving) heard(method);
   try {
     const answer: Response = await realFetch(input, options);
     trace(`${method} answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);

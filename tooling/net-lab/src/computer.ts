@@ -115,6 +115,13 @@ export class Computer {
     }
   }
 
+  /** So many more sessions in the list, all asleep like the third one. */
+  async addSleeping(count: number): Promise<void> {
+    await this.stopServer();
+    this.do(['python3', '-c', readFileSync(join(LAB, 'computer/more.py'), 'utf8'), this.sessions[2]!.sessionId, String(count)]);
+    await this.startServer();
+  }
+
   /** A request as the computer's own programs send it. */
   api(method: string, params: object): any {
     const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ${TOKEN})" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;

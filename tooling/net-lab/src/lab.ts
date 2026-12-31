@@ -8,7 +8,7 @@ import { Computer, type Session } from './computer';
 import { Network, run } from './network';
 import { Phone, type AppBuild } from './phone';
 
-export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; keep: boolean };
+export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; sessions: number; keep: boolean };
 /** Which way the phone reached the computer last, so what its next start tries first. */
 export type Route = 'tailscale' | 'easyConnect' | 'easyConnectOnly' | 'fourComputers';
 
@@ -26,6 +26,8 @@ export class Lab {
   private readonly key: string;
   private readonly kept = new Map<Route, string>();
   private count = 0;
+
+  private tailscaleIsSlow = false;
 
   constructor(private readonly setup: Setup) {
     this.network = new Network(setup.built, join(setup.folder, 'network'));
@@ -46,6 +48,7 @@ export class Lab {
     this.computer.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
     this.computer.startChats(['Oven schedule', 'Order list', 'Last winter'], this.setup.turns);
     this.computer.ghostex('sleep', this.computer.sessions[2]!.sessionId);
+    if (this.setup.sessions > 0) await this.computer.addSleeping(this.setup.sessions);
     await this.firstUse();
   }
 
@@ -174,8 +177,21 @@ export class Lab {
     return phone;
   }
 
+  /** What the phone sends still arrives, but nothing comes back any more. */
+  answersLost(lost: boolean): void {
+    this.network.in('home', ['nft', ...(lost ? ['add', 'rule', 'inet', 'lab', 'forward', 'oifname', 'lan', 'drop'] : ['flush', 'chain', 'inet', 'lab', 'forward'])]);
+  }
+
+  /** Tailscale works but is slow, as over a busy relay of its own; Easy Connect has the whole network. */
+  slowTailscale(mbit: number): void {
+    this.network.tailscaleSpeed(mbit);
+    this.tailscaleIsSlow = true;
+  }
+
   /** The network as it usually is, after a case that changed it. */
   private restore(): void {
+    if (this.tailscaleIsSlow) this.network.tailscaleSpeed();
+    this.tailscaleIsSlow = false;
     for (const cable of ['wifi', 'cellular', 'home', 'office', 'relay1', 'relay2'] as const) this.network.usual(cable);
     for (const chain of ['in', 'out']) this.network.in('phone', ['nft', 'flush', 'chain', 'inet', 'lab', chain]);
     for (const space of ['home', 'carrier', 'office']) this.network.in(space, ['nft', 'flush', 'chain', 'inet', 'lab', 'forward']);

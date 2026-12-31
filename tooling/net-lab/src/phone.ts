@@ -91,6 +91,11 @@ export class Phone {
     throw new Error(`No ${name} within ${seconds} s; see ${this.folder}/reports.jsonl`);
   }
 
+  /** How often the app gave up a connection of its own accord and made another. */
+  replaced(): number {
+    return readFileSync(join(this.folder, 'phone.log'), 'utf8').split('replaced by the phone').length - 1;
+  }
+
   /** The bridge's own word (Tailscale's magicsock) that the tunnel left the relay. */
   tunnelIsDirect(): boolean {
     return readFileSync(join(this.folder, 'phone.bridge'), 'utf8').includes('now using');

@@ -12,7 +12,7 @@ export function quantile(values: number[], q: number): number {
 }
 
 const WORDS: Record<string, string> = {
-  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', secondList: 'second live computer',
+  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', secondList: 'second live computer', terminalOpen: 'terminal open',
 };
 const seconds = (ms: number) => (ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
 
@@ -37,8 +37,8 @@ export function rows(results: Results): Row[] {
 function problems(results: Results): string[] {
   return results.runs.flatMap((run) => {
     if ('error' in run) return [`- Case ${run.case}, run ${run.run}: ${run.error.split('\n')[0]}`];
-    const { sent, arrived, twice, inOrder, returned = 0 } = run.messages;
-    return sent === arrived && twice === 0 && inOrder ? [] : [`- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}${returned > 0 ? `; ${returned} went back into the chat box unsent` : ''}`];
+    const { sent, arrived, twice, inOrder, returned = 0, both = 0, notSent = 0, notSentArrived = 0 } = run.messages;
+    return sent === arrived && twice === 0 && inOrder && both === 0 && notSent === 0 ? [] : [`- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}${returned > both ? `; ${returned - both} went back into the chat box unsent` : ''}${both > 0 ? `; ${both} ARRIVED AND WENT BACK INTO THE CHAT BOX` : ''}${notSent > 0 ? `; ${notSent} said "Not sent"${notSentArrived > 0 ? `, ${notSentArrived} of them had arrived` : ''}` : ''}`];
   });
 }
 

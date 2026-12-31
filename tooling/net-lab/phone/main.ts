@@ -3,7 +3,7 @@
  * each thing was there. Commands come as lines of JSON on stdin, what happened goes out the same way. Every time is
  * this computer's own clock, also while the app is told that hours have passed.
  */
-import { failures, loadApp, setAppState, startApp, traceChatBox } from './app';
+import { failures, loadApp, setAppState, startApp, traceChatBox, leaving } from './app';
 import { navigation } from './navigation';
 import { GhostexNative, lab, prepareNative, startNative } from './native';
 
@@ -52,6 +52,8 @@ function lookAtList(): void {
 
 let open: { chat: Chat; host: any; marker: string | null } | null = null;
 const sending = new Map<string, number>();
+/** Every message written in this run, and how it stands in the chat now: in the transcript, waiting, or "Not sent". */
+const rows = new Map<string, string>();
 function lookAtChat(): void {
   if (open === null) return;
   const state = open.host.getState();
@@ -59,6 +61,12 @@ function lookAtChat(): void {
   const items = (state.items as any[]).flatMap((item) => (item.final ? [item, item.final] : [item.message ?? item]));
   if (items.length > 0) once('chat.painted', { by: 'core' });
   if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) once('chat.live');
+  for (const [text, before] of rows) {
+    const now = items.filter((item) => String(item.text ?? '').includes(text)).map(({ startupDelivery: waits }) => (waits ? `${waits.state} ${waits.promptId}` : 'in the transcript'));
+    if (now.join() === before) continue;
+    rows.set(text, now.join());
+    say('row', { text, rows: now });
+  }
   for (const [text] of sending) {
     const row = items.findLast((item) => String(item.text ?? '').includes(text));
     if (row === undefined) continue;
@@ -166,9 +174,21 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   send({ text }: { text: string }) {
     sending.set(text, clock());
+    rows.set(text, '');
     say('send', { text });
     open!.host.composerInput.replace(text);
     if (open!.host.composerInput.submit('send') === false) say('send.refused', { text });
+  },
+  /** A tap on a session whose terminal is shown. */
+  terminal({ chat }: { chat: Chat }) {
+    say('terminal.tap');
+    const machine = app.useMachinesStore.getState().machines[0];
+    app.useTerminalStore.getState().attachSession(machine, chat).then(() => say('terminal.open'), (error: Error) => say('terminal.failed', { error: error.message }));
+  },
+  /** Retry under a message that says "Not sent", as a tap on it. */
+  retry({ promptId }: { promptId: string }) {
+    say('retry', { promptId });
+    open!.host.dispatch({ type: 'retryQueue', promptId });
   },
   background: () => setAppState('background'),
   /** The phone slept for `ms`: only clocks that run on during sleep move. */
@@ -192,6 +212,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
 };
 
+leaving.add((method) => method === 'sendSessionChatMessage' && say('message.leaves'));
 await loadApp();
 const pids = await prepareNative();
 await startNative();

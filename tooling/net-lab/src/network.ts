@@ -67,6 +67,15 @@ export class Network {
     this.cable(name, USUAL[name]);
   }
 
+  /** Both ends of the Tailscale stand-in only this fast, whatever the cables carry; undefined: no limit of its own. */
+  tailscaleSpeed(mbit?: number): void {
+    for (const [space, device] of [['phone', 'tun0'], ['pc', 'tailscale0']] as const) {
+      run(['ip', '-n', space, 'link', 'set', 'dev', device, 'gso_max_segs', mbit === undefined ? '65535' : '1']);
+      if (mbit === undefined) run(['tc', '-n', space, 'qdisc', 'delete', 'dev', device, 'root']);
+      else this.oneWay(space, device, { delay: 0, mbit });
+    }
+  }
+
   private oneWay(space: string, device: string, { delay, jitter, loss, mbit }: Quality): void {
     // A queue of about a quarter of a second, as in a router: a slow link then also answers late while it is busy.
     const limit = mbit === undefined ? 10_000 : Math.max(20, Math.round((mbit * 1e6 * (0.25 + delay / 1000)) / 8 / 1500));

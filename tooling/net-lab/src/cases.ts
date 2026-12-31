@@ -5,7 +5,7 @@ import { TAILSCALE_FOLLOWS_MS, type Lab, type Route } from './lab';
 import type { Phone } from './phone';
 
 export type Measures = Record<string, number | null>;
-export type Outcome = { times: Measures; phone: string; roundTrips?: number; tooLarge?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number } };
+export type Outcome = { times: Measures; phone: string; roundTrips?: number; tooLarge?: number; replaced?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number; both?: number; notSent?: number; notSentArrived?: number } };
 type Case = { title: string; route: Route; run(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> };
 
 /** After this long a person has given up; a run says so with null. */
@@ -15,6 +15,15 @@ const LIMIT = 60;
 async function after(phone: Phone, event: string, from: number, seconds = LIMIT): Promise<number | null> {
   const report = await phone.maybe(event, seconds, from);
   return report === null ? null : report.at - from;
+}
+
+/** The app put this text back into the chat box. */
+const wasReturned = (phone: Phone, text: string): boolean => phone.reports.some((one) => one.event === 'returned' && String(one.text).includes(text));
+
+/** The id Retry goes by while this message says "Not sent" in the chat (gx-chat-core, composer/delivery.rs). */
+function notSent(phone: Phone, text: string): string | undefined {
+  const last = phone.reports.findLast((one) => one.event === 'row' && one.text === text);
+  return (last?.rows as string[] | undefined)?.find((row) => row.startsWith('failed unsent:'))?.slice('failed '.length);
 }
 
 /** Writes a message: until it stands in the conversation the computer has, as the phone shows it. */
@@ -29,8 +38,8 @@ async function send(lab: Lab, phone: Phone, sent: string[]): Promise<number | nu
   while (Date.now() < until) {
     const report = await phone.maybe(`inChat:${text}`, 1, at);
     if (report !== null) return report.at - at;
-    if (returned || !phone.reports.some((one) => one.event === 'returned' && String(one.text).includes(text))) continue;
-    // Back in the chat box nobody sends it again; ten more seconds show whether it went out all the same.
+    if (returned || !(wasReturned(phone, text) || notSent(phone, text))) continue;
+    // Back in the chat box, or "Not sent", it waits for the person; ten more seconds show whether it went out all the same.
     returned = true;
     until = Math.min(until, Date.now() + 10_000);
   }
@@ -163,6 +172,30 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
   phone.tell('send', { text });
 }
 
+/**
+ * On a slow way the list still loads when, one second after it was asked for, the terminal of another session is
+ * opened. A connection that is only slow must stay. Needs a long list: --sessions 400.
+ */
+const slowList = (title: string, terminal: boolean, slow: (lab: Lab) => void): Case => ({
+  title,
+  route: 'tailscale',
+  async run(lab, phone) {
+    slow(lab);
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('start');
+    const { at: from } = await phone.event('connected', LIMIT);
+    let terminalOpen: Measures = {};
+    if (terminal) {
+      await Bun.sleep(Math.max(0, from + 1000 - Date.now()));
+      phone.tell('terminal', { chat: lab.computer.sessions[1] });
+      const { at: tap } = await phone.event('terminal.tap', 10);
+      terminalOpen = { terminalOpen: await after(phone, 'terminal.open', tap) };
+    }
+    return { ...noticed(phone, from), listFresh: await after(phone, 'list.fresh', from), ...terminalOpen };
+  },
+});
+const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 });
+
 /** Behind most routers with a small packet limit: TCP is made to fit, large UDP packets vanish. */
 function udpLimit(lab: Lab): void {
   lab.fitTcp(1280);
@@ -205,6 +238,14 @@ const cases: Record<string, Case> = {
   },
   '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect, still on the relay', route: 'easyConnect', run: moveToCellular },
   '5d': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect with a direct path', route: 'easyConnect', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
+  '5em': {
+    title: 'Wi-Fi to mobile data with a chat open over Easy Connect, still on the relay; three more computers over Tailscale',
+    route: 'fourComputers',
+    run(lab, phone, sent) {
+      lab.tailscaleSilent();
+      return moveToCellular(lab, phone, sent);
+    },
+  },
   '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
   '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, still on the relay', route: 'easyConnectOnly', run: moveToCellular },
   '5od': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, with a direct path', route: 'easyConnectOnly', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
@@ -224,6 +265,11 @@ const cases: Record<string, Case> = {
   '8e': startWith('Cold start, 10% loss each way, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
   '9': startWith('Cold start, 400 kbit/s, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
   '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
+  '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) => lab.slowTailscale(0.1)),
+  '9l': slowList('The list alone, Tailscale at 100 kbit/s, Easy Connect fast', false, (lab) => lab.slowTailscale(0.1)),
+  '9lt': slowList('A terminal opened while the list loads, Tailscale at 100 kbit/s, Easy Connect fast', true, (lab) => lab.slowTailscale(0.1)),
+  '9h': slowList('The list alone, everything at 400 kbit/s and 300 ms', false, slowWay),
+  '9ht': slowList('A terminal opened while the list loads, everything at 400 kbit/s and 300 ms', true, slowWay),
   '10': breakWith('Computer off for 15 s, then on again', 'tailscale', async (lab) => {
     lab.network.cable('office', { delay: 7.5, loss: 100 });
     await lab.computer.stopAll();
@@ -282,6 +328,29 @@ const cases: Record<string, Case> = {
     }
     return back;
   }),
+  '18r': {
+    title: 'The answer to a sent message is lost; Retry where the phone then says "Not sent"',
+    route: 'tailscale',
+    async run(lab, phone, sent) {
+      await chatOpen(lab, phone);
+      const from = Date.now();
+      sendBlind(lab, phone, sent);
+      await phone.event('message.leaves', 30, from);
+      lab.answersLost(true);
+      const text = sent[0]!;
+      for (let waited = 0; waited < 90 && notSent(phone, text) === undefined; waited++) await Bun.sleep(1000);
+      const back = Date.now();
+      lab.answersLost(false);
+      // The person looks, and taps Retry if it still says so.
+      await Bun.sleep(3000);
+      const promptId = notSent(phone, text);
+      if (promptId !== undefined) phone.tell('retry', { promptId });
+      const sendAccepted = await after(phone, `inChat:${text}`, back);
+      // A second copy would be typed soon after.
+      await Bun.sleep(5000);
+      return { ...noticed(phone, from), sendAccepted };
+    },
+  },
   '19': startWith('Cold start, server alive but its slow work stuck', 'tailscale', (lab) => lab.computer.stuck(true)),
   '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) => lab.computer.databaseLocked(true)),
 };
@@ -320,12 +389,17 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     if (failures.length > 0) throw new Error(`The app's screens failed: ${failures[0]}`);
     // The folder of a phone that waited in vain is kept.
     done = !Object.values(times).includes(null);
+    // Texts the app put back into the chat box; one that arrived as well stands in two places, and the person sends it again.
+    const returned = sent.filter((one) => wasReturned(phone, one));
+    const unsent = sent.filter((one) => notSent(phone, one) !== undefined);
+    const came = (texts: string[]) => texts.filter((one) => arrived.includes(sent.indexOf(one))).length;
     return {
       times,
       phone: basename(phone.folder),
       tooLarge: lab.tooLarge(),
+      replaced: phone.replaced(),
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
-      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: sent.filter((one) => phone.reports.some(({ event, text }) => event === 'returned' && String(text).includes(one))).length },
+      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: returned.length, both: came(returned), notSent: unsent.length, notSentArrived: came(unsent) },
     };
   } finally {
     await phone.stop();
