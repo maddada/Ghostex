@@ -159,6 +159,7 @@
 - **A message kept for an agent's next turn isn't lost when sending fails.** This is about `ghostex agents send --with-next`.
 - **Agents can click and take pictures in a browser tab that isn't on screen.**
 - **Films on Live pages no longer stop while they play.**
+- **Videos made with OpenRouter arrive, and start from the picture you give them,** thanks to @samuelxiong630 ([#3610](https://github.com/maddada/Ghostex/pull/3610)).
 - **Feedback that can't go out now waits and sends itself.** Ghostex keeps the report, says when it goes out, and shows you the link in the bell. **Send Bug / Feedback** lists what waits, and you can cancel it there. An agent that sends feedback for you gets the same answer, so it needs no timer.
 - **Linux: windows come back on the right screen, at the right size,** when you use several ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
 - **Linux: an update always replaces the AppImage you opened.**
