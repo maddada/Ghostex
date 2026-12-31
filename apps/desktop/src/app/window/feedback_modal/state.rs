@@ -2,7 +2,7 @@ use super::agent_pill::{FeedbackAgentOptions, FeedbackAgentPick};
 use super::images::{AttachedImages, TakesImages};
 use super::offline_issue::{FeedbackScrubContext, offline_issue};
 use super::username::github_username;
-use super::waiting::{KeptReport, KeptRoom};
+use super::waiting::{ExtraRoom, KeptReport};
 use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout, write_client_document_value};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::window::native_modal_kit::*;
@@ -147,7 +147,7 @@ pub(crate) struct GpuiFeedbackModalWindow {
     /// Earlier reports that had to wait (waiting.rs).
     pub(super) kept: Vec<KeptReport>,
     pub(super) kept_notice: Option<String>,
-    pub(super) kept_room: KeptRoom,
+    pub(super) extra_room: ExtraRoom,
     pub(super) fit: ModalFit,
     pub(super) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -268,7 +268,7 @@ impl GpuiFeedbackModalWindow {
             offline_notice: None,
             kept: Vec::new(),
             kept_notice: None,
-            kept_room: KeptRoom::default(),
+            extra_room: ExtraRoom::default(),
             fit: ModalFit::fixed_any_blocks(),
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
