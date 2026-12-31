@@ -566,12 +566,14 @@ impl InboxPage {
             .iter()
             .map(|entry| InboxStepId(entry.key.clone()))
             .find(|id| run.opens(id));
+        // As wide as the chevron, so every section's name starts on one line.
+        let mark = |icon| div().px(at(1.0)).child(icon_at(icon, 14.0, p.muted));
         let icon = if skipped {
-            "titlebar/chevron-right.svg"
+            section_chevron(true, chat_scale(), hsla(p.muted)).into_any_element()
         } else if later.is_some() {
-            "titlebar/clock.svg"
+            mark("titlebar/clock.svg").into_any_element()
         } else {
-            "titlebar/check.svg"
+            mark("titlebar/check.svg").into_any_element()
         };
         let presses = skipped || later.is_some();
         let wash = ui_hover_wash(p.foreground);
@@ -583,7 +585,7 @@ impl InboxPage {
             .px(at(8.0))
             .gap(at(8.0))
             .rounded(at(8.0))
-            .child(icon_at(icon, 14.0, p.muted))
+            .child(icon)
             .children(self.run_name(section.group, true, p, cx))
             .child(div().flex_1())
             .child(
