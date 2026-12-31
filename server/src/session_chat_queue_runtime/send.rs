@@ -743,6 +743,8 @@ pub(crate) async fn send_session_chat_message_with_draft(
         crate::chat_compactions::record_request(&state.paths, project_id, session_id, text);
     let named = source != SessionChatMessageSource::GhostexNote
         && note_first_message_words(state, project_id, session_id, text);
+    // The agent may write the message down before the send is through, or only after it.
+    crate::session_chat_follower::expect_session_chat_rows(state, project_id, session_id);
     let sent = send_session_chat_message_locked(
         state,
         project_id,
@@ -761,6 +763,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
         take_back_first_message_words(state, project_id, session_id, named);
     }
     if sent.is_ok() {
+        crate::session_chat_follower::expect_session_chat_rows(state, project_id, session_id);
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).
         record_coordinator_user_request(state, project_id, session_id, text, read_as, source);
