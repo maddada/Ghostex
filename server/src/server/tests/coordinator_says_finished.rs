@@ -214,7 +214,7 @@ impl Shop {
                 json!({ "params": {
                     "projectId": self.project, "sessionId": asker, "op": "ask",
                     "item": "W1", "text": "Which region launches first?", "answers": "EU*,US",
-                    "detail": "Both regions are ready. The one you pick opens tomorrow morning.",
+                    "detail": DETAIL,
                     "holds": true,
                 } }),
             ),
@@ -225,6 +225,8 @@ impl Shop {
     }
 }
 
+/// Long enough for `item ask`, which refuses a short one.
+const DETAIL: &str = "Both are ready to go. The one you pick starts tomorrow morning, the other stays as a spare. I recommend the first one, because it is cheaper and easy to undo; the second one takes a day longer.";
 const REPORT: &str = "<ghostex-system>\nA thread finished.\n</ghostex-system>";
 const MINE: &str = "How is it going?";
 
