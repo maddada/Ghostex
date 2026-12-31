@@ -1,7 +1,7 @@
 //! The bar under every card: four seats that never move (gx-chat-core inbox_catch_up/seats.rs), and
 //! right above it what a card has beside them.
 
-use super::seats::{SEATS_GAP, seat_sizes};
+use super::seats::{SEATS_GAP, WORDS_FROM, seat_sizes};
 use super::*;
 
 pub(super) const BAR_HEIGHT: f32 = 60.0;
@@ -26,6 +26,8 @@ struct Seat {
     /// A picture in the word's place.
     only: Option<&'static str>,
     main: bool,
+    /// Several words, which take the seat's whole room.
+    words: bool,
     /// The card has nothing for it.
     dimmed: bool,
 }
@@ -45,7 +47,8 @@ impl Seat {
         } else {
             p.neutral_button_fills()
         };
-        let edge = if self.roomy { 6.0 } else { 3.0 };
+        let edge = if self.roomy && !self.words { 6.0 } else { 3.0 };
+        let small = !self.roomy || (self.words && self.width < WORDS_FROM);
         let button = div()
             .id(self.id)
             .role(gpui::Role::Button)
@@ -62,7 +65,7 @@ impl Seat {
             .border_1()
             .text_color(p.foreground)
             .chat_filled(fills, !self.dimmed)
-            .when(!self.roomy, |seat| seat.text_size(px(12.5 * s)))
+            .when(small, |seat| seat.text_size(px(12.5 * s)))
             .children(self.icon.filter(|_| self.roomy).map(picture))
             .child(match self.only {
                 Some(path) => picture(path)
@@ -420,6 +423,7 @@ impl NativeChatView {
                 false => seat.label.clone(),
             },
             dimmed: !reply.is_object(),
+            words: word_only,
             hint,
             ..seat
         }

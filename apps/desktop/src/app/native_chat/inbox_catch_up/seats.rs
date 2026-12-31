@@ -11,6 +11,8 @@ const LAST: f32 = 124.0;
 const LAST_SHARE: f32 = LAST / SEAT;
 /// A narrower seat has only its word.
 const KEYS_FROM: f32 = 88.0;
+/// Several words (Add to Chat) have full letters from here on.
+pub(crate) const WORDS_FROM: f32 = 110.0;
 
 /// In lengths of the bar's own scale.
 #[derive(Clone, Copy)]
