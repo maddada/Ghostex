@@ -96,6 +96,27 @@ fn chat_section(
             cx,
         ));
     }
+    // CDXC:SessionChat 2027-01-01 SEE-ALSO: the user's words are on `skips_unsend` in
+    // native_chat/keyboard.rs. While Cmd+Enter is the only key that sends, skipping would end
+    // Unsend, so the row goes.
+    if g.values.bool("chatUnsend") && g.values.bool("chatEnterSends") {
+        #[cfg(ghostex_web)]
+        let mac_keys = crate::terminal_element::uses_macos_text_editing();
+        #[cfg(not(ghostex_web))]
+        let mac_keys = cfg!(target_os = "macos");
+        let (label, description) = if mac_keys {
+            (
+                "Send right away with Cmd+Enter",
+                "On, Cmd+Enter in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits.",
+            )
+        } else {
+            (
+                "Send right away with Ctrl+Shift+Enter",
+                "On, Ctrl+Shift+Enter in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits.",
+            )
+        };
+        rows.extend(page.toggle(g, s, "chatSkipUnsendKey", label, description, true, cx));
+    }
     rows.extend(page.toggle(g, s, "chatQueueWhileWorking", "Queue while working", "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.", false, cx));
     rows.extend(page.bool_choice(g, s, "chatAnswersWaitForIdle", "Send form answers", "Right away: answers from Ghostex forms and Live pages go like a normal chat message, which the agent can read after its current tool call finishes. After the turn: they wait until the agent finishes its turn.", [("Right away", false), ("After the turn", true)], false, cx));
     if g.visible(s, "chatPageOpenTarget") {

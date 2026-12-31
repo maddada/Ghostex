@@ -674,11 +674,16 @@ impl NativeChatView {
                     .as_array()
                     .is_some_and(|rows| !rows.is_empty())
                     && (matches!(key.key.as_str(), "up" | "down" | "tab")
-                        || key.key == "enter" && !key.modifiers.shift))
+                        || key.key == "enter" && (!key.modifiers.shift || skips_unsend(key))))
         {
             this.suggestions.clear_hover();
             if key.key == "enter" && suggestions["sendOnEnter"] == true {
-                this.send(false, window, cx);
+                let mode = if skips_unsend(key) {
+                    "skipUnsend"
+                } else {
+                    "send"
+                };
+                this.submit(mode, window, cx);
             } else {
                 if matches!(key.key.as_str(), "enter" | "tab") {
                     this.pending_suggestion_pick = true;
@@ -1337,9 +1342,39 @@ fn confirm_escape_interrupt() -> bool {
         != Some(false)
 }
 
-/// Which submit mode an Enter keystroke triggers (`"send"` or `"interrupt"`), or `None` when it
-/// should insert a newline.
+/// Whether `key` sends the message in the box at once, without its Unsend wait: Settings > Chat >
+/// Send right away with Cmd+Enter (`chatSkipUnsendKey`, off by default).
+///
+/// CDXC:SessionChat 2027-01-01 DECISION:
+/// User: "please add a setting for unsend cmd + enter skip the unsend thingy (toggle under the
+/// unsend timer thingy please)". Ctrl+Enter is Interrupt & Send on Windows and Linux, so there they
+/// picked "Use Ctrl+Shift+Enter to skip" (Q4094); on a Mac it is Cmd+Enter. While Send with is
+/// Cmd+Enter these keys send or interrupt already, so the setting is hidden and does nothing.
+fn skips_unsend(key: &gpui::Keystroke) -> bool {
+    let held = &key.modifiers;
+    let chord = if chat_mac_keys() {
+        held.platform && !held.control && !held.shift
+    } else {
+        held.control && held.shift && !held.platform
+    };
+    key.key == "enter"
+        && chord
+        && !held.alt
+        && enter_sends()
+        && super::unsend::wait_ms() > 0
+        && crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get("chatSkipUnsendKey")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
+/// Which submit mode an Enter keystroke triggers (`"send"`, `"skipUnsend"` or `"interrupt"`), or
+/// `None` when it should insert a newline.
 fn send_mode_for_enter(key: &gpui::Keystroke) -> Option<&'static str> {
+    if skips_unsend(key) {
+        return Some("skipUnsend");
+    }
     let enter_sends = enter_sends();
     let mac = chat_mac_keys();
     let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;

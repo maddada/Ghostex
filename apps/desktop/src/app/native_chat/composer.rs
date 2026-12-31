@@ -54,7 +54,7 @@ impl NativeChatView {
         self.submit(if queued { "queue" } else { "send" }, window, cx);
     }
 
-    /// `mode` is `send`, `sendNow` (the explicit menu override), `queue`, `compact`, or `interrupt` for interrupt and send (a send the core
+    /// `mode` is `send`, `skipUnsend` (a send that doesn't wait out Unsend, `keyboard::skips_unsend`), `sendNow` (the explicit menu override), `queue`, `compact`, or `interrupt` for interrupt and send (a send the core
     /// marks to stop the agent's running turn first).
     ///
     /// CDXC:Drafts 2026-11-25 WHY:
@@ -67,9 +67,11 @@ impl NativeChatView {
         }
         let requested = mode;
         let stash = mode == "stash";
-        let send_now = mode == "sendNow" || (mode == "send" && self.compact_prompt_open());
+        let skip_unsend = mode == "skipUnsend";
+        let send_now = mode == "sendNow"
+            || (matches!(mode, "send" | "skipUnsend") && self.compact_prompt_open());
         let (mode, interrupt) = match mode {
-            "sendNow" => ("send", false),
+            "sendNow" | "skipUnsend" => ("send", false),
             "interrupt" => ("send", true),
             "stash" => ("queue", false),
             mode => (mode, false),
@@ -202,7 +204,11 @@ impl NativeChatView {
         if stash {
             submission["paused"] = json!(true);
         }
-        let unsend_ms = if stash { 0 } else { super::unsend::wait_ms() };
+        let unsend_ms = if stash || skip_unsend {
+            0
+        } else {
+            super::unsend::wait_ms()
+        };
         submission["unsendMs"] = json!(unsend_ms);
         // Whoever has Unsend on is asked about it once, after a few of these (native_sidebar/unsend_card.rs).
         if unsend_ms > 0

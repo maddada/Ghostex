@@ -852,6 +852,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs). Everybody has it, new or not, and is asked once whether to keep it (unsend.rs).
     (crate::unsend::SWITCH_KEY, J::Bool(true)),
     ("chatUnsendSeconds", J::Num(5.0)),
+    ("chatSkipUnsendKey", J::Bool(false)),
     (crate::unsend::ASKED_KEY, J::Bool(false)),
     (crate::unsend::STARTED_OFF_KEY, J::Bool(false)),
     (crate::unsend::WAITS_KEY, J::Num(0.0)),

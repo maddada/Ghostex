@@ -694,6 +694,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "how long pop-up messages stay",
             "dismiss messages faster",
         ],
+        "chatSkipUnsendKey" => &[
+            "cmd+enter",
+            "ctrl+shift+enter",
+            "skip unsend",
+            "send now",
+            "send immediately",
+            "no delay",
+        ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
             "undo send",
