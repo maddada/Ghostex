@@ -10,6 +10,7 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/inbox/ (reads each computer),
 //! apps/mobile/app/src/inbox/list.ts (the phone's copy of these rules).
 
+use ghostex_i18n::{tr, tr_args};
 use serde_json::Value;
 
 use crate::keys::MachineId;
@@ -239,15 +240,34 @@ impl InboxList {
         parts.join(", ")
     }
 
-    /// The Projects button: "All projects", or "3 of 4 projects" while some are left out.
+    /// The Projects button: "All projects", "3 of 4 projects" while some are left out, or "No
+    /// projects" when none is ticked.
     pub fn projects_label(&self) -> String {
         let all = self.choices().count();
         let on = self.choices().filter(|project| !project.left_out).count();
-        if on == all {
-            "All projects".to_string()
+        if self.nothing_picked() {
+            tr("No projects").to_string()
+        } else if on == all {
+            tr("All projects").to_string()
         } else {
-            format!("{on} of {all} projects")
+            tr_args(
+                "{on} of {all} projects",
+                &[("on", &on.to_string()), ("all", &all.to_string())],
+            )
         }
+    }
+
+    /// Whether the Projects menu has projects but none of them is ticked, so the list is empty
+    /// whatever waits.
+    pub fn nothing_picked(&self) -> bool {
+        !self.projects.is_empty() && self.choices().all(|project| project.left_out)
+    }
+
+    /// The muted Space `project` is in. It can't be unmuted without the Space, whether or not it is
+    /// muted by itself as well.
+    pub fn muted_space_of(&self, machine: &MachineId, project_id: &str) -> Option<&MutedSpace> {
+        (self.muted_spaces.iter())
+            .find(|space| (space.projects.iter()).any(|(on, id)| on == machine && id == project_id))
     }
 
     /// "Studio is offline. What waits there shows up here when it is back."

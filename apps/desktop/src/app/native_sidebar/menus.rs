@@ -1,6 +1,7 @@
 mod panels;
 mod row_hint;
 pub(super) mod space_rows;
+mod tools;
 mod turn_off;
 
 use super::{
@@ -1144,7 +1145,8 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// A click on one of a quick row's buttons: it runs that button's command and closes the menu,
+    /// A click on one of a quick row's buttons, on an icon button above the rows (`tools`) or on a
+    /// row's Only: it runs that button's command and closes the menu,
     /// as a click on a row with a command does.
     fn activate_native_sidebar_menu_quick(
         &mut self,
@@ -1180,7 +1182,12 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|menu| menu.panels.get(panel_index))
             .and_then(|panel| panel.items.get(item_index))
-            .and_then(|item| item["quick"].get(button_index))
+            .and_then(|item| {
+                let named = |row: &'static str| item[row].get(button_index);
+                named("quick")
+                    .or_else(|| named("tools"))
+                    .or_else(|| item.get("only"))
+            })
             .cloned()
         else {
             return;
@@ -1434,6 +1441,33 @@ impl GhostexGpuiApp {
         } else {
             key
         };
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
+        // On the icon buttons Left and Right move along them. On a row with an Only, Right runs it.
+        let panel_index = menu.panels.len() - 1;
+        let panel = &mut menu.panels[panel_index];
+        if let Some(index) = panel.selected {
+            let tools = panel.items[index].get("tools").is_some();
+            let only = key == "right" && panel.items[index].get("only").is_some();
+            let (run, tool) = match key {
+                "left" | "right" if tools => {
+                    panel.move_tool(Some(key == "right"));
+                    (false, 0)
+                }
+                "enter" | "space" if tools => (true, panel.tool),
+                _ => (only, 0),
+            };
+            if run {
+                app.activate_native_sidebar_menu_quick(panel_index, index, tool, window, cx);
+            }
+            if run || tools && matches!(key, "left" | "right") {
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         let Some(menu) = app.native_sidebar.menu.as_mut() else {
             return;
         };

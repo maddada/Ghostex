@@ -9,6 +9,7 @@
 
 mod approvals;
 mod asked;
+mod choices;
 mod clear_all;
 mod machines;
 mod on_record;
@@ -20,7 +21,7 @@ mod snooze_all;
 mod take_many;
 mod undo_after;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use ghostex_gx_core::{
@@ -241,6 +242,10 @@ pub(crate) struct InboxHost {
     /// The ratings chosen here that their computer has not confirmed yet.
     rated: Vec<rating::Rated>,
     rating_calls: u64,
+    /// The projects ticked, muted or unmuted here that their computer has not confirmed yet.
+    choices: Vec<choices::Choice>,
+    /// While the Projects menu is open: the projects it opened with (`InboxProject::key`).
+    when_opened: Option<HashSet<String>>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -485,13 +490,16 @@ impl GhostexGpuiApp {
             .collect();
         store.inbox.settle_asked();
         let ordered = self.gx_store_inbox_order(&machines);
+        let choosing = self.inbox_projects_menu_is_open();
         let store = &mut self.gx_store;
+        store.inbox.note_projects_menu(choosing);
         store.inbox.ordered = ordered;
         let lists: Vec<Option<Value>> = machines
             .iter()
             .map(|(machine, ..)| {
                 let list = store.inbox.lists.get(machine)?;
-                Some(store.inbox.without_leaving(machine, list))
+                let list = store.inbox.without_leaving(machine, list);
+                Some(store.inbox.with_choices(machine, list))
             })
             .collect();
         let computers: Vec<MachineInbox<'_>> = machines
@@ -557,16 +565,6 @@ impl GhostexGpuiApp {
         if !same || (self.inbox_showing() && !follows()) {
             self.gx_store_join_inbox(cx);
         }
-    }
-
-    /// Mute, Unmute, or a project ticked in the Projects menu.
-    pub(crate) fn gx_store_choose_inbox_project(
-        &mut self,
-        machine: MachineId,
-        params: Value,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.gx_store_update_inbox(machine, params, "Your choice was not saved", cx);
     }
 
     /// Runs a row's own command. With `undo` words it can be taken back for a moment.
