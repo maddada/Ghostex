@@ -318,13 +318,15 @@ pub(super) fn name_worker(
     }
     let told_key = own(STUCK_TOLD, '/').key(coordinator);
     if let Some(told) = metadata(db, &told_key)? {
-        let mut all: Value = serde_json::from_str(&told).map_err(internal)?;
-        for worker in stuck_told(&mut all) {
-            if *worker == json!(from) {
-                *worker = json!(["", to.0, to.1]);
+        // Only about an alert: one that can't be read keeps no worker from following.
+        if let Ok(mut all) = serde_json::from_str::<Value>(&told) {
+            for worker in stuck_told(&mut all) {
+                if *worker == json!(from) {
+                    *worker = json!(["", to.0, to.1]);
+                }
             }
+            write_metadata(db, &told_key, &all.to_string())?;
         }
-        write_metadata(db, &told_key, &all.to_string())?;
     }
     // What it sent to the Inbox: who sent it is written once (inbox_deliveries.rs `put`).
     db.execute(
