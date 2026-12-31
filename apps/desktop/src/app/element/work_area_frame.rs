@@ -279,6 +279,18 @@ impl StepPath<'_> {
         self.across.map(|_| radius)
     }
 
+    /// How far round the step's two curves go, as the shares of their radius they take across and
+    /// up. A step wide enough for both has whole quarter turns with a line between them. In a
+    /// narrower one, which a pane that only just reaches under the window's buttons gets, each
+    /// curve ends where it meets the other: whole ones would cross.
+    fn bend(&self, notch: WorkAreaCardNotch, radius: f32) -> (f32, f32) {
+        if self.across.is_none() {
+            return (1.0, 1.0);
+        }
+        let across = (notch.width / (notch.radius() + radius)).clamp(0.0, 1.0);
+        (across, (across * (2.0 - across)).sqrt())
+    }
+
     fn move_to(&mut self, to: gpui::Point<Pixels>) {
         self.path.move_to(self.at(to));
     }
@@ -359,14 +371,19 @@ fn add_stepped_card(
         path.path.close();
         return;
     }
+    let (across, up) = path.bend(notch, radius);
+    let step_y = step_y - d * (1.0 - up);
     match path.shoulder(outer) {
         Some(shoulder) => {
-            path.line_to(point(left, step_y + shoulder));
-            path.arc_to(shoulder, true, point(left + shoulder, step_y));
+            path.line_to(point(left, step_y + shoulder * up));
+            path.arc_to(shoulder, true, point(left + shoulder * across, step_y));
         }
         None => path.line_to(point(left, step_y)),
     }
-    add_notch_corner(path, notch, inset, step_x, step_y);
+    // Round the tab's corner up to its right edge, following the tab on the inside.
+    let inner = px(notch.radius() + inset);
+    path.line_to(point(step_x - inner * across, step_y));
+    path.arc_to(inner, false, point(step_x, step_y - inner * up));
     path.line_to(point(step_x, top + outer));
     path.arc_to(outer, true, point(step_x + outer, top));
     path.path.close();
@@ -387,21 +404,6 @@ fn notch_step(surface: Bounds<Pixels>, notch: WorkAreaCardNotch, inset: f32) -> 
         surface.left() + px(notch.width) + d,
         surface.top() + px(notch.height) + d,
     )
-}
-
-/// Continues `path` from the tab's bottom edge round the tab's rounded corner up to its right edge,
-/// the edge following the tab on the inside, `inset` in. The work area card's outline takes the
-/// step from here.
-fn add_notch_corner(
-    path: &mut StepPath,
-    notch: WorkAreaCardNotch,
-    inset: f32,
-    step_x: Pixels,
-    step_y: Pixels,
-) {
-    let inner = px(notch.radius() + inset);
-    path.line_to(point(step_x - inner, step_y));
-    path.arc_to(inner, false, point(step_x, step_y - inner));
 }
 
 /// Adds the tab, the part of the card's rectangle the step leaves out, as one closed subpath.
@@ -451,12 +453,13 @@ fn add_island_notch_tab(
     path.move_to(point(left, top));
     path.line_to(point(right + outer, top));
     path.arc_to(outer, false, point(right, top + outer));
-    path.line_to(point(right, bottom - inner));
-    path.arc_to(inner, true, point(right - inner, bottom));
+    let (across, up) = path.bend(notch, radius);
+    path.line_to(point(right, bottom - inner * up));
+    path.arc_to(inner, true, point(right - inner * across, bottom));
     match path.shoulder(outer) {
         Some(shoulder) => {
-            path.line_to(point(left + shoulder, bottom));
-            path.arc_to(shoulder, false, point(left, bottom + shoulder));
+            path.line_to(point(left + shoulder * across, bottom));
+            path.arc_to(shoulder, false, point(left, bottom + shoulder * up));
         }
         None => path.line_to(point(left, bottom)),
     }
