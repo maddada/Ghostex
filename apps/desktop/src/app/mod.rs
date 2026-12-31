@@ -77,6 +77,7 @@ pub(crate) mod claude_web;
 pub(crate) mod command_pane_auto_minimize;
 pub(crate) mod command_pane_remote_action;
 pub(crate) mod computer_load_warning;
+pub(crate) mod connect_app_lifecycle;
 pub(crate) mod connect_computer_lifecycle;
 pub(crate) mod connect_device_modal_lifecycle;
 pub(crate) mod connectors_sign_in_chat;

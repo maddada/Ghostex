@@ -40,6 +40,7 @@ const SOURCES = [
   'packages/gx-core/src/background_model.rs',
   'packages/gx-core/src/computer_icons.rs',
   'packages/gx-core/src/confirm_in_place.rs',
+  'packages/gx-core/src/outside_apps.rs',
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-core/src/sidebar_rail.rs',
   'packages/gx-core/src/sidebar_rail_off.rs',

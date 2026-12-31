@@ -649,6 +649,7 @@ fn event_affects_tray_status(event: &Value) -> bool {
             | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
+            | crate::outside_apps::CHANGED_EVENT_TYPE
             | "connectorsChanged"
             | "flowLanesChanged"
             | "accountMetersChanged"
@@ -690,6 +691,7 @@ fn event_affects_presentation_snapshot(event: &Value) -> bool {
             | "inboxChanged"
             | "settingsSyncNote"
             | "sharingChanged"
+            | crate::outside_apps::CHANGED_EVENT_TYPE
             | "connectorsChanged"
             | "flowLanesChanged"
             | "accountMetersChanged"
