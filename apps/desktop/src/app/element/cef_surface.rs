@@ -1445,6 +1445,16 @@ impl CefSurface {
                 .is_some_and(|browser| browser.has_retained_offscreen_frames())
     }
 
+    /// As it was last drawn there was nothing of the page to see: it runs, but has not drawn yet, or
+    /// what it drew was let go while it was hidden.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn lacks_its_picture(&self) -> bool {
+        self.browser.as_ref().is_some_and(|browser| {
+            let drew = browser.offscreen_view().frames().drew_page();
+            browser.is_windowless() && !(drew && self.frame.borrow().has_picture())
+        })
+    }
+
     /// Releases retained CPU/GPU frame buffers when this windowless surface has remained hidden
     /// for at least `HIDDEN_FRAME_EVICT_AFTER`.
     fn evict_hidden_windowless_frames(&mut self) -> HiddenEvictOutcome {

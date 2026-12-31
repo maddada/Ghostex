@@ -358,9 +358,19 @@ fn is_worth_drawing(body: &Body, cx: &App) -> bool {
     }
 }
 
-/// A terminal is attached before the first it has to show arrives. It says so when that does.
+/// It had nothing to show yet as it was last drawn. A terminal is attached before the first it has to
+/// show arrives, and a web page runs before it draws. Both say so when that comes.
 fn was_blank(body: &Body, cx: &App) -> bool {
-    matches!(body, Body::Terminal(pane) if pane.read(cx).was_blank(cx))
+    match body {
+        Body::Terminal(pane) => pane.read(cx).was_blank(cx),
+        body => had_no_page(body, cx),
+    }
+}
+
+/// Its web page runs, and has not drawn yet.
+fn had_no_page(body: &Body, cx: &App) -> bool {
+    let page = body.page(cx);
+    page.is_some_and(|page| page.read(cx).lacks_its_picture())
 }
 
 /// Its chat asks for a secret, which is not for the disk however well its field hides it.
@@ -453,7 +463,7 @@ impl Pictures {
         let leaving = leaving.map(|(id, size)| (*id, *size)).collect::<Vec<_>>();
         for (id, size) in leaving {
             let shows = |body: &&Body| {
-                let blank = body.waits(cx) || was_blank(body, cx);
+                let blank = body.waits(cx) || body.arrives(cx) || was_blank(body, cx);
                 !blank && !sleeps(body, cx) && !body.lacks_its_page(cx)
             };
             let Some(body) = body(id).filter(shows) else {
@@ -684,7 +694,10 @@ impl Pictures {
     ) -> AnyElement {
         let private = self.is_private(look.id, look.body, cx);
         if look.scale == 1.0 {
-            self.live_now.insert(look.id, look.place.size);
+            // What waits shows a stand-in, and may have what it waits for by the next frame.
+            if !look.body.waits(cx) {
+                self.live_now.insert(look.id, look.place.size);
+            }
             return live(look.body);
         }
         self.small = true;
@@ -727,7 +740,9 @@ impl Pictures {
                     let typed_in = body.painted_focused(cx);
                     let group = window.record_element(id.0, whole, live(&body), cx);
                     body.set_painted_focused(typed_in, cx);
-                    if blank || drawn.borrow().is_some() && was_blank(&body, cx) {
+                    // What it showed before stays, or the card of a page that never drew.
+                    let was_blank = drawn.borrow().is_some() && was_blank(&body, cx);
+                    if blank || was_blank || had_no_page(&body, cx) {
                         return;
                     }
                     match window.draw_group(&group, workspace_column_background()) {
@@ -805,6 +820,7 @@ impl Pictures {
             self.owed.insert(id);
         }
         if self.live.get(&id).is_some_and(|had| same_size(*had, size))
+            && !was_blank(look.body, cx)
             && let Some((group, missing)) = window.capture_shown(id.0, &look.body.view())
         {
             let part = missing > UNDER_THE_BORDER;
