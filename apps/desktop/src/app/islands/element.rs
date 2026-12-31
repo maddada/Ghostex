@@ -252,6 +252,7 @@ impl IslandsStage {
             Some(wait) => self.draw_again_in(wait, cx),
             None => {}
         }
+        strip = strip.children(self.pointed_ring());
         if let Some(merge) = frame.merge {
             let ink = Hsla::from(chrome_ink());
             strip = strip.child(

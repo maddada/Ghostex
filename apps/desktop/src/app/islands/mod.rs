@@ -60,6 +60,7 @@ mod middle_click;
 mod new_chat;
 mod new_pane_menu;
 mod open;
+mod open_rows;
 mod overview;
 mod page_bar;
 mod page_cover;

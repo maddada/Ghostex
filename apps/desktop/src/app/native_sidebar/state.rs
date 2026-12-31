@@ -113,6 +113,8 @@ pub(crate) struct NativeSidebarState {
     /// This frame's project header probes; `hovered_group` follows them.
     pub(crate) header_hover: super::project_hover::ProjectHeaderHoverProbes,
     pub(crate) hovered_session: Option<String>,
+    /// What Ghostex Flow has open (open_in_flow.rs).
+    pub(crate) open_in_flow: super::open_in_flow::OpenInFlow,
     /// Where the keyboard goes back to when it leaves the sidebar (keyboard.rs).
     pub(crate) keyboard: super::keyboard::SidebarKeyboardState,
     /// The row whose floating links card is open (window/session_links_card.rs on the desktop,
