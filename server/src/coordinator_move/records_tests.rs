@@ -170,6 +170,9 @@ fn a_coordinator_is_the_same_on_the_other_computer() {
     for own in &OWN {
         assert!(records.own.contains_key(&own.name()), "{}", own.name());
     }
+    for own in &ALERTS {
+        assert!(records.alerts.contains_key(&own.name()), "{}", own.name());
+    }
     // Nobody silenced it.
     assert_eq!(records.shared.len(), SHARED.len() - 1);
 
@@ -398,6 +401,34 @@ fn a_pack_writes_only_what_a_coordinator_has() {
     }
 }
 
+/// A pack from a Ghostex that keeps no such notes, and one with a note not known here: both come
+/// in, and only what is known is written.
+#[test]
+fn a_note_about_an_alert_never_stops_a_move() {
+    let db = database();
+    let key = chat("G1");
+    a_whole_one(&db, &key);
+    let mut sent = json!(Records::read(&db, &key).expect("read"));
+    sent["alerts"] = json!({ "coordinatorNotKnownHere/{}": "{}" });
+    let mut without = sent.clone();
+    without.as_object_mut().expect("records").remove("alerts");
+    for (to, records) in [("G8", sent), ("G9", without)] {
+        let records: Records = serde_json::from_value(records).expect("records");
+        records.write(&db, &chat(to)).expect("written");
+        let there = Records::read(&db, &chat(to)).expect("read");
+        assert!(there.alerts.is_empty());
+        assert_eq!(there.own.len(), OWN.len());
+    }
+    let unknown: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM metadata WHERE key LIKE 'coordinatorNotKnownHere%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(unknown, 0);
+}
+
 #[test]
 fn a_rule_that_waits_for_a_yes_asks_in_the_new_chat() {
     let db = database();
@@ -500,6 +531,7 @@ fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
     assert!(found.contains("coordinatorDrift"), "{found:?}");
     let known: Vec<&str> = OWN
         .iter()
+        .chain(&ALERTS)
         .map(|own| own.before)
         .chain(OWN_LEFT.iter().chain(&OTHERS).map(|(row, _)| *row))
         .map(|row| row.trim_end_matches([':', '/']))
