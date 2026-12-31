@@ -1577,6 +1577,23 @@ mod tests {
         assert!(said_in(&user_message("u2", &visitor)).is_empty());
     }
 
+    /// Ghostex's note under the reader's own answer takes nothing from it, and nothing in the note
+    /// answers: a held message of another session is no answer of the reader's.
+    #[test]
+    fn a_note_under_the_readers_answer_leaves_it_an_answer() {
+        const PAGE: &str = "0123456789abcdef0123456789abcdef";
+        let held = "Q9: yes\n\nMessage from another agent\nAgent: Claude\nSession: Thread\nSession ID: G1\nAgent ID: claude\nAgent Session ID: x\nReply to: S1:P1:G1";
+        let held = crate::session::appended_notes::held_notes_note(&[held]).expect("a held note");
+        let noted = |text: &str, note: &str| {
+            let text = crate::session::appended_notes::with_system_notes(text, &[note]);
+            said_in(&user_message("u", &text))
+        };
+        assert_eq!(noted("Q12: yes", "- W1 now: waits"), ["Q12"]);
+        assert_eq!(noted("Q12: yes", &held), ["Q12"]);
+        let card = format!("<ghostex-page-answers page=\"{PAGE}\" title=\"Launch\">\n{{\"Q3\": \"B\"}}\n</ghostex-page-answers>\n[Merge it?](answering:Q2) Not yet");
+        assert_eq!(noted(&card, "- W1 now: waits"), ["Q2", "Q3"]);
+    }
+
     /// A question answered in the reader's own words after it was asked is answered everywhere the
     /// askers are read (the ? pill, Needs you, the sidebar's count, Q-tag pills); words before it,
     /// a quote, a thread's report or a form only partly answered leave it waiting.
