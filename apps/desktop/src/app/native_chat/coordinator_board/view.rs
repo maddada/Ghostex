@@ -58,6 +58,9 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) dock_scroll: gpui::ScrollHandle,
     /// Scrolls the dock's rows, and Catch up's list, to what was opened in them.
     pub(in crate::app::native_chat) dock_opened: crate::opened_into_view::OpenedIntoView,
+    /// Where the Inbox's list ends, on the chat box and in the panel (sticky_section.rs).
+    pub(in crate::app::native_chat) dock_end: super::super::sticky_section::StickyEnd,
+    pub(in crate::app::native_chat) panel_end: super::super::sticky_section::StickyEnd,
     pub(in crate::app::native_chat) catch_up_list_opened: crate::opened_into_view::OpenedIntoView,
     /// When each approval row was first drawn, by row key: its answers take no click for
     /// `APPROVAL_ARM_MS` after it appears (work_actions.rs `approval_armed`).
