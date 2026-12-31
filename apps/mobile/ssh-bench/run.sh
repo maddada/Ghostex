@@ -123,4 +123,14 @@ mobile-100ms 50 0
 far-300ms 150 0
 lossy-100ms-5% 50 5
 EOF
+
+echo "== what each dial waits for, at 300 ms"
+network 150 0
+for version in before after; do
+  python3 "$here/waits.py" bench0 2222 300 > "$out/waits-$version.txt" & wire=$!
+  until [ -s "$out/waits-$version.txt" ]; do sleep 0.05; done
+  phone "$version" expo.modules.ghostexnative.BenchKt 10.98.0.2 2222 "$(id -un)" "$out/keys/ed25519" 8080 300 2 waits </dev/null > /dev/null || status=1
+  kill "$wire"; wait "$wire" || status=1
+  echo "$version:"; tail -n +2 "$out/waits-$version.txt"
+done
 exit "$status"
