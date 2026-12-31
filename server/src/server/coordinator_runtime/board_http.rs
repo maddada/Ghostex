@@ -1082,7 +1082,7 @@ fn note_item_answer(
 
 /// Whether the ask a coordinator just put on its board rings here, and not where its chat or a page
 /// asked the question it names (`--tag`).
-fn own_ask_rings(db: &Connection, params: &Map<String, Value>) -> bool {
+fn own_ask_rings(db: &rusqlite::Connection, params: &Map<String, Value>) -> bool {
     let text = |key: &str| {
         params
             .get(key)
