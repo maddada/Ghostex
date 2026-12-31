@@ -45,6 +45,14 @@ impl Default for ViewScope {
 }
 
 impl ViewScope {
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn of(mode: TitlebarMode) -> Self {
+        Self {
+            project: None,
+            mode,
+        }
+    }
+
     pub(crate) fn mode(&self) -> TitlebarMode {
         self.mode
     }
@@ -372,10 +380,6 @@ impl GhostexGpuiApp {
         self.islands_on() && self.islands.view_pages.shown_panes.contains(&id)
     }
 
-    pub(super) fn view_pane_shown(&self, scope: &ViewScope) -> bool {
-        self.islands.view_pages.shown.contains(scope)
-    }
-
     /// What a pane's page needs may have changed. Many places say so, often several of them in one
     /// go, so it is looked at once they are done.
     pub(crate) fn island_view_pages_due(&mut self, cx: &mut Context<Self>) {
@@ -559,7 +563,7 @@ impl GhostexGpuiApp {
             return;
         };
         hide(&page, cx);
-        if page.surface.read(cx).browser().is_windowless() {
+        if page.surface.read(cx).is_windowless() {
             let pages = self.islands.view_pages.pages.entry(project).or_default();
             pages.insert(slot, page);
             // An extension's page was told of Classic's project, or of another strip's.

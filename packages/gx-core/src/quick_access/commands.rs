@@ -19,7 +19,9 @@ use super::text::{
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
 use crate::sidebar_menu::CHECK_OUT_FLOW_LABEL;
-use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
+use crate::sidebar_rail::{
+    rail_item, rail_item_ready, EXTENSION_PLACES, GBOTS_PLACE, GBOTS_PLACE_LABEL,
+};
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{
     agents_in_terminal, built_in_extensions, hotkey_definitions, HotkeyDefinition, J,
@@ -54,6 +56,12 @@ const PANE_ACTION_COMMAND_IDS: &[&str] = &[
 
 /// `(commandId, modal, searchText, title)`.
 const APP_MODAL_COMMANDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "connectApp",
+        "connectApp",
+        "Use Ghostex in Another App connect MCP Claude ChatGPT Grok Bot Poke Muse Instinct OpenClaw Hermes",
+        "Use Ghostex in Another App",
+    ),
     (
         "previousSessions",
         "previousSessions",
@@ -361,11 +369,14 @@ fn page_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
         .iter()
         .filter(|place| !place.search_words.is_empty() && built_in_on(data, place.owner))
         .filter_map(|place| {
-            let item = rail_item(place.key)?;
+            let title = match place.key {
+                GBOTS_PLACE => GBOTS_PLACE_LABEL,
+                key => rail_item(key)?.label,
+            };
             Some(PaletteCommand::Page {
-                key: item.key,
+                key: place.key,
                 search_text: place.search_words,
-                title: item.label,
+                title,
             })
         })
         .collect()
@@ -558,6 +569,8 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
             .filter(|(command_id, ..)| match *command_id {
                 "actions" => actions_on,
                 "openTargets" => open_in_on,
+                // A window of the desktop app only.
+                "connectApp" => data.app_lifecycle,
                 _ => true,
             })
             .map(
@@ -840,7 +853,7 @@ fn app_modal_icon(modal: &str) -> &'static str {
         "previousSessions" => "history",
         "agentsHub" | "configureAgents" => "settings-automation",
         "configureActions" => "list-details",
-        "openTargets" => "external-link",
+        "openTargets" | "connectApp" => "external-link",
         "addProject" => "folder-plus",
         _ => "keyboard",
     }
@@ -852,6 +865,7 @@ fn page_icon(key: &str) -> &'static str {
         "mediaGen" => "photo",
         "achievements" => "trophy",
         "livePages" => "file-type-html",
+        "library" => "folders",
         _ => "ghost",
     }
 }

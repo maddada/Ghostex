@@ -7,7 +7,7 @@
 use crate::app::core::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
 use crate::app::window::native_modal_kit::PressExt as _;
-use crate::app::window::whats_new_modal::{BigPicture, caption, count};
+use crate::app::window::release_notice::{BigPicture, caption, count};
 use crate::prelude::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -86,7 +86,7 @@ impl GhostexGpuiApp {
                 }
                 crate::app::window::attach_gpui_app_modal_window_to_main_window(window, parent);
                 #[cfg(target_os = "windows")]
-                crate::app::window::own_gpui_popup_window(window, parent);
+                crate::app::window::own_gpui_dialog_window(window, parent, cx);
                 let view = cx.new(|cx| {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);

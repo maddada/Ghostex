@@ -21,7 +21,6 @@ use crate::app::consts::*;
 use crate::app::core::*;
 #[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::native_event_queue::*;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::model::app_modal_kind::*;
 use crate::app::window::toast::*;
 #[cfg(target_os = "windows")]
@@ -37,6 +36,12 @@ use crate::windows_updater;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::atomic::Ordering;
+
+/// The user asked while a check ran that shows nothing, such as the one at the start: the tray's
+/// Update opens Ghostex and asks right then. That check then answers them.
+#[cfg(target_os = "windows")]
+static ASKED_DURING_CHECK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Settings > Updates > Checking for updates > Ghostex: `None` for Only on Check now.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -225,18 +230,14 @@ impl GhostexGpuiApp {
         let _ = cx;
     }
 
-    /// Titlebar update-button click and app-menu Check for Updates (macOS
-    /// `showUpdateDialogFromTitlebar` / `checkForUpdates` parity): the click is
-    /// the consent boundary; hand off to Sparkle's standard flow so release
-    /// notes, signature validation, download, and install stay on the
-    /// supported path. Ignored while a download runs, matching the disabled
-    /// React titlebar button.
-    // The window stays in the signature for parity with the Windows updater,
-    // which opens its own update modal; Sparkle owns its own panels here.
+    /// Titlebar update-button click and app-menu Check for Updates. An update that is known opens
+    /// Ghostex's own window; otherwise Sparkle checks, and what it finds opens that window too
+    /// (`GhostexGpuiSparkleShowUpdateWindow`). Signature validation, download and install stay
+    /// Sparkle's. Ignored while a download runs.
     #[cfg(target_os = "macos")]
     pub(crate) fn check_for_gpui_updates(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.update_downloading {
@@ -262,7 +263,39 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        if unsafe { GhostexGpuiSparkleOwnWindowPossible() } == 1
+            && self.open_mac_update_modal(Some(window), cx)
+        {
+            return;
+        }
         unsafe { GhostexGpuiSparkleCheckForUpdates() };
+    }
+
+    /// The update window for the version Sparkle found; false when none is known.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn open_mac_update_modal(
+        &mut self,
+        source_window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(version) = self.app_update_available_version() else {
+            return false;
+        };
+        let open_message = serde_json::json!({
+            "modal": GpuiAppModalKind::UpdateAvailable.modal_id(),
+            "portable": false,
+            "state": "available",
+            "type": "open",
+            "version": version,
+        });
+        self.open_gpui_app_modal_window(
+            GpuiAppModalKind::UpdateAvailable,
+            open_message,
+            serde_json::Value::Null,
+            source_window,
+            cx,
+        );
+        true
     }
 
     #[cfg(target_os = "windows")]
@@ -279,6 +312,7 @@ impl GhostexGpuiApp {
             return;
         }
         if !self.updater_started {
+            super::app_update_remote_control::note_update_check_finished();
             self.upsert_gpui_app_toast(
                 GpuiAppToast {
                     copy_text: None,
@@ -425,6 +459,9 @@ impl GhostexGpuiApp {
         interactive: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        if interactive && self.update_checking {
+            ASKED_DURING_CHECK.store(true, Ordering::Release);
+        }
         if self.update_checking || self.update_downloading {
             return;
         }
@@ -439,20 +476,24 @@ impl GhostexGpuiApp {
                     updater
                         .check_for_updates()
                         .map_err(|error| error.to_string())
-                        .map(|check| match check {
+                        .map(|check| {
                             // A version this computer went back from waits for a newer one,
                             // unless the user asks (go_back/mod.rs).
-                            windows_updater::WindowsUpdateCheck::UpdateAvailable(update)
-                                if !interactive && crate::go_back::skipped(update.version()) =>
-                            {
-                                windows_updater::WindowsUpdateCheck::NoUpdateAvailable
-                            }
-                            check => check,
+                            let skipped = matches!(&check, windows_updater::WindowsUpdateCheck::UpdateAvailable(update)
+                                if crate::go_back::skipped(update.version()));
+                            (check, skipped)
                         })
                 })
                 .await;
+            // Before the answer is looked at, so a check that failed has ended too.
+            super::app_update_remote_control::note_update_check_finished();
             let _ = this.update_in(cx, |this, window, cx| {
                 this.update_checking = false;
+                let interactive = ASKED_DURING_CHECK.swap(false, Ordering::AcqRel) || interactive;
+                let result = result.map(|(check, skipped)| match skipped && !interactive {
+                    true => windows_updater::WindowsUpdateCheck::NoUpdateAvailable,
+                    false => check,
+                });
                 match result {
                     Ok(windows_updater::WindowsUpdateCheck::UpdateAvailable(update)) => {
                         let ready_update = this
@@ -462,13 +503,22 @@ impl GhostexGpuiApp {
                             .filter(|asset| asset.Version == update.version());
                         this.windows_update = Some(update);
                         this.windows_ready_update = ready_update;
+                        super::app_update_remote_control::sync_windows_ready_update(
+                            this.windows_ready_update.is_some(),
+                        );
                         this.set_gpui_update_available(true, cx);
                         if super::app_update_remote_control::REMOTE_INSTALL_REQUESTED
                             .load(Ordering::Acquire)
                         {
-                            // Another device asked for the install (app_update_remote_control.rs).
+                            // Another device or Auto-update asked for the install (app_update_remote_control.rs).
                             if this.windows_ready_update.is_some() {
-                                this.restart_for_remote_windows_update(cx);
+                                if super::app_update_remote_control::AUTO_INSTALL_HOLD
+                                    .load(Ordering::Acquire)
+                                {
+                                    super::app_update_remote_control::note_auto_install_ready();
+                                } else {
+                                    this.restart_for_remote_windows_update(cx);
+                                }
                             } else {
                                 this.download_windows_update(cx);
                             }
@@ -479,6 +529,7 @@ impl GhostexGpuiApp {
                     Ok(windows_updater::WindowsUpdateCheck::NoUpdateAvailable) => {
                         this.windows_update = None;
                         this.windows_ready_update = None;
+                        super::app_update_remote_control::sync_windows_ready_update(false);
                         this.set_gpui_update_available(false, cx);
                         super::app_update_remote_control::note_remote_install_failed(
                             "Ghostex is already up to date.",
@@ -501,13 +552,15 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(_) if !interactive => {
+                    Err(_) => {
+                        // Whoever started the check, a phone or Auto-update too, hears that it ended.
                         super::app_update_remote_control::note_update_check_finished();
                         super::app_update_remote_control::note_remote_install_failed(
                             "Could not check for updates on this computer.",
                         );
-                    }
-                    Err(_) => {
+                        if !interactive {
+                            return;
+                        }
                         this.upsert_gpui_app_toast(
                             GpuiAppToast {
                                 copy_text: None,
@@ -616,11 +669,20 @@ impl GhostexGpuiApp {
                             match result {
                                 Ok(asset) => {
                                     this.windows_ready_update = Some(asset);
+                                    super::app_update_remote_control::sync_windows_ready_update(
+                                        true,
+                                    );
                                     this.set_gpui_update_available(true, cx);
                                     if super::app_update_remote_control::REMOTE_INSTALL_REQUESTED
                                         .load(Ordering::Acquire)
                                     {
-                                        this.restart_for_remote_windows_update(cx);
+                                        if super::app_update_remote_control::AUTO_INSTALL_HOLD
+                                            .load(Ordering::Acquire)
+                                        {
+                                            super::app_update_remote_control::note_auto_install_ready();
+                                        } else {
+                                            this.restart_for_remote_windows_update(cx);
+                                        }
                                     } else {
                                         this.open_windows_update_modal(Some(window), cx);
                                     }
@@ -665,6 +727,7 @@ impl GhostexGpuiApp {
 
     #[cfg(target_os = "windows")]
     pub(crate) fn restart_and_apply_windows_update(&mut self, cx: &mut gpui::Context<Self>) {
+        super::app_update_remote_control::clear_auto_install_ready();
         let (Some(updater), Some(asset)) = (
             self.windows_updater.as_ref(),
             self.windows_ready_update.as_ref(),

@@ -92,7 +92,6 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "remote" => "titlebar/devices.svg",
         "remoteScreen" => "titlebar/device-desktop.svg",
         "hermes" | "hermesWeb" => "agent-icons/hermes-agent.svg",
-        "gbots" => "titlebar/ghost.svg",
         // Autopilot's mark everywhere else (Settings, the chat's pill).
         "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",
@@ -107,6 +106,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "storage" => "titlebar/database.svg",
         "mediaGen" => "titlebar/photo.svg",
         "achievements" => "titlebar/trophy.svg",
+        "library" => "titlebar/folders.svg",
         "livePages" => "titlebar/file-type-html.svg",
         "docs" => "titlebar/book.svg",
         _ => "titlebar/dots.svg",

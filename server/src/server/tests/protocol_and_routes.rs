@@ -1058,6 +1058,7 @@ async fn omp_tool_approval_probe_after_http_action(action: OmpApprovalAction) {
             fingerprint: String::new(),
             limit: 20,
             task: Some(follower),
+            snapshot_task: None,
             stream: Arc::new(crate::session_chat::SessionChatStream::new()),
             resnapshot: Arc::new(tokio::sync::Notify::new()),
             heartbeat: Arc::new(crate::session_chat::SessionChatFollowerHeartbeat::new()),

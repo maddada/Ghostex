@@ -10,7 +10,7 @@ use super::*;
 
 use crate::coordinators::{
     self, agent_message, classify_thread_session, clear_thread_pending_message,
-    record_thread_report, report_body, set_thread_observed_working, set_thread_resolved,
+    record_thread_report_at, report_body, set_thread_observed_working, set_thread_resolved,
     MessageSender, SessionKey, ThreadProgress, ThreadRecord, ThreadReport, ThreadState,
 };
 use crate::presentation::effective_lifecycle_state;
@@ -32,6 +32,7 @@ use super::{
     coordinator_remote_runtime, coordinator_upkeep, session_stall_runtime, side_chat_http,
 };
 
+mod autopilot_question;
 mod board_http;
 mod convert_http;
 mod deliver;
@@ -41,9 +42,12 @@ mod hygiene;
 mod limit_resume;
 mod memory;
 mod nudge;
+mod opencode_delivery;
+mod opencode_mirrors;
 mod pending_message;
 mod pipeline_wakes;
 mod post_compaction;
+mod scout;
 mod senders;
 mod sending;
 mod start_role;
@@ -52,6 +56,7 @@ mod thread_note_http;
 mod tick;
 mod turn_reading;
 
+pub(in crate::server) use autopilot_question::ask_coordinator_about_thread;
 pub(crate) use board_http::*;
 pub(crate) use convert_http::*;
 use deliver::*;
@@ -62,6 +67,9 @@ pub(crate) use limit_resume::*;
 pub(super) use memory::now_ms;
 pub(super) use memory::*;
 use nudge::*;
+use opencode_delivery::*;
+pub(super) use opencode_delivery::{forget_opencode_wait, opencode_file, OpenCodeFile};
+use opencode_mirrors::*;
 use pending_message::*;
 pub(super) use pipeline_wakes::*;
 use post_compaction::*;
@@ -72,3 +80,18 @@ use supervise::*;
 pub(crate) use thread_note_http::*;
 pub(crate) use tick::*;
 use turn_reading::*;
+
+#[cfg(test)]
+pub(in crate::server) use deliver::delivery_reply_status_for_test;
+#[cfg(test)]
+pub(in crate::server) use memory::{DeliveryItem, ReportKind, SupervisorMemory};
+#[cfg(test)]
+pub(in crate::server) use opencode_delivery::{
+    age_opencode_wait_for_test, take_opencode_settlement, OpenCodeSettlement,
+};
+#[cfg(test)]
+pub(in crate::server) use opencode_mirrors::{
+    collect_followed_opencode_targets, refresh_followed_opencode_mirrors,
+};
+#[cfg(test)]
+pub(in crate::server) use tick::tick;

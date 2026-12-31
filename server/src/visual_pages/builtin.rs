@@ -21,7 +21,7 @@ pub(super) const BUILTIN_END: &str = "<!--/gx-builtin-->";
 /// `serve.rs upgrade_relayed_page`): any newer Ghostex release upgrades older peers automatically
 /// without a manual bump, and bumping `KIT_REV` upgrades dev builds within the same version
 /// without ever downgrading a newer peer's block.
-pub(super) const KIT_REV: u32 = 7;
+pub(super) const KIT_REV: u32 = 9;
 const KIT_REV_PREFIX: &str = "<!--gx-kit:";
 const KIT_REV_SUFFIX: &str = "-->";
 const MARKETING_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
@@ -57,6 +57,7 @@ pub(super) fn block_len_hint(policy: &str) -> usize {
         + FIT_STYLE.len()
         + FIT_SCRIPT.len()
         + MEDIA_SCRIPT.len()
+        + include_str!("saves.js").len()
         + policy.len()
         + 4096
 }
@@ -82,6 +83,10 @@ pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
         include_str!("videos/player.css"),
         "</style><script>",
         include_str!("videos/player.js"),
+        "</script><style>",
+        include_str!("saves.css"),
+        "</style><script>",
+        include_str!("saves.js"),
         "</script>"
     ));
     out.push_str(PAGE_API);

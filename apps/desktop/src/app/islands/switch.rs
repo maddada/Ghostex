@@ -104,6 +104,8 @@ pub(crate) struct Islands {
     pub(super) last_focused: Option<ContentId>,
     /// The chats that left the strip and are kept out of sight.
     pub(super) finishing: super::finishing::FinishingChats,
+    /// The strip the window last came to rest at.
+    pub(super) rested_at: Option<LaneId>,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
     /// The panes that wait for what was picked in them.
@@ -177,6 +179,7 @@ impl Islands {
             last_focused: None,
             seen_at_rest: None,
             finishing: Default::default(),
+            rested_at: None,
             by_use: Vec::new(),
             picked: Vec::new(),
             left_popup: None,
@@ -249,6 +252,10 @@ impl GhostexGpuiApp {
             self.set_shell_focus(ShellFocusTarget::AgentsPane(
                 self.agents_workspace.focused_pane,
             ));
+            #[cfg(not(target_os = "macos"))]
+            if self.islands.stage.is_some() {
+                self.read_island_pictures(cx);
+            }
             let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
             if stage.read(cx).scene.lanes.all().next().is_none() {
@@ -259,8 +266,11 @@ impl GhostexGpuiApp {
             if let Some(session) = self.islands_focused_session().cloned() {
                 self.gx_store_space_stays_for(&session);
             }
+            self.show_whats_new_once(cx);
         } else {
             self.islands_rest(cx);
+            #[cfg(not(target_os = "macos"))]
+            self.forget_island_pictures(cx);
             self.islands_reconcile(cx);
             self.islands_follow_project(cx);
             self.return_to_todays_window(cx);
@@ -536,6 +546,7 @@ impl GhostexGpuiApp {
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
             this.islands_see_at_rest(cx);
+            this.islands_take_workspace_along(cx);
             if this.islands.asked_slot.is_some() {
                 // Drawing the strip runs it.
                 cx.notify();
@@ -591,6 +602,8 @@ impl GhostexGpuiApp {
         }
         // The lanes may have changed since the window was saved.
         self.islands_follow_lanes(cx);
+        #[cfg(not(target_os = "macos"))]
+        self.read_island_pictures(cx);
         stage
     }
 

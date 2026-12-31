@@ -72,12 +72,18 @@ pub(crate) use memory::recover_after_restart as recover_voice_agent_memory;
 pub(crate) use read_out::request_fields as read_out_request_fields;
 pub(crate) use recordings::prune_old_recordings as prune_old_dictations;
 pub(crate) use recordings_http::handle_dictation_recordings_http;
+pub(crate) use sessions::open_chats;
 pub(crate) use settings_http::handle_set_voice_agent_settings_http;
 pub(crate) use socket::handle_voice;
 pub(crate) use speech::{
     dictate_uses_hex, handle_dictate_http, local_dictation_installed,
     spawn_old_speech_models_delete,
 };
+
+/// Whether a voice conversation is currently open on this gxserver.
+pub(crate) fn has_active_call() -> bool {
+    registry::count() > 0
+}
 
 /// The OpenAI API key saved for the voice agent, for Freefall's brain (server/src/freefall/keys.rs),
 /// which shares it. `None` when none is saved, or when OpenAI uses the ChatGPT sign-in, which is

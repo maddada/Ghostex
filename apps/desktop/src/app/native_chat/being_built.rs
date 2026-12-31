@@ -39,7 +39,7 @@ fn waiting_pink(p: &ChatAppearance) -> gpui::Hsla {
 
 /// The dot that starts a row (core `dot`): green while the work runs, pink while it waits on the
 /// user, grey once it stopped.
-fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
+pub(super) fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
     match dot {
         "waiting" => waiting_pink(p),
         "stopped" => p.card_muted,
@@ -80,7 +80,6 @@ impl NativeChatView {
             .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {
@@ -239,6 +238,9 @@ impl NativeChatView {
         // full "asked 33m ago" and why a page stopped are in its tooltip (core `ageTooltip`).
         let agent = text(entry, "agent");
         let agent_icon = crate::app::helpers::workspace_tab_agent_icon_path(&agent);
+        let cloud_icon = (entry["claudeCloud"] == true)
+            .then(|| crate::app::helpers::workspace_tab_agent_icon_path("claude-cloud"))
+            .flatten();
         let ages = match at_rest {
             true => !states,
             false => !has_buttons,
@@ -260,6 +262,16 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .size(px(12.0 * s))
                             .text_color(super::new_session_welcome::brand_logo_color(&agent, p))
+                    }))
+                    .children(cloud_icon.map(|asset| {
+                        svg()
+                            .path(asset)
+                            .flex_shrink_0()
+                            .size(px(12.0 * s))
+                            .text_color(super::new_session_welcome::brand_logo_color(
+                                "claude-cloud",
+                                p,
+                            ))
                     }))
                     .child(age.to_string())
                     .when(!tooltip.is_empty(), |age| {
@@ -323,7 +335,6 @@ impl NativeChatView {
             .gap(px(2.0 * s))
             .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .child(top)
             .when(open.is_object() || thread.is_object(), |row| {
                 row.role(gpui::Role::Button)

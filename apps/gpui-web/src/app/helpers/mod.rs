@@ -81,6 +81,7 @@ pub(crate) use agents_hub::*;
 pub(crate) use chrome_palette::*;
 pub(crate) use clipboard_read::*;
 pub(crate) use drag_ghost::*;
+pub(crate) use even_tabs::title_width;
 pub(crate) use floating_glass::*;
 pub(crate) use frozen_glass::*;
 pub(crate) use ids::*;

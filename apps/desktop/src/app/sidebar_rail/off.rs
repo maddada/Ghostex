@@ -221,6 +221,7 @@ mod desktop {
                 "allAutomations" => Some(TakeoverPage::AllAutomations),
                 "usage" => Some(TakeoverPage::Usage),
                 "storage" => Some(TakeoverPage::Storage),
+                "library" => Some(TakeoverPage::Library),
                 "mediaGen" => Some(TakeoverPage::MediaGen),
                 "achievements" => Some(TakeoverPage::Achievements),
                 "livePages" => Some(TakeoverPage::LivePages),
@@ -302,7 +303,7 @@ mod desktop {
             let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
                 let _ = app.update(cx, |app, cx| undo(app, cx));
             });
-            self.upsert_gpui_app_toast(
+            self.upsert_gpui_sidebar_toast(
                 GpuiAppToast {
                     id: TOAST_ID.to_string(),
                     level: GpuiAppToastLevel::Success,
@@ -313,6 +314,7 @@ mod desktop {
                         chat: gpui::WeakEntity::new_invalid(),
                         command: json!({ "railUndo": true }),
                         label: None,
+                        clock: Default::default(),
                         run: Some(run),
                     }))),
                     loading: false,

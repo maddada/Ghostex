@@ -89,6 +89,11 @@ fn workers_stay_and_report_to_the_coordinator_there() {
         )
         .expect("linked");
     }
+    let waits = crate::coordinators::WordKind::Waiting;
+    crate::coordinators::note_word(&old.db, &quiet, waits, "the paint", None, 0).expect("said");
+    let waits_for = |db: &Connection, its: &Key| {
+        crate::coordinators::standing_wait(db, its, 1).map(|wait| wait.reason)
+    };
     let shown = [&quiet, &busy]
         .into_iter()
         .map(|its| (its.clone(), says("The door is in")));
@@ -113,6 +118,9 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     assert_eq!(kept(&quiet).checked_activity_ms, Some(70));
     assert!(kept(&busy).observed_working);
     assert_eq!(kept(&busy).reported_message_id, None);
+    let its_name = ("S1a".to_string(), quiet.0.clone(), quiet.1.clone());
+    let its_name = crate::coordinators::remote_words_key(&its_name);
+    assert_eq!(waits_for(&new.db, &its_name).as_deref(), Some("the paint"));
     // Once more, as after a lost answer.
     assert_eq!(
         link_here(&new.db, "S2b", &there, &workers).expect("again"),
@@ -136,6 +144,7 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     let home: Key = (old.project.clone(), "G2".into());
     assert_eq!(link_here(&old.db, "S1a", &home, &back).expect("linked"), 4);
     assert_eq!(count(&old.db, "coordinator_threads"), 2);
+    assert_eq!(waits_for(&old.db, &quiet).as_deref(), Some("the paint"));
     assert_eq!(coordinator_of(&old, "S1a", &quiet), None);
 }
 
@@ -178,4 +187,57 @@ fn a_turn_that_ended_while_nobody_looked_is_reported_there() {
         .expect("reported");
     assert_eq!(packed("Done").reported_message_id.as_deref(), Some("m7"));
     assert!(packed("Done, and the window too").observed_working);
+}
+
+/// A worker stays behind and ends after its coordinator moved: the user hears once, from the new
+/// computer, that all is done.
+#[test]
+fn all_done_is_still_said_after_a_move() {
+    use crate::coordinator_move::records::Records;
+    use crate::session_status::compute_activity_update;
+    let (old, new) = (computer("S1a"), computer("S2b"));
+    let (chief, its) = (worker(&old, "S1a"), worker(&old, "S1a"));
+    crate::coordinators::insert_coordinator(&old.db, &chief.0, &chief.1, "Ship it", "")
+        .expect("coordinator");
+    link_thread(&old.db, &its.0, &its.1, &chief.0, &chief.1, "Fix the door").expect("linked");
+    crate::coordinators::set_thread_observed_working(&old.db, &its.0, &its.1).expect("works");
+
+    let there = worker(&new, "S2b");
+    crate::coordinators::insert_coordinator(&new.db, &there.0, &there.1, "", "").expect("opened");
+    let records = Records::read(&old.db, &chief).expect("read");
+    let workers = read(&old.db, "S1a", &chief, &HashMap::new()).expect("workers");
+    records.write(&new.db, &there).expect("written");
+    link_here(&new.db, "S2b", &there, &workers).expect("linked");
+
+    let says_finished = || {
+        let at = now_iso();
+        let transcript = new._folder.path().join("chat.jsonl");
+        let rows = [
+            json!({ "type": "user", "uuid": "u1", "timestamp": at, "message": { "role": "user",
+                "content": "<ghostex-system>\nA thread finished.\n</ghostex-system>" } }),
+            json!({ "type": "assistant", "uuid": "a1", "timestamp": at, "message": { "id": "m1",
+                "role": "assistant", "stop_reason": "end_turn",
+                "content": [{ "type": "text", "text": "The door is in." }] } }),
+        ];
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        std::fs::write(&transcript, text).expect("transcript");
+        let session = json!({
+            "projectId": there.0, "sessionId": there.1, "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": { "agentName": "claude", "agentSessionPath": transcript,
+                "agentActivity": { "activity": "working", "workingStartedAt": at } },
+        });
+        let ends = json!({ "activity": "attention", "attentionSource": "turnComplete",
+            "agentName": "claude" });
+        let mut update = compute_activity_update(&session, ends.as_object().expect("params"), None);
+        assert!(update.entered_attention);
+        let repository = DomainRepository::new(&new.db, "S2b");
+        !crate::coordinators::quiet_turn_end(&repository, &session, &mut update)
+    };
+    // No turn of the coordinator ends there while the worker still works.
+    let seen = ("S1a".to_string(), its.0.clone(), its.1.clone());
+    crate::coordinators::record_remote_thread_progress(&new.db, &seen, false, "finished")
+        .expect("seen");
+    assert!(says_finished(), "all done");
+    assert!(!says_finished(), "once");
 }

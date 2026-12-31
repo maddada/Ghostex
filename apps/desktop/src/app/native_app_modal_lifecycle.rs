@@ -15,6 +15,7 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::model::command_pane_focus_return::*;
+use crate::app::remote_conn::app_update::UpdateQuestion;
 use crate::app::window::modal_window_frame::*;
 use crate::app::window::native_modal_kit::palette::*;
 use crate::app::window::native_modal_kit::shell::*;
@@ -298,7 +299,7 @@ impl GhostexGpuiApp {
                 GPUI owns a Windows pop-up by whichever window is active when it opens. A modal opened while another modal was active (`ghostex settings open` with Settings already open, any modal replacing another) was owned by the modal it replaced, and that modal's removal, which GPUI runs after this window exists, destroyed this one with it: every second `settings open` closed Settings. An app modal belongs to the main window, so it is owned by it.
                 */
                 #[cfg(target_os = "windows")]
-                crate::app::window::own_gpui_popup_window(window, main_window_native_view);
+                crate::app::window::own_gpui_dialog_window(window, main_window_native_view, cx);
                 let view = build(window, cx);
                 *view_out.borrow_mut() = Some(view.clone().into_any());
                 let frame = cx.new(|cx| {
@@ -520,6 +521,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::ImportChats => {
                 self.open_gpui_import_chats_modal(cx);
             }
+            GpuiAppModalKind::ConnectApp => {
+                self.open_gpui_connect_app_modal(cx);
+            }
             GpuiAppModalKind::HexSetup => {
                 let machine = open_message["machineId"].as_str().map(str::to_string);
                 self.open_hex_setup(machine, cx);
@@ -703,6 +707,13 @@ impl GhostexGpuiApp {
             self.put_message_box_after_setup(cx);
         }
         #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::RemoteUpdateConfirm {
+            self.remote_update_question_closed(cx);
+        }
+        if kind == GpuiAppModalKind::UpdateAvailable {
+            self.set_own_update_question(UpdateQuestion::Declined, cx);
+        }
+        #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
         }
@@ -795,6 +806,13 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
             self.main_card_covered();
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::RemoteUpdateConfirm {
+            self.decline_remote_update_questions(cx);
+        }
+        if modal.kind == GpuiAppModalKind::UpdateAvailable {
+            self.set_own_update_question(UpdateQuestion::Declined, cx);
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::Downgrade {

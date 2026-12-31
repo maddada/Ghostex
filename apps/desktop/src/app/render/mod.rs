@@ -28,6 +28,7 @@ pub(crate) mod terminal_body_slot;
 pub(crate) mod terminal_content_layout;
 pub(crate) mod terminal_placeholders_and_editor_shell;
 pub(crate) mod terminal_view_surface;
+pub(crate) mod view_card_drag;
 pub(crate) mod view_cards;
 pub(crate) mod view_instance_tabs;
 pub(crate) mod view_picker;

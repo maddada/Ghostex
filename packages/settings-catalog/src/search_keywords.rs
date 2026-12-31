@@ -258,6 +258,7 @@ pub fn earlier_names(key: &str) -> &'static [&'static str] {
         "docsFolders" => &["docs folders"],
         "defaultProjectsFolder" => &["default projects folder"],
         "noProjectChatsFolder" => &["no project chats start in"],
+        "agentsFolder" => &["agents folder"],
         "projectLinearApiKey" => &["project linear api key"],
         "beadsDirectory" => &["beads directory"],
         "projectCloudBoxDefaults" => &["cloud box provider and size"],
@@ -352,6 +353,16 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:Sidebar 2026-12-07 (#1353): what people call the two new-session buttons.
         "sidebarShowNewSessionButton" => &["new chat", "new thread", "hide new session", "plus"],
+        "sidebarProjectClickOpens" => &[
+            "first click",
+            "second click",
+            "expand",
+            "collapse",
+            "fold",
+            "unfold",
+            "chevron",
+            "project header",
+        ],
         "sidebarHeaderNewSessionAlwaysShown" => &[
             "new chat",
             "new thread",
@@ -532,6 +543,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "docsFolders" => &["docs folders", "scan folders"],
         "defaultProjectsFolder" => &["default projects folder", "projects folder"],
         "noProjectChatsFolder" => &["no project chats start in", "no project"],
+        "agentsFolder" => &[
+            "agents folder",
+            "library",
+            "downloads",
+            "files made by agents",
+        ],
         "projectLinearApiKey" => &[
             "project linear api key",
             "linear api key",
@@ -576,6 +593,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "gxAir" | "gxAirEnabled" | "gxAirShowBig" | "gxAirOpenPages" | "gxAirArchiveAfter" => {
             &["gx air", "gx max", "simple mode"]
         }
+        "coordinatorControlPanel" | "coordinatorControlPanelEnabled" => &[
+            "control panel",
+            "coordinator",
+            "playbook",
+            "thread rules",
+            "experimental",
+            "beta",
+        ],
         "ghostexApps" | "ghostexAppsEnabled" => &[
             "html apps",
             "web apps",

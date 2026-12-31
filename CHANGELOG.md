@@ -2,38 +2,201 @@
 
 ## Unreleased
 
-- **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
-- **Move a coordinator to another computer.** Right-click it, then **Coordinator > Move Coordinator...**, and pick the computer. The chat, goal, notes, rules and open work go along; its workers stay where they are and keep reporting to it. If the connection breaks on the way, the move goes on by itself later. Both computers need this version ([#1604](https://github.com/maddada/Ghostex/issues/1604)).
+- **Swipe between the pictures in What's New.** Two fingers sideways on the trackpad over a picture go to the next or previous one, one picture per swipe. A sideways mouse wheel works too, and up and down still scrolls the page.
+- **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
+- **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
+- **Agents can go on using this computer's screen while it is locked,** when you let them use it. Tried on Linux so far.
+- **Update all computers no longer stays on "Updating"** when the connection is lost on the way.
+- **No more crown on a project's row.** A project with just one coordinator now shows only its name, and a click still opens that coordinator. With several coordinators, unfold the project: the gold crown is on the main one's own row. To change it, right-click another one, or press `⋯` in its chat box, and choose **Coordinator > Make Main Coordinator**.
+- **The Inbox's projects menu is quicker.** It has buttons for **Select all**, **Deselect all** and **Invert**, and **Only** on each project when you point at it. Muted projects are folded at its end, and a click on one unmutes it.
+- **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
+
+## 15.1.0 - 2026-12-31
+
+**Ghostex 15.1.0 is out.** Every chat folds the work between replies into one line, the Library shows everything your agents made, What's New opens after an update, and Downgrade takes you back if one doesn't suit you.
+
+### 🧭 Before you update
+
+- **Update all your connected computers together:** some actions between 15.0 and 15.1 ask for the update first.
+- **On Windows, updating ends running terminals and agents.** Your chats stay. 15.0.2 says there that agents keep running; that is wrong.
+- **Phones say "Bots mode" while computers on 15.0.2 still say "Gx Air".** It is the same thing under its new name.
+- **On Linux with several screens, Capture Screen now takes the screen your mouse is on, and a selected area stays within one screen, as on Mac and Windows.** One picture of all screens at once is no longer possible: take them one after the other, and the prompt box collects the pictures.
+
+### 🔄 Updates and going back
+
+- **What's New opens by itself after an update.** It shows pictures and a short summary, with the full changelog one click away, and **Dismiss** closes it. The arrows at the top right go through all versions. Open it again from the sidebar's menu > **Updates**, a new menu that also has **Check for Updates** and **Update Settings**. Classic and Bots mode show a blue button in the top bar instead.
+- **See what's new before you update.** The Update button now shows the same pictures and summary of the coming version, starting with the next update.
+- **Downgrade when an update doesn't work for you.** Click **Downgrade…** in What's New or in Settings > Updates, say what is broken, and pick one of the last five versions. Your data is copied first, and your chats and projects stay.
+- Older versions don't have the fixes that came later, including safety fixes.
+- **Automatic updates wait for you.** Ghostex restarts for one only when you are away and no agent is working ([#3258](https://github.com/maddada/Ghostex/issues/3258)).
+- **The Update button is in Flow too,** at the top right of the pane you are in.
+- **Windows: an update says what it ends.** It names how many terminals and agents are running and asks first. Your chats stay.
+- **Updating a Windows computer from another computer asks first,** and says how many terminals and agents end there.
+
+### 🔌 Ghostex in your other apps
+
+- **Beta: use Ghostex from Grok Bot, Claude, ChatGPT and more.** Press **Connect an app** in Settings > Devices > Apps, then choose its projects and whether it may look, send messages or start chats. It is off until you connect the first one, and an app never approves a permission or a merge. You can connect one from your phone too. If your app doesn't connect, tell us with **Send Bug / Feedback**.
+
+### 💬 Chat
+
+- **Every chat folds the work between two replies into one line.** Click it to see the work. The Quiet View switches are gone, because every chat does it; **Expand the last turn** stays.
+- **Unsend is on for everyone.** Your message waits 5 seconds before the agent gets it, so you can take it back. After three messages that waited, a small card at the bottom of the sidebar asks once whether to keep it. If you switched Unsend off yourself, it stays off.
+- **Delete a chat from its right-click menu.** **Delete** is its last row, under Close, and asks "Are you sure?" in the same place, so it takes a second click. It also says when it stops an agent at work, or when a coordinator's threads stay. A message then shows **Undo** for 10 seconds, which brings the chat back with its place, name and waiting messages. Search's **Delete Chat** for closed chats works the same way now. The agent's own file of the conversation, forks and threads are never deleted ([#3529](https://github.com/maddada/Ghostex/issues/3529)).
+- **Fork from here is back under an agent's reply.** On the computer, the ⋯ menu under the last reply of a turn has it again, as on the phone: a new chat opens with everything up to that reply, and the old chat stays as it is ([#3526](https://github.com/maddada/Ghostex/issues/3526)).
+- **Bring Back to Parent is now Send to Original Chat, and only in Branches.** Open a fork, then **⋯ > More > Branches**: the last row sends what is new there to the chat it was forked from. It no longer fills the other chat menus, on the computer or the phone. For a fork that is only open as a terminal, use the command `ghostex bring-back-fork`.
+- **Drag queued messages up and down in place.** The others make room, and Escape puts the message back.
+- **Stash puts a message into the queue, paused.** From three queued messages on, the queue folds into one line.
+- **Buttons on a queued message work at once,** and queued messages still go out after a crash or a restart.
+- **Effort is a slider** wherever you pick a model: in a chat, in Settings, in a coordinator's Control panel and in Automations. A click or a drag sets it.
+- **A thin bar under the account's logo shows its usage** in the chat box.
+- **An approval says why it came, and how to stop them.** The card names what set the chat to ask: the chat itself, its agent, its project or the computer. **Stop asking…** opens a list: **In this chat** allows that request and turns on Skip permissions for that one chat, **In all chats** does it for this computer, each after a short notice, and **Configure** opens the setting. If one of your own Claude rules asked, the card opens your rules instead. Works on the phone too.
+- **The permission button is back beside the model.** It shows in every chat that still asks you before it acts, on the computer and the phone. Chats on Skip permissions stay without it.
+- **Ctrl+G opens Ghostex's prompt editor unless you picked another one** (macOS and Windows). It opened your computer's own editor until you had saved the setting once. To keep that one, pick **Use default from this machine** in Settings > Terminal.
+- **Fewer approvals** for commands that only read, and for threads you always allow.
+- **Put tapped answers into the chat box.** Tap several, add your own words, and send them together. Turn it on in Settings > Chat > Power User Flags > **Tapping an answer** ([#3179](https://github.com/maddada/Ghostex/issues/3179)).
+- **New chats can open in Summary,** and **Always use this view** in a chat's View menu makes its view the one new chats open in ([#3265](https://github.com/maddada/Ghostex/issues/3265)).
+- **Save as Boost** in the ⋯ menu of a message you sent turns it into a Boost you can use again.
+- **Choose how tall the empty chat box is,** from 1 to 6 lines, in Settings > Chat Box. **Tab indents** is there too, under Power User Flags ([#2261](https://github.com/maddada/Ghostex/issues/2261)).
+- **Dev servers run in a terminal you can see.** Agents on Skip permissions start them there, and closing the terminal stops them.
+- **Connectors start only when an agent uses them.** Switch it in Settings > Connectors.
+- **An answer to you stays in view** when a report from a thread lands in the middle of it, thanks to @suatkocar.
+
+### 📂 The Library, files and pictures
+
+- **The Library shows all of it in the app.** As thumbnails by day or as a list with details, of every project and every connected computer. Filter by project or type, search, open, rename, download, or go to the chat a file came from. Media Gen is part of it now: one click shows what it made and the box to make more.
+- **One folder for everything your agents make.** Pictures, videos, sounds, documents and Live pages they show you are kept in **Agents** in your home folder, sorted by project and type. The originals stay where they are, so old chats and links keep working. Nothing is overwritten, and Ghostex never deletes from it by itself. You can pick another folder in Settings > Projects.
 - **A Download button on every file.** Pictures, films, sounds, PDFs, documents and archives in a chat, the picture viewers, Files and Media Gen all have one. The file lands in your Downloads folder, wherever it was: copied from this computer, or fetched from the other one. Then Show in Folder takes you to it. Nothing is overwritten: a name that is there already gets a number.
 - **Films, PDFs, documents and archives a message links have a card.** It shows the name and the kind; click it to open the file. The phone has the same cards and the same button.
+- **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
+- **A click anywhere closes a picture you opened large.** The mouse wheel or a pinch zooms to where you point, up to 20 times the picture's real size, and dragging moves it. In a Live page, X and Escape close the picture or film first, and the page stays open with everything you picked and typed.
+- **Media Gen shows your pictures first.** The box where you say what to make now stays at the bottom, on the phone too. It has the model with its price, the shape and how many, or the voice, and the button shows the price before you press it. Edits and videos can start from any picture in your gallery ([#3247](https://github.com/maddada/Ghostex/pull/3247)).
+
+### 🧭 Coordinators
+
+- **Every message you type gets an answer.** Your message goes first, and reports from threads wait until the coordinator has answered it.
+- **Move a coordinator to another computer.** Right-click it, then **Coordinator > Move Coordinator...**, and pick the computer. The chat, goal, notes, rules and open work go along; its workers stay where they are and keep reporting to it. If the connection breaks on the way, the move goes on by itself later. Both computers need this version ([#1604](https://github.com/maddada/Ghostex/issues/1604)).
+- **Take its workers along when you move it.** Tick **Move all workers to the other computer**. Their code comes too, also what isn't committed or pushed yet; private files such as `.env` stay.
+- **Coordinators split huge requests between workers.** A long list or a big spec no longer goes to one worker that gets stuck on it. The coordinator splits it at once when the parts are clear, or first sends a worker to look and make a plan. The workers take turns with heavy builds and tests, and a worker whose task turns out too big says so.
+- **Coordinators are woken only when it matters.** A worker now writes to its coordinator itself: when it has a question, is stuck, or something else should start. Until now every pause of a worker woke it. If a worker stops without a word, Ghostex asks it first. Every half hour, if something changed, a small helper gives the coordinator a short summary of how the work stands.
+- **The chat shows what its threads sent to your Inbox,** where it came in, with a green check once you answered. Questions also reach a coordinator that sleeps.
+- **Hand over to a new coordinator** with the goal, rules, notes and open work. The finished work stays in the old chat.
+- **One main coordinator per project, also when the project is on several computers.** If a project is on several computers, the gold crown may first be on its oldest coordinator. To move it, right-click the one you want and choose Coordinator > Make Main Coordinator.
+- **Workers of a closed coordinator stand under the main one,** so none get lost in the sidebar.
+- **A coordinator and its workers close in one step,** no longer one row after the other.
+- **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
+- **Claude cloud sessions can help a worker.** Add the Boost **Claude cloud subworkers** to a message, and the worker gives parts of its task to Claude's cloud, checks them and reports once.
+- **The Control panel button is off at first.** Turn it on in Settings > Extensions > Beta. Your rules go on working either way.
+- **Open questions keep their text and choices** when a coordinator is taken over, thanks to @suatkocar.
+
+### 📥 Inbox and Live pages
+
+- **Merges ask under Pings, and Review is only for looking.** A pull request you may merge has **Merge** and **Not yet**; a finished one has **Seen** ([#3467](https://github.com/maddada/Ghostex/issues/3467)).
+- **The Inbox beside your chat stays open while you click in it.** It shows everything, can be resized, and one button moves it above the chat box and back. The Columns view is gone: everyone gets the list.
+- **Search in the Inbox.** The magnifier finds open and already answered cards and pages by title.
+- **Catch up has four clear buttons:** Snooze, Reply, Open or Discard, and Seen or an arrow that goes on and leaves the item in your Inbox. Dismiss is now called **Discard**, and a suggestion's reply button is now **Add to Chat**, which puts it straight into the chat box.
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
-- **A click anywhere closes a picture you opened large.** The mouse wheel or a pinch zooms to where you point, up to 20 times the picture's real size, and dragging moves it. In a Live page, X and Escape close the picture or film first, and the page stays open with everything you picked and typed.
+- **Send stands in the bottom right corner of every Live page.** One button, in the same place in the page's window, beside the chat, in a browser and in Catch up. Its arrow opens Ask for changes and Write notes, whose words go into Anything else? at the end of the page. The page keeps free room under its last line, so the button covers nothing there. On the phone, both are behind the ••• beside Send.
+- **What you typed under Ask for changes stays** until you send it or throw it away, thanks to @suatkocar for reporting it ([#3505](https://github.com/maddada/Ghostex/issues/3505)).
+- **Jump between the questions of a page** with the arrows, and clear a pick you didn't mean.
+- **After a restart, the Live page or card you had open is back** at the same spot, with your answers.
 - **Live pages are made of ready-made parts.** Agents put a page together from galleries, videos, graphs, mockups, choices and more, so pages look the same everywhere, fit the phone, and come sooner. When a part gets better, the pages already made with it get better too.
 - **Live pages are written for you, not for the code.** Agents say what changes for you and what a choice costs. Details that only some want are folded, also inside a question.
 - **A gallery on Live pages.** Swipe through many pictures, or drag them with the mouse, with small ones below. The pictures stay on the computer that has them and come as you swipe, so a big gallery uses little mobile data; a page you keep online takes them along.
 - **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
+- **Live pages don't ask again what you already answered,** thanks to @suatkocar.
+- **A note beside picked answers goes with them, and a snoozed question always comes back,** thanks to @suatkocar.
+- **The end of the Inbox shows whole titles,** in the chat box and in the panel. The last one could stand there cut in half.
+
+### 🌊 Sidebar and Flow
+
+- **Gx Air is now called Bots mode.** Its sidebar has groups: your GBots first, then one for each Space.
+- **GBots stand in your Spaces, among the projects.** Drag one to any place, and it is there on every computer and the phone.
+- **Spaces come in when you need them.** The sidebar no longer shows an empty Spaces row. At 6 projects, and once more at 10, a card suggests organizing related projects into Spaces, like separate profiles, and swiping between them. Name one and tick its projects right in the sidebar, or choose **New Space** in the sidebar's menu any time before your first. Spaces you already have stay as they are.
+- **One button folds or opens all projects.** **Add Project** is now the first row of the sidebar's menu ([#3382](https://github.com/maddada/Ghostex/issues/3382)).
+- **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
+- **Active projects also shows Ghostex AI** while you have a recent chat with it on any of your computers, beside your recent chats without a project and your recent GBots.
+- **A folder that only an agent's worker used is no project of its own** in the list.
+- **Drag a pane by the handle at the top of it.** In the top row, the rest of the bar moves the window.
+- **Flow's overview shows your real chats, terminals and pages** on Windows and Linux too.
+- **The overview opens with all its pictures at once** on Windows and Linux.
+- **An extension can bring a sidebar of its own.** Its icon in the sidebar's top row shows it, and the same button takes you back ([#3540](https://github.com/maddada/Ghostex/issues/3540)).
+- **Plain terminals have a heading of their own** below your chats.
+- **A dot on a Space, a computer's tab or a folded project** shows that threads work in it.
+- **Undo shows how long you have.** A thin bar along the bottom of the notice empties, and stops while you point at it.
+- **Notices stay while you point at them,** and open only when you click.
 - **Expanded rail icons close right after you leave the rail.** They stay open while your pointer is on the rail or its overflow column, while you drag an icon, or while a rail menu or attached panel is open, and fold away right after instead of lingering for 8 seconds ([#3458](https://github.com/maddada/Ghostex/pull/3458)).
-
-### 🌊 Ghostex Flow
-
-- **Media Gen shows your pictures first.** The box where you say what to make now stays at the bottom, on the phone too. It has the model with its price, the shape and how many, or the voice, and the button shows the price before you press it. Edits and videos can start from any picture in your gallery ([#3247](https://github.com/maddada/Ghostex/pull/3247)).
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
-
-### 🎨 Themes
-
+- **A recent session alone in its row stands in the middle.** In a project with nothing open, a single card stood on the left while everything around it was centered.
 - **Orchid Dusk, the second built-in theme, shows more of its artwork.** If you have it already, your look stays as it is; press Reset to Orchid Dusk in the Themes pop-up to get the new one.
+- **Quick swipes keep their speed, and a swipe to another workspace stays there,** thanks to @suatkocar.
+- **An extension's view opens right of the chat that called it,** thanks to @haonlabs.
+- **The list of all Spaces shows its scrollbar when it opens,** thanks to @TheOrcDev.
+
+### 👤 Accounts and settings
+
+- **Several Grok Build accounts, one per chat.** Add them in Settings > Accounts; each shows its own usage.
+- **Mark an account as Personal or Work,** and let one outside Personal keep its chats apart, thanks to @Carloss616 for the idea ([#3352](https://github.com/maddada/Ghostex/issues/3352)).
+- **Add Antigravity on a connected computer** from Settings > Accounts.
+- **Picking a main computer is done by you in Settings > Sync.** While one is set, turning on Sync is done by you there too. An agent that tries gets a sentence saying so.
+- **Settings pages speak your language throughout,** and stand still while they load.
+
+### 📱 On the phone
+
+- **The Library** shows every file your agents made, on all your computers.
+- **Queued messages are one line** that opens in the keyboard's place.
+- **Write notes on a Live page** in a box that floats over it, and tap a picture to open it large.
+- **All your computers are in one list.**
+- **Spaces on your phone match your computer:** the same order, Home in place, and Autopilot only where your computer keeps it in view. Active projects also shows Ghostex AI and chats without a project while they are recent.
 
 ### 🩹 Fixes
 
-- **Words kept aside while tapping answers stay paused when a chat or coordinator moves.** What you paused or set aside no longer sends itself after the move, and ordinary queued messages whose pictures are missing still keep their words. Both computers need this version.
+- **Windows: chats keep loading and sending with many terminals open.** With about 50 they could stop, thanks to @gvastethecreator for reporting it ([#3570](https://github.com/maddada/Ghostex/issues/3570)).
+- **Usage no longer shows under the wrong account.**
+- **A full Claude or Codex chat goes on by itself.** Ghostex compacts it once and continues the task, instead of sending the same message every hour. If that doesn't work it stops and says so, on the chat, in your notification and to the coordinator ([#3474](https://github.com/maddada/Ghostex/issues/3474)).
+- **Retries stop when the same request keeps being refused.** After 3 more tries Ghostex stops and says why. A busy service or a lost connection is still retried as before.
+- **Autopilot no longer asks you anything in its own chat.** What only you can decide comes from the chat it is about, and Autopilot goes back to the model you picked once that has room.
+- **Chats that changed their agent start the right one after a reload,** instead of staying on Starting ([#3522](https://github.com/maddada/Ghostex/issues/3522)).
+- **Old questions from Codex no longer stay open in a chat that switched to another agent,** and Skip closes them again ([#3598](https://github.com/maddada/Ghostex/issues/3598)).
+- **Chats of another computer no longer stay on Loading while it is slow,** and sending and Stop no longer wait for a computer that doesn't answer.
 - **A message right before a move isn't lost.** When a chat moves to another computer while its agent works, a message the agent hadn't confirmed yet comes along. If Ghostex can't tell, it says "Maybe not received", and you send it again or remove it.
-- **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
+- **Words kept aside while tapping answers stay paused when a chat or coordinator moves.** What you paused or set aside no longer sends itself after the move, and ordinary queued messages whose pictures are missing still keep their words. Both computers need this version.
+- **The first OpenCode chat after starting Ghostex works on free models.** Its session ID now matches OpenCode's numbering instead of being rejected as over the free limit, thanks to @kamekichimame ([#3521](https://github.com/maddada/Ghostex/issues/3521)).
+- **A slow OpenCode no longer holds up messages to coordinators.**
+- **Esc takes a waiting message back after a click in the chat too.** It only worked while you were in the chat box.
+- **A click in a result or reply no longer selects the text before it.**
+- **Web pages pause after repeated graphics crashes,** with a **Restart** button.
+- **A chat no longer stays on Thinking** after an update or a restart ended its agent.
+- **The maximized chat box is ready to type in as soon as it opens.**
+- **A message kept for an agent's next turn isn't lost when sending fails.** This is about `ghostex agents send --with-next`.
+- **Agents can click and take pictures in a browser tab that isn't on screen.**
+- **Films on Live pages no longer stop while they play.**
+- **Your Inbox answers reach a working agent right away,** no longer only when its turn ends, thanks to @gvastethecreator ([#3611](https://github.com/maddada/Ghostex/issues/3611)).
+- **Notices such as Branch changed stand above the Inbox,** no longer between it and the chat box.
+- **Collab has an icon of its own,** three joined dots, so you can tell it from the workers at a glance.
+- **Videos made with OpenRouter arrive, and start from the picture you give them,** thanks to @samuelxiong630 ([#3610](https://github.com/maddada/Ghostex/pull/3610)).
+- **Feedback that can't go out now waits and sends itself.** Ghostex keeps the report, says when it goes out, and shows you the link in the bell. **Send Bug / Feedback** lists what waits, and you can cancel it there. An agent that sends feedback for you gets the same answer, so it needs no timer.
+- **Linux: windows come back on the right screen, at the right size,** when you use several ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
+- **Linux: an update always replaces the AppImage you opened.**
+- **Linux on Wayland: Ghostex knows when you are away.**
+- **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
+- **Mac: Remote Screen no longer crashes or freezes over the clipboard** ([#3206](https://github.com/maddada/Ghostex/issues/3206)).
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.
 - **A Mac that may not use the local network says so.** When Ghostex can't reach another computer at home, it now names the setting to check, System Settings > Privacy & Security > Local Network, instead of Tailscale or a VPN.
-- **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
+- **Windows: Update in the tray menu opens its window on the first press.**
+- **Windows: web pages no longer stay white after the first start.**
+- **Windows: tooltips show their whole text** when Interface scale is above 100%.
+- **Windows: the update window and other windows opened from Settings now come up in front of it.**
+- **Inbox: Allow goes to the thread you pressed it on,** and a denied thread reads as finished at once, thanks to @suatkocar.
+- **A new Claude sign-in also reaches the computer's own login,** thanks to @suatkocar.
+- **The SSH reuse message says you can turn the switch off.** When a computer can't connect because **Reuse an existing SSH connection** is on without ControlPath and ControlMaster in your SSH config, the message now says where to turn it off (Settings > Devices, open the computer, then Power User Flags), thanks to @mochadwi for reporting it ([#3514](https://github.com/maddada/Ghostex/issues/3514)).
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
+- **`ghostex agents send` no longer sends a lone /compact or /clear as text.** It names the command that does it, and `ghostex compact-command` now works on a full chat too.
+- **Commands for another computer never answer for this one.** `--computer` works with `ghostex version`, `settings get` and `coordinator list`, and is refused where it can't.
+- **`--dry-run` on closing or reopening a project changes nothing,** thanks to @gvastethecreator for reporting it ([#3183](https://github.com/maddada/Ghostex/issues/3183)).
+- **You can build Ghostex for Intel Macs yourself,** thanks to @azmi2409.
+- **Safety fixes.**
 
 ## 15.0.2 - 2026-12-29
 

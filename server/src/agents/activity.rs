@@ -112,7 +112,7 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     if !escape_denied_approval {
         carry_session_chat_prompt(&current, &mut update.activity);
     }
-    // A coordinator's turn that ends while its threads still work is stored as seen
+    // A coordinator's turn that ends while its workers run is stored as seen
     // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
     // The end of the turn Ghostex's own idle compaction started changes nothing the user sees
     // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
@@ -124,6 +124,9 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
+    let quiet_answer = quiet_turn_end
+        .then(|| crate::coordinators::answers_user(repository, &current))
+        .flatten();
     if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&current, &mut update, client_presence);
     }
@@ -162,6 +165,7 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     }
     if quiet_turn_end {
         result["quietTurnEnd"] = json!(true);
+        result["quietAnswer"] = json!(quiet_answer);
     }
     Ok(result)
 }
@@ -332,6 +336,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     let mut activity_update: Option<ActivityUpdate> = None;
     let mut quiet_turn_end = false;
+    let mut quiet_answer = None;
     let mut session_chat_prompt_changed = false;
     let mut session_chat_activity_changed = false;
     let normalized_event = read_text(params, "eventName")
@@ -452,7 +457,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             }
         }
         if !is_stale_activity_event(&session, now_ms) {
-            // A coordinator's turn that ends while its threads still work is stored as seen
+            // A coordinator's turn that ends while its workers run is stored as seen
             // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
             // The end of the turn Ghostex's own idle compaction started changes nothing the
             // user sees (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
@@ -465,6 +470,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
+            quiet_answer = quiet_turn_end
+                .then(|| crate::coordinators::answers_user(repository, &session))
+                .flatten();
             if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
                 quiet_viewed_turn_end(&session, &mut update, client_presence);
             }
@@ -618,6 +626,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     if quiet_turn_end {
         result.insert("quietTurnEnd".to_string(), Value::Bool(true));
+        result.insert("quietAnswer".to_string(), json!(quiet_answer));
     }
     if conversation_id_held {
         result.insert(CONVERSATION_ID_HELD_KEY.to_string(), Value::Bool(true));
@@ -763,6 +772,11 @@ fn coordinator_session_start_context_for_key(
             && read_text(params, "eventName")
                 .is_some_and(|event| event.eq_ignore_ascii_case("agentSpawn")));
     let session_runtime = session.get("runtimeSettings").and_then(Value::as_object);
+    // Autopilot's supervisor works by its own playbook: the notes for chats tell it to put questions
+    // to the user where nobody reads them (`autopilot::never_asks`).
+    if crate::autopilot::never_asks(session) {
+        return Ok(None);
+    }
     // CDXC:MultiRepo 2026-11-27: an agent starting in a folder with several repos is told which
     // repos are there and to commit each one on its own (multi_repo/note.rs). A resume or fork
     // already holds it.

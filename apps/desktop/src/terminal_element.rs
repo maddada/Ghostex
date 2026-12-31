@@ -901,6 +901,13 @@ impl TerminalView {
         }
     }
 
+    /// Nothing of what runs in it was there yet when it was last laid out.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn was_blank(&self) -> bool {
+        let frame = self.frame.as_ref();
+        frame.is_none_or(|frame| frame.images.is_empty() && frame.rows.iter().all(row_is_blank))
+    }
+
     pub fn model(&self) -> &TerminalModel {
         &self.model
     }

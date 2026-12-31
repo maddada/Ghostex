@@ -43,7 +43,7 @@ mod timers;
 pub(crate) use background::{
     agent_job_runs, enrich_claude_tasks_latest_activity, stop_support_for_tasks,
 };
-pub(crate) use changes::read_changes;
+pub(crate) use changes::{read_changes, read_changes_now};
 pub(crate) use codex::{
     read_codex_running_background_tasks, try_read_codex_running_background_tasks,
 };

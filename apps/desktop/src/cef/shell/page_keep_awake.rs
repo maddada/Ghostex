@@ -244,6 +244,15 @@ impl CefBrowser {
         })
     }
 
+    /// What the page itself said at or after `since`. Unlike `page_keep_awake`, never treats an
+    /// older answer from before `since` as fresh.
+    pub fn page_kept_awake_since(&self, since: Instant) -> Option<bool> {
+        PAGE_KEEP_AWAKE_PROBES.with(|probes| {
+            let (keep, at) = probes.borrow().get(&self.identifier())?.answer?;
+            (at >= since).then_some(keep)
+        })
+    }
+
     /// Asks the page again unless a question is already on its way.
     pub fn ask_page_keep_awake(&self) {
         let browser = self.browser.borrow().clone();

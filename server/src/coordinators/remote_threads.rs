@@ -581,6 +581,9 @@ pub fn record_remote_thread_progress(
     )
     .map_err(sql_error)?;
     note_remote_threads_written();
+    if let Some(thread) = previous.filter(|thread| observed_working && !thread.observed_working) {
+        super::workers_run::owe_all_done(db, &thread.coordinator_key(), true);
+    }
     Ok(changed)
 }
 
@@ -833,6 +836,9 @@ pub fn handle_remote_thread_endpoint(
             let task_text = text(params, "task").unwrap_or_default();
             let title_text = text(params, "title").unwrap_or_default();
             link_remote_thread(db, &key, &coordinator, &task_text, &title_text)?;
+            if params.get("tells").and_then(Value::as_bool) == Some(true) {
+                super::note_remote_tells(db, &key);
+            }
             // A thread started for a Live page puts it on the user's Being built list
             // (coming_pages.rs), as a thread on this computer does.
             super::coming_pages::note_thread_page(
@@ -879,6 +885,13 @@ pub fn handle_remote_thread_endpoint(
             });
             if let Some(item_ref) = auto_item_ref {
                 result["itemRef"] = json!(item_ref);
+            }
+            if started && super::v2_rollout::is_coordinator_v2(db, &coordinator) {
+                if let Some(hint) =
+                    super::huge_prompt::start_split_hint(db, &coordinator, &result, params)
+                {
+                    result["splitHint"] = json!(hint);
+                }
             }
             Ok(RemoteThreadEndpointOutput {
                 result,

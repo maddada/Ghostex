@@ -12,12 +12,16 @@
 //! Every connected computer's own items come from its gxserver through its tunnel (remote.rs), and
 //! the list is grouped by computer, this one first.
 //! SEE-ALSO: app/window/settings_modal/tabs/updates/ (the page), app/titlebar/updates_menu.rs.
+mod ends_sessions;
 mod first_shapes;
 mod items;
 mod notification;
+mod own_question;
 mod password;
 mod remote;
 
+pub(crate) use ends_sessions::app_update_ends_sessions;
+pub(crate) use own_question::note_own_update_step_ended;
 pub(crate) use password::is_password_update;
 pub(crate) use remote::THIS_COMPUTER;
 
@@ -222,6 +226,12 @@ impl GhostexGpuiApp {
             .map(|mut item| {
                 if !item["computer"].is_string() {
                     item["computer"] = json!(THIS_COMPUTER);
+                }
+                if item["id"] == "app"
+                    && app_update_ends_sessions()
+                    && let Some(question) = own_question::own_update_question()
+                {
+                    item["question"] = json!(question.wire());
                 }
                 without_dismissed_failure(item, &dismissed)
             })
@@ -739,12 +749,38 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Where an update of this computer's Ghostex ends its terminals and agents, opens the update
+    /// window, which says so, in its place (ends_sessions.rs). Gives back the other updates.
+    fn take_app_update_that_ends_sessions(
+        &mut self,
+        mut ids: Vec<String>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Vec<String> {
+        if app_update_ends_sessions() && ids.iter().any(|id| id == "app") {
+            ids.retain(|id| id != "app");
+            self.own_update_runs(cx);
+            self.open_app_update_window(cx);
+        }
+        ids
+    }
+
+    /// The update window, as the Update button opens it.
+    pub(crate) fn open_app_update_window(&mut self, cx: &mut gpui::Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.check_for_gpui_updates_from_any_window(window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// Runs the updates (or Installs) of `ids`: this app's own items here, another computer's on
     /// that computer, the rest in gxserver.
     pub(crate) fn install_updates(&mut self, ids: Vec<String>, cx: &mut gpui::Context<Self>) {
         let mut gx_ids = Vec::new();
         // An update that needs the password on its computer asks for it in a popup (password.rs).
         let ids = self.take_password_updates(ids, cx);
+        let ids = self.take_app_update_that_ends_sessions(ids, cx);
         with_snapshot(|snapshot| {
             for id in &ids {
                 snapshot.dismissed.remove(id);

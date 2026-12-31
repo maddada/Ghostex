@@ -262,6 +262,10 @@ pub struct DockInputs {
     questions: crate::questions::forms::QuestionsInputs,
     pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
     prompt_key: Option<String>,
+    /// The approval's reason line and button as drawn (`questions::approval_why`), and the card
+    /// whose notice is open, which may be a worker's.
+    approval_why: Option<Value>,
+    stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     notice_error: Option<String>,
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,
@@ -314,6 +318,7 @@ pub struct DockInputs {
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
     being_built_restarted: std::collections::BTreeSet<String>,
+    inbox_search: bool,
     inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
     taken_back_notice: Option<crate::state::TakenBackNotice>,
@@ -348,6 +353,8 @@ impl DockInputs {
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
             pending_approval: state.questions.pending_approval.clone(),
             prompt_key: state.questions.prompt_key.clone(),
+            approval_why: crate::questions::approval_why::project(state),
+            stop_asking_open: state.questions.stop_asking_open.clone(),
             notice_error: state.questions.notice_error.clone(),
             settled_approval: state.questions.settled_approval.clone(),
             terminal_notice: state.session.terminal_notice.clone(),
@@ -395,6 +402,7 @@ impl DockInputs {
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
             being_built_restarted: p.being_built.restarted.clone(),
+            inbox_search: p.inbox_search,
             inbox_catch_up: p.inbox_catch_up.clone(),
             last_mark_all_read: p.last_mark_all_read.clone(),
             taken_back_notice: p.taken_back_notice.clone(),
@@ -421,6 +429,8 @@ impl DockInputs {
             questions,
             pending_approval,
             prompt_key,
+            approval_why,
+            stop_asking_open,
             notice_error,
             settled_approval,
             terminal_notice,
@@ -468,6 +478,7 @@ impl DockInputs {
             being_built_reading,
             being_built_dropped,
             being_built_restarted,
+            inbox_search,
             inbox_catch_up,
             last_mark_all_read,
             taken_back_notice,
@@ -493,6 +504,8 @@ impl DockInputs {
             && questions.matches(&state.questions)
             && *pending_approval == state.questions.pending_approval
             && *prompt_key == state.questions.prompt_key
+            && *stop_asking_open == state.questions.stop_asking_open
+            && *approval_why == crate::questions::approval_why::project(state)
             && *notice_error == state.questions.notice_error
             && *settled_approval == state.questions.settled_approval
             && *terminal_notice == state.session.terminal_notice
@@ -551,6 +564,7 @@ impl DockInputs {
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
             || *being_built_restarted != p.being_built.restarted
+            || *inbox_search != p.inbox_search
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
             || *taken_back_notice != p.taken_back_notice

@@ -303,7 +303,7 @@ impl SettingsValues {
     /// contents: the normalizers hand back the default's own array when a list is empty, and the
     /// rows that care about a list's order pass their own comparison.
     pub(crate) fn is_modified(&self, key: &str) -> bool {
-        let Some(default) = self.reset_value(key) else {
+        let Some(default) = settings_catalog().reset_value(key) else {
             return false;
         };
         let value = self.value(key);
@@ -311,15 +311,6 @@ impl SettingsValues {
             (Value::Number(left), Value::Number(right)) => left.as_f64() != right.as_f64(),
             _ => value != default,
         }
-    }
-
-    /// What resetting `key` saves here: off for Unsend on an install that started without it.
-    fn reset_value(&self, key: &str) -> Option<Value> {
-        use ghostex_settings_catalog::unsend::{STARTED_OFF_KEY, SWITCH_KEY};
-        if key == SWITCH_KEY && self.bool(STARTED_OFF_KEY) {
-            return Some(Value::Bool(false));
-        }
-        settings_catalog().reset_value(key)
     }
 }
 
@@ -896,7 +887,7 @@ impl SettingsStore {
 
     /// `resetSetting(key)`: back to `DEFAULT_ghostex_SETTINGS[key]`.
     pub(crate) fn reset_setting(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(default) = self.settings.reset_value(key) else {
+        let Some(default) = settings_catalog().reset_value(key) else {
             return;
         };
         self.update_setting(key, default, cx);
@@ -2559,6 +2550,7 @@ pub(crate) fn new_settings_store(
     super::page_listing::refresh_pages_in_use(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
+    super::tabs::security::check_log_early(&store, cx);
     store
 }
 

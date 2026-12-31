@@ -120,9 +120,15 @@ impl GhostexGpuiApp {
         cx: &Context<Self>,
     ) -> HashMap<LaneId, EmptyProject> {
         let lanes = &stage.read(cx).scene.lanes;
-        let others = lanes.list().len() > 1;
+        let here = |lane: &&Lane| !lanes.is_elsewhere(lane.id);
+        let others = lanes.list().iter().filter(here).count() > 1;
         let in_view = lanes.current().map(|lane| lane.id);
         let empty = lanes.list().iter().filter(|lane| lane.is_empty());
+        let list = self.gx_store_flow_list();
+        let is_gbots = |strip: &str| {
+            let lane = list.as_ref().and_then(|list| list.lane(strip));
+            lane.is_some_and(|lane| lane.is_gbots())
+        };
         let empty = empty.map(|lane| {
             let strip = self.islands.lanes.flow(lane.id).unwrap_or_default();
             let chats = self.gx_store_flow_last_used(strip, RECENT).into_iter();
@@ -136,7 +142,8 @@ impl GhostexGpuiApp {
             });
             let project = EmptyProject {
                 chats: chats.collect(),
-                starts: strip != GHOSTEX_AI_STRIP,
+                // A GBot's chats start from its row.
+                starts: strip != GHOSTEX_AI_STRIP && !is_gbots(strip),
                 waits: in_view == Some(lane.id) && self.gx_store_flow_chat_comes(),
                 others,
             };
@@ -145,20 +152,22 @@ impl GhostexGpuiApp {
         empty.collect()
     }
 
-    /// Which projects the empty strips stand for, while the sidebar has them. Returns those strips.
+    /// Which projects the strips stand for, while the sidebar has them: it knows nothing of those of
+    /// another workspace. Returns the empty strips.
     pub(super) fn empty_projects_note(
         &mut self,
         stage: &Entity<IslandsStage>,
         cx: &Context<Self>,
     ) -> Vec<LaneId> {
         let lanes = &stage.read(cx).scene.lanes;
+        let open: Vec<LaneId> = lanes.all().map(|lane| lane.id).collect();
         let empty: Vec<LaneId> = lanes.all().filter(|l| l.is_empty()).map(|l| l.id).collect();
-        self.islands.lanes.of.retain(|lane, _| empty.contains(lane));
-        for lane in &empty {
-            let strip = self.islands.lanes.flow(*lane).unwrap_or_default();
+        self.islands.lanes.of.retain(|lane, _| open.contains(lane));
+        for lane in open {
+            let strip = self.islands.lanes.flow(lane).unwrap_or_default();
             let projects = self.gx_store_flow_projects_of(strip);
             if !projects.is_empty() {
-                self.islands.lanes.of.insert(*lane, projects);
+                self.islands.lanes.of.insert(lane, projects);
             }
         }
         empty
@@ -425,6 +434,7 @@ impl IslandsStage {
                 scale,
                 dashed: false,
                 dim: 1.0,
+                corner: 0.0,
             };
             picker_card(
                 SharedString::from(format!("islands-recent-{}", chat.session)),
@@ -444,7 +454,7 @@ impl IslandsStage {
             }))
             .into_any_element()
         });
-        let cards = grid(cards.collect(), columns, scale);
+        let cards = grid(cards.collect(), columns, room.0 * scale, scale);
         let says = match (shown, project.waits) {
             (0, _) => "Nothing is open here.",
             _ => "Recent sessions",
@@ -474,7 +484,7 @@ impl IslandsStage {
                     .text_color(titlebar_inactive_text_color())
                     .child(ghostex_i18n::tr(says).to_string()),
             )
-            .child(cards.w(px(room.0 * scale)))
+            .child(cards)
             .child(self.empty_foot(row.lane, project, scale, cx));
         Some(area.into_any_element())
     }
@@ -551,6 +561,7 @@ impl IslandsStage {
                 scale,
                 dashed: false,
                 dim: 1.0,
+                corner: 0.0,
             };
             picker_card(
                 SharedString::from(format!("islands-recent-small-{}", chat.session)),
@@ -568,7 +579,7 @@ impl IslandsStage {
                 .text_size(px(12.0 * self.scale))
                 .text_color(titlebar_inactive_text_color())
                 .child(ghostex_i18n::tr("Nothing is open here.").to_string()),
-            _ => grid(cards.collect(), columns, scale).w(px(room.0 * scale)),
+            _ => grid(cards.collect(), columns, room.0 * scale, scale),
         };
         Some(
             at(row.rect)
@@ -608,30 +619,25 @@ impl Recent {
     }
 }
 
-/// The cards in rows of `columns`. An odd one keeps its column.
-fn grid(cards: Vec<AnyElement>, columns: usize, scale: f32) -> gpui::Div {
-    let gap = px(VIEW_PICKER_CARD_GAP * scale);
-    let mut grid = div().flex().flex_col().gap(gap);
+/// The cards in rows of `columns`, all `width` wide together.
+///
+/// CDXC:Islands 2026-12-31 DECISION: A card alone in its row stands in the middle, as wide as in a full one. User: "This session card MUST be centered please". It kept the left column before.
+fn grid(cards: Vec<AnyElement>, columns: usize, width: f32, scale: f32) -> gpui::Div {
+    let gap = VIEW_PICKER_CARD_GAP * scale;
+    let alone = (width - gap * (columns - 1) as f32) / columns as f32;
+    let mut grid = div().w(px(width)).flex().flex_col().gap(px(gap));
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
         let row = cards.by_ref().take(columns).collect::<Vec<_>>();
-        let left = columns - row.len();
+        let wide = if row.len() < columns { alone } else { width };
         grid = grid.child(
             div()
-                .w_full()
+                .w(px(wide))
+                .mx_auto()
                 .flex()
                 .items_stretch()
-                .gap(gap)
-                .children(row)
-                // As wide as a card, whose padding and border count too.
-                .children((0..left).map(|_| {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(14.0 * scale))
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                })),
+                .gap(px(gap))
+                .children(row),
         );
     }
     grid

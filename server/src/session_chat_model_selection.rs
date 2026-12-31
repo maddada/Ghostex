@@ -31,7 +31,9 @@ pub struct SelectionOptions {
     /// The Kiro agent a Native Kiro chat runs (its picker's Agent button).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    /// Internal server-stamped marker: whether an owner device requested the queued mode change.
+    /// Internal server-stamped marker: whether an owner device requested the queued mode change
+    /// and Codex's queued permissions; false as soon as one of them is another caller's, and absent
+    /// on a Terminal chat's mode that Ghostex itself puts back.
     /// Stripped from client input in `read_options` so callers can never forge it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) owner_approved: Option<bool>,
@@ -599,9 +601,15 @@ fn enqueue_selection(
         .as_ref()
         .map(|pending| pending.options.clone())
         .unwrap_or_default();
+    if incoming_options.mode.is_some() || incoming_options.permissions.is_some() {
+        // A part of an earlier pick that stays keeps who asked for it.
+        let stays = (options.mode.is_some() && incoming_options.mode.is_none())
+            || (options.permissions.is_some() && incoming_options.permissions.is_none());
+        options.owner_approved = (is_acp || !unless_pending)
+            .then_some(is_user_device && (!stays || options.owner_approved == Some(true)));
+    }
     if incoming_options.mode.is_some() {
         options.mode = incoming_options.mode;
-        options.owner_approved = Some(is_user_device);
     }
     if incoming_options.permissions.is_some() {
         options.permissions = incoming_options.permissions;
@@ -656,6 +664,61 @@ fn enqueue_selection(
     Ok(
         json!({ "ok": true, "model": model, "effort": effort, "scope": scope, "queued": true, "pendingModelSelection": pending }),
     )
+}
+
+/// Saves Ask just picked in a Terminal chat as that chat's own level, so it wakes and switches with
+/// it. Another level is not saved: picked by the user it takes a saved Ask away, so the chat follows
+/// its agent, project and computer again; anyone else's leaves the Ask alone. A mode changed with a
+/// key inside the terminal is the agent's own and isn't seen here.
+pub(crate) async fn keep_picked_level(
+    state: &AppState,
+    params: &Map<String, Value>,
+    is_user_device: bool,
+) {
+    let id = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (project_id, session_id) = (id("projectId"), id("sessionId"));
+    let asks = (|| {
+        let db = open_gxserver_database(&state.paths).ok()?;
+        let session = crate::domain::DomainRepository::new(&db, &state.metadata.server_id)
+            .get_session(&project_id, &session_id)
+            .ok()
+            .flatten()?;
+        if crate::acp::session_is_acp(&session) {
+            return None;
+        }
+        let provider = crate::session_chat_follower::session_chat_agent_for_session(&session)?;
+        let options = read_options(&provider, false, params).ok()?;
+        crate::acp::approval::terminal_pick_asks(
+            &provider,
+            options.mode.as_deref(),
+            options.permissions.as_deref(),
+        )
+    })();
+    let saved = match asks {
+        Some(true) => {
+            let ask = crate::acp::AcpApprovalLevel::Ask;
+            crate::acp::channel::persist_approval_level(state, &project_id, &session_id, ask, true)
+                .await
+        }
+        Some(false) if is_user_device => {
+            crate::acp::channel::let_terminal_follow_again(state, &project_id, &session_id).await
+        }
+        _ => return,
+    };
+    if let Err(error) = saved {
+        crate::acp::channel::log(
+            crate::logging::LogLevel::Warn,
+            "sessionChatPickedLevelNotSaved",
+            json!({ "projectId": project_id, "sessionId": session_id, "error": error.message }),
+        );
+    }
 }
 
 /// CDXC:SessionChat 2026-10-17 WHY:
@@ -1083,6 +1146,9 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                 owner_approved,
             )
             .await;
+            if result.is_ok() && pending.options.owner_approved.is_some() {
+                keep_picked_level(&state, params.as_object().unwrap(), owner_approved).await;
+            }
             if let Some(guard) = first_message {
                 crate::session_chat_first_message::put_back(&state, &project, &session, guard)
                     .await;

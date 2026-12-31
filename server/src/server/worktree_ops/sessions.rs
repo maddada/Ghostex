@@ -96,12 +96,8 @@ pub(crate) async fn handle_worktree_session_http(
         "/api/createWorktreeSession" => {
             // Read before the request is narrowed to the session's own params.
             let makes_subworker = crate::agents::subworker_links::create_makes_subworker(&params);
-            match crate::acp::approval::guard_create_session_params(
-                &params,
-                caller.is_user_device(),
-                false,
-            ) {
-                Ok(params) => match place_worktree_session_create(state, params) {
+            match crate::acp::approval::guard_create_from(caller, &params, false) {
+                Ok(params) => match place_worktree_session_create(state, caller, params) {
                     Ok(params) => {
                         let created = create_worktree_session(state, &params).await;
                         if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
@@ -174,6 +170,7 @@ pub(crate) fn note_subworker(
 /// checkout.
 fn place_worktree_session_create(
     state: &AppState,
+    caller: &crate::security::Principal,
     mut params: Map<String, Value>,
 ) -> std::result::Result<Map<String, Value>, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -181,9 +178,19 @@ fn place_worktree_session_create(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    crate::gbots::add_create_project_path(state, &db, &repository, &mut params)?;
+    crate::claude_cloud::refuse_worktree_subworker(&db, &repository, caller, &params)?;
+    crate::gbots::add_create_project_path(state, &db, &repository, caller, &mut params)?;
     if let Some(project) = repository.get_project(&read_project_id(&params)?)? {
         crate::gbots::refuse_bot_project_create(&project, &params)?;
+        // Before the checkout: a session folder takes its parent's mark (`mark_like_parent`).
+        crate::agents::worker_folders::note_create(
+            state,
+            &db,
+            &repository,
+            caller,
+            &params,
+            &project,
+        )?;
     }
     Ok(params)
 }
@@ -201,7 +208,7 @@ pub(crate) async fn create_worktree_session(
     }
     // A named account is checked against a current usage reading (accounts/launch.rs
     // `requested_account`) before the checkout, so a refused account leaves no worktree behind.
-    if request.agent_session_params.contains_key("account") {
+    if crate::accounts::named_by::names_account(&request.agent_session_params) {
         state.accounts.refresh(&state.paths.home_dir, false);
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
@@ -242,6 +249,7 @@ pub(crate) async fn create_worktree_session(
                 "branch": prepared.branch,
                 "sessionId": session_id,
                 "worktreePath": prepared.path,
+                crate::coordinators::KNOWS_WORKER_WORDS: true,
             });
             if read_only {
                 created["readOnly"] = json!(true);
@@ -362,6 +370,7 @@ pub(crate) fn normalize_worktree_session_create_request(
         crate::agents::codex_lean::LEAD_WORKER_KEY,
         // `start-thread --account <n> --user-named` (accounts/launch.rs `requested_account`).
         "accountUserNamed",
+        crate::accounts::named_by::BY_AGENT,
     ] {
         if params.get(key).and_then(Value::as_bool) == Some(true) {
             agent_session_params.insert(key.to_string(), Value::Bool(true));

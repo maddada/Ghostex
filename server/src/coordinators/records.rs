@@ -1055,6 +1055,14 @@ pub fn set_thread_observed_working(
         .map_err(sql_error)?;
     if changed > 0 {
         note_coordinator_threads_written();
+        let coordinator = db.query_row(
+            "SELECT coordinatorProjectId, coordinatorSessionId FROM coordinator_threads WHERE projectId = ?1 AND sessionId = ?2",
+            params![project_id, session_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        );
+        if let Ok(coordinator) = coordinator {
+            super::workers_run::owe_all_done(db, &coordinator, true);
+        }
     }
     Ok(())
 }
@@ -1119,6 +1127,26 @@ pub fn record_thread_report(
     finished_report: Option<&str>,
     prompt_key: Option<&str>,
 ) -> Result<(), DomainStateError> {
+    record_thread_report_at(
+        db,
+        project_id,
+        session_id,
+        finished_report,
+        prompt_key,
+        None,
+    )
+}
+
+/// [`record_thread_report`] for a finished turn whose replies count as reported only up to
+/// `reported_at`: one written after that is still news for the next report.
+pub fn record_thread_report_at(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    finished_report: Option<&str>,
+    prompt_key: Option<&str>,
+    reported_at: Option<&str>,
+) -> Result<(), DomainStateError> {
     let timestamp = now_iso();
     let changed = match finished_report {
         Some(report) => {
@@ -1129,10 +1157,16 @@ pub fn record_thread_report(
             db.execute(
                 r#"
                 UPDATE coordinator_threads
-                SET observedWorking = 0, reportedAt = ?3, lastReport = ?4, reportedPromptKey = NULL, updatedAt = ?3
+                SET observedWorking = 0, reportedAt = ?3, lastReport = ?4, reportedPromptKey = NULL, updatedAt = ?5
                 WHERE projectId = ?1 AND sessionId = ?2
                 "#,
-                params![project_id, session_id, timestamp, excerpt],
+                params![
+                    project_id,
+                    session_id,
+                    reported_at.unwrap_or(&timestamp),
+                    excerpt,
+                    timestamp
+                ],
             )
             .map_err(sql_error)?
         }

@@ -3,8 +3,8 @@
 //! (native_sidebar/actions.rs).
 
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
-use ghostex_gx_chat_core::extras::inbox_snooze_all;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
+use ghostex_gx_chat_core::extras::{inbox_review, inbox_snooze_all};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use ghostex_gx_protocol::suggestion_ratings;
 use gpui::prelude::FluentBuilder as _;
@@ -19,8 +19,8 @@ use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, done_words,
-    offered,
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, done_words, merge_picks,
+    offered, sweep_count,
 };
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
@@ -28,6 +28,8 @@ use crate::app::native_sidebar::menus::{
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
 pub(super) const PROJECTS_MENU: &str = "inbox-projects";
+/// Its tallest: the filter field, the icon buttons and about nine projects.
+const PROJECTS_MENU_HEIGHT: f32 = 400.0;
 
 /// Makes a menu's rows when it opens: they are far more work than the button that opens them.
 pub(super) type MenuItems = std::rc::Rc<dyn Fn() -> Vec<Value>>;
@@ -84,7 +86,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
 pub(super) enum MenuPlace {
     /// A row's, and its right click's.
     Row,
-    /// The item's that is open in Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose
+    /// The item's that is open in Catch up, whose bar has Seen or Merge, Reply, Snooze and Seen, and whose
     /// page has its own Ask for changes.
     CatchUp,
     /// The card's its row opened, whose foot has the same but Snooze.
@@ -238,6 +240,7 @@ pub(super) fn item_menu(
                 .collect(),
         );
     };
+    let merges = inbox_review::merges(row);
     let rows = menu.iter().filter_map(|entry| {
         let label = text(entry, "label");
         if entry["heading"] == true {
@@ -253,15 +256,17 @@ pub(super) fn item_menu(
         }
         let in_bar = matches!(action, "approve" | "reply" | "askForChanges")
             || (action == "snooze" && place == MenuPlace::CatchUp)
-            || (action == "seen" && !row["review"].is_object());
+            || (action == "seen" && !merges);
         if on_screen && in_bar {
             return None;
         }
         match action {
-            "approve" => {
+            "approve" if merges => {
                 let approve = &row["review"]["approve"]["command"];
                 item(label, "check", run("approved", "Approved", approve))
             }
+            // From a Ghostex where Review was approved: its other row marks it seen.
+            "approve" => None,
             "reply" => item(label, "arrow-back-up", write("reply")),
             "askForChanges" => item(label, "edit", write("askForChanges")),
             "markAnswered" => item(
@@ -274,15 +279,13 @@ pub(super) fn item_menu(
                 "icon": "moon",
                 "children": snooze_rows(row, |command| run("snoozed", "Snoozed", command)),
             })),
-            "seen" if row["review"].is_object() => {
-                item(label, "x", run("notNeeded", "Dismissed", &row["read"]))
-            }
-            "seen" => item(label, "check", run("read", "Seen", &row["read"])),
+            "seen" if merges => item(label, "x", run("notNeeded", "Discarded", &row["read"])),
+            "seen" => item("Seen", "check", run("read", "Seen", &row["read"])),
             // Catch up's bar has it.
             "dismiss" if place == MenuPlace::CatchUp && row["link"].is_null() => None,
             "dismiss" => {
                 let dismiss = &row["dismiss"]["command"];
-                item(label, "x", run("notNeeded", "Dismissed", dismiss))
+                item(label, "x", run("notNeeded", "Discarded", dismiss))
             }
             "copyCommand" => item(label, "copy", copy(text(row, "command"))),
             "showInChat" | "openChat" => item(label, "message-share", chat.clone()),
@@ -521,9 +524,16 @@ fn sweep_rows<'a>(
         let command = json!({ "type": "inboxMenu", "op": "readPings" });
         row("Mark all pings as read", "mail-opened", PINGS_READ, command)
     });
-    let sweeps = offered(projects).into_iter().map(|sweep| {
+    let sweeps = offered(projects.clone()).into_iter().map(|sweep| {
         let (label, icon) = sweep.menu_row();
-        row(label, icon, sweep.hint(), sweep_command(sweep))
+        let count = (projects.clone())
+            .map(|project| sweep_count(project, sweep))
+            .sum();
+        let mut command = sweep_command(sweep);
+        if sweep == InboxSweep::MergePings {
+            command["picks"] = projects.clone().flat_map(merge_picks).collect();
+        }
+        row(label, icon, &sweep.hint(count), command)
     });
     read.into_iter().chain(sweeps).collect()
 }
@@ -537,12 +547,16 @@ pub(super) fn suggestions_menu<'a>(
     projects: impl Iterator<Item = &'a InboxProject> + Clone,
 ) -> Vec<Value> {
     (InboxSweep::FOR_SUGGESTIONS.into_iter())
-        .filter(|sweep| projects.clone().any(|project| can_sweep(project, *sweep)))
         .map(|sweep| {
+            let of = projects.clone();
+            (sweep, of.map(|project| sweep_count(project, sweep)).sum())
+        })
+        .filter(|(_, count): &(_, usize)| *count > 0)
+        .map(|(sweep, count)| {
             let (label, icon) = sweep.menu_row();
             let mut command = sweep_command(sweep);
             command["all"] = json!(true);
-            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })
+            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(count), "command": command })
         })
         .collect()
 }
@@ -585,34 +599,6 @@ pub(super) fn section_of(project: &InboxProject) -> SnoozeSection {
     SnoozeSection::Project(project.machine.clone(), project.project_id.clone())
 }
 
-/// The projects the Inbox can show, ticked when it does; the muted ones say so.
-pub(super) fn projects_menu(list: &InboxList) -> Vec<Value> {
-    list.projects
-        .iter()
-        .map(|project| {
-            let mut item = json!({
-                "label": project.name,
-                "checked": !project.left_out && !project.muted,
-                "keepOpen": true,
-                "disabled": project.muted,
-                "command": {
-                    "type": "inboxMenu",
-                    "op": "project",
-                    "machineId": project.machine.remote_id(),
-                    "projectId": project.project_id,
-                    "leftOut": !project.left_out,
-                },
-            });
-            if project.muted {
-                item["suffix"] = json!("Muted");
-            } else if let Some(computer) = &project.computer {
-                item["suffix"] = json!(computer);
-            }
-            item
-        })
-        .collect()
-}
-
 impl InboxPage {
     pub(super) fn show_menu(
         &self,
@@ -627,7 +613,12 @@ impl InboxPage {
             .page_bounds
             .get()
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()));
+        let changes = name == PROJECTS_MENU;
         let mut opener = SidebarMenuOpener::below(owner).toggled_by(name, press);
+        if changes {
+            // It grows and shrinks while it is open: always under its button, its rows scrolling.
+            opener = opener.capped(PROJECTS_MENU_HEIGHT);
+        }
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(
             &Value::Array(items),
@@ -808,6 +799,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            "skip" => self.inbox_run_later(&InboxStepId(text(command, "key").to_string()), cx),
             op @ ("reply" | "askForChanges") => {
                 let write = if op == "reply" {
                     InboxWrite::Reply
@@ -884,7 +876,8 @@ impl GhostexGpuiApp {
                 if op == "readPings" {
                     self.gx_store_read_inbox_pings(project, cx);
                 } else if let Some(sweep) = InboxSweep::named(text(command, "sweep")) {
-                    self.gx_store_sweep_inbox(sweep, project, cx);
+                    let picks = command["picks"].as_array().map_or(&[][..], Vec::as_slice);
+                    self.gx_store_sweep_inbox(sweep, project, picks, cx);
                 }
             }
             "snoozeAll" => {
@@ -908,23 +901,23 @@ impl GhostexGpuiApp {
                 json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),
                 cx,
             ),
+            "projectOnly" => {
+                let only = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.show_only_inbox_project(&only, cx);
+            }
+            "pickProjects" => self.pick_inbox_projects(text(command, "pick"), cx),
+            "mutedProjects" => self.toggle_muted_inbox_projects(),
+            "unmuteProject" => {
+                let picked = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.gx_store_unmute_picked(picked, cx);
+            }
             _ => {}
-        }
-    }
-
-    /// The Projects menu stays open while its rows are ticked: its ticks follow the list.
-    pub(crate) fn refresh_open_inbox_projects_menu(&mut self) {
-        let list = self.gx_store.inbox.list();
-        let Some(menu) = self
-            .native_sidebar
-            .menu
-            .as_mut()
-            .filter(|menu| menu.trigger.as_deref() == Some(PROJECTS_MENU))
-        else {
-            return;
-        };
-        if let Some(panel) = menu.panels.first_mut() {
-            panel.items = projects_menu(&list);
         }
     }
 }

@@ -627,49 +627,64 @@ fn resume_input_for(
             &agent_config,
             launch_level,
         );
+    // CDXC:Permissions 2026-12-30 WHY:
+    // Ask picked for one chat holds when it wakes in Terminal too, as it does in Native, so it lasts through sleep, a restart and a switch. Any other saved level doesn't count here: the chat follows its agent, project and computer, which may have become stricter since.
+    let chat_asks = crate::acp::approval::chat_names_ask(session);
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {
             base_command.as_ref().map(|command| {
-                resolve_session_launch_command_for_workspace(
+                // A Claude the user restarted in Bypass from the Mode menu keeps starting in
+                // it (CDXC:SessionChat 2026-11-14 in session_chat_mode_restart.rs).
+                let forced_mode = ((agent_id == "claude"
+                    && crate::session_chat_mode_restart::starts_in_bypass(&runtime_settings))
+                    // Autopilot's supervisor, by gxserver's own record of it.
+                    || crate::autopilot::starts_without_asking(session))
+                .then(|| "enabled".to_string())
+                // A GBot below Full wakes asking first, as it starts (launch_plan.rs).
+                .or_else(|| {
+                    super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
+                        .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
+                });
+                let asks = chat_asks && forced_mode.is_none();
+                let own_mode = if asks {
+                    Some("disabled".to_string())
+                } else {
+                    forced_mode
+                        .is_none()
+                        .then(|| super::permission_level::own_mode(&agent_config, &launch_settings))
+                        .flatten()
+                };
+                let icon = read_text_from_map(&agent_config, "icon")
+                    .or_else(|| read_text_from_map(&launch_settings, "icon"));
+                let command = resolve_session_launch_command_for_workspace(
                     agent_id,
-                    command,
-                    // A Claude the user restarted in Bypass from the Mode menu keeps starting in
-                    // it (CDXC:SessionChat 2026-11-14 in session_chat_mode_restart.rs).
-                    ((agent_id == "claude"
-                        && crate::session_chat_mode_restart::starts_in_bypass(&runtime_settings))
-                        // Autopilot's supervisor, by gxserver's own record of it.
-                        || crate::autopilot::starts_without_asking(session))
-                    .then(|| "enabled".to_string())
-                    // A GBot below Full wakes asking first, as it starts (launch_plan.rs).
-                    .or_else(|| {
-                        super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
-                            .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
-                    })
-                    .or_else(|| {
-                        super::permission_level::mode_or_level(
-                            read_text_from_map(&agent_config, "acceptAllMode")
-                                .filter(|mode| mode != "inherit")
-                                .or_else(|| read_text_from_map(&launch_settings, "acceptAllMode")),
-                            launch_level,
-                        )
-                    })
-                    .as_deref(),
-                    super::permission_level::accept_all_fallback(launch_level),
-                    read_text_from_map(&agent_config, "icon")
-                        .or_else(|| read_text_from_map(&launch_settings, "icon"))
+                    &super::with_own_mode(command, agent_id, icon.as_deref(), own_mode.as_deref()),
+                    forced_mode
+                        .or_else(|| {
+                            super::permission_level::mode_or_level(own_mode.clone(), launch_level)
+                        })
                         .as_deref(),
+                    super::permission_level::accept_all_fallback(launch_level),
+                    icon.as_deref(),
                     full_gbot,
                     session_is_coordinator(&runtime_settings),
                     workspace_note.as_ref(),
                     &extra_folders,
-                )
+                    crate::autopilot::never_asks(session),
+                );
+                if asks {
+                    super::with_chats_ask(command, agent_id, icon.as_deref())
+                } else {
+                    command
+                }
             })
         })
         .or_else(|| base_command.clone());
     // A side chat wakes with the permissions it started with, its main session's (CDXC:SideChats
-    // 2026-12-14 in server/src/side_chats/launch.rs).
+    // 2026-12-14 in server/src/side_chats/launch.rs), unless it was set to Ask since.
     let side_chat_start_command = crate::side_chats::parent_of(session)
+        .filter(|_| !chat_asks)
         .and_then(|_| session.pointer("/launchSettings/agentLaunchPlan/command"))
         .and_then(Value::as_str)
         .map(str::to_string);
@@ -773,7 +788,7 @@ fn resume_input_for(
             agent_session_path,
             runtime_settings
                 .get(CLAUDE_CONVERSATIONS_SET_ASIDE_AT)
-                .and_then(Value::as_f64),
+                .and_then(claude_identity::set_aside_seconds),
         )
     } else {
         (agent_session_id, agent_session_path)
@@ -834,13 +849,18 @@ fn resume_input_for(
                 .and_then(Value::as_bool)
                 == Some(true)
                 || super::is_lean_worker(Some(&runtime_settings));
-            let (append_system_prompt_file, developer_instructions) = super::acp_launch_note(
-                fam,
-                session_is_coordinator(&runtime_settings),
-                thread_marked_handovers,
-                acp_approval_level,
-                workspace_note.as_ref(),
-            );
+            let (append_system_prompt_file, developer_instructions) =
+                if crate::autopilot::never_asks(session) {
+                    (None, None)
+                } else {
+                    super::acp_launch_note(
+                        fam,
+                        session_is_coordinator(&runtime_settings),
+                        thread_marked_handovers,
+                        acp_approval_level,
+                        workspace_note.as_ref(),
+                    )
+                };
             let session_pin = read_text_value(session, "projectId")
                 .or_else(|| read_text_value(project, "projectId"))
                 .zip(read_text_value(session, "sessionId"))
@@ -865,10 +885,11 @@ fn resume_input_for(
                 .unwrap_or((None, None));
             // A custom agent that runs its own Command wakes on it, with no remembered or
             // default model (acp/custom_command.rs).
-            let custom_agent = super::launch_plan::native_custom_agent(
+            let (custom_agent, custom_agent_asks) = super::launch_plan::native_custom_agent(
                 project,
                 configured_agent_id.as_deref().unwrap_or(""),
                 fam,
+                &launch_settings,
             );
             let default_pin = custom_agent
                 .is_none()
@@ -966,6 +987,8 @@ fn resume_input_for(
                         &runtime_settings,
                     ),
                     custom_agent,
+                    custom_agent_asks,
+                    chat_asks: false,
                 },
                 acp_model,
                 acp_effort,

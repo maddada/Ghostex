@@ -256,7 +256,7 @@ fn question_rows_of(
                 } else {
                     json!({ "type": "cancelQuestion", "id": asker.id })
                 },
-                "dismissLabel": if asker.seen_only { "Seen" } else { "Dismiss" },
+                "dismissLabel": if asker.seen_only { "Seen" } else { "Discard" },
                 // A page that only waits to be seen asks nothing to answer.
                 "markAnswered": if asker.seen_only { Value::Null } else { json!({ "type": "markQuestionAnswered", "id": asker.id }) },
                 "snooze": snooze,

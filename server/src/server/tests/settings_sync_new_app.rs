@@ -68,7 +68,11 @@ async fn a_new_windows_app_over_a_used_wsl_gets_the_settings_and_changes_nothing
         }
         meet(&mut desk, &mut wsl).await;
         assert_eq!(desk.settings(), own);
-        assert_eq!(synced(&desk, "always/setting/chatUnsend"), None);
+        // On, as nobody chose anything about it.
+        assert_eq!(
+            synced(&desk, "always/setting/chatUnsend"),
+            Some(json!(true))
+        );
         // From here on, what the user changes in the new app is a change like any other.
         for (key, value) in [("chatUnsendSeconds", json!(12)), (SPACES, json!(true))] {
             wsl.write(with(wsl.settings(), json!({ key: value })));

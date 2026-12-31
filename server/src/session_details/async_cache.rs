@@ -170,7 +170,40 @@ where
     where
         F: FnOnce() -> V + Send + 'static,
     {
-        let (immediate, should_spawn, waiters, start_gen) = {
+        self.lookup(key, fresh_for, force_stale, timeout, true, compute)
+            .map(|(value, _)| value)
+    }
+
+    /// [`Self::get_or_wait`] for a caller that asks once and not again: it waits for the new value
+    /// instead of taking the old one. The old one comes back, with `false`, when `timeout` is over.
+    pub(super) fn wait_for_new<F>(
+        &'static self,
+        key: K,
+        fresh_for: Duration,
+        force_stale: bool,
+        timeout: Duration,
+        compute: F,
+    ) -> Option<(V, bool)>
+    where
+        F: FnOnce() -> V + Send + 'static,
+    {
+        self.lookup(key, fresh_for, force_stale, timeout, false, compute)
+    }
+
+    /// The value, and whether it is a fresh one.
+    fn lookup<F>(
+        &'static self,
+        key: K,
+        fresh_for: Duration,
+        force_stale: bool,
+        timeout: Duration,
+        old_will_do: bool,
+        compute: F,
+    ) -> Option<(V, bool)>
+    where
+        F: FnOnce() -> V + Send + 'static,
+    {
+        let (immediate, read_before, should_spawn, waiters, start_gen) = {
             let mut entries = self
                 .entries
                 .lock()
@@ -190,7 +223,7 @@ where
                 !force_stale && entry.fetched_at.is_some_and(|at| at.elapsed() < fresh_for);
             if is_fresh {
                 if let Some(value) = entry.value.clone() {
-                    return Some(value);
+                    return Some((value, true));
                 }
             }
             let should_spawn = !entry.in_flight;
@@ -203,7 +236,13 @@ where
                 .0
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            (immediate, should_spawn, entry.waiters.clone(), start_gen)
+            (
+                immediate,
+                entry.fetched_at,
+                should_spawn,
+                entry.waiters.clone(),
+                start_gen,
+            )
         };
 
         if should_spawn {
@@ -211,11 +250,11 @@ where
         }
 
         // If we already have a stale value, return it right away while the background refresh runs.
-        if let Some(stale) = immediate {
-            return Some(stale);
+        if let Some(stale) = immediate.filter(|_| old_will_do) {
+            return Some((stale, false));
         }
 
-        // Cold miss: wait up to `timeout` for the in-flight probe to complete.
+        // Cold miss, or a caller the old value won't do for: wait up to `timeout` for the in-flight probe to complete.
         let deadline = Instant::now() + timeout;
         let (lock, condvar) = &*waiters;
         let mut generation = lock.lock().unwrap_or_else(|error| error.into_inner());
@@ -232,12 +271,14 @@ where
                 break;
             }
         }
+        let landed = *generation != start_gen;
         drop(generation);
 
-        self.entries
-            .lock()
-            .ok()
-            .and_then(|entries| entries.get(&key).and_then(|entry| entry.value.clone()))
+        let entries = self.entries.lock().ok()?;
+        let entry = entries.get(&key)?;
+        // A read that crashed landed too, and left the old value.
+        let fresh = landed && entry.fetched_at != read_before;
+        Some((entry.value.clone()?, fresh))
     }
 
     /// Seeds a cold entry without overwriting an already-cached value.
@@ -292,6 +333,42 @@ where
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn a_caller_that_asks_once_gets_the_new_value_or_is_told_it_is_old() {
+        static CACHE: OnceLock<AsyncSectionCache<String, usize>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| AsyncSectionCache::new(8));
+        let fresh_for = Duration::from_secs(60);
+        let slow = |value: usize, ms: u64| {
+            move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                value
+            }
+        };
+        let key = || "k".to_string();
+        cache.seed_if_empty(key(), 1, fresh_for);
+        let ask = |wait: u64, value: usize, ms: u64| {
+            cache.wait_for_new(
+                key(),
+                fresh_for,
+                true,
+                Duration::from_millis(wait),
+                slow(value, ms),
+            )
+        };
+
+        assert_eq!(ask(5_000, 2, 40), Some((2, true)));
+        assert_eq!(ask(20, 3, 400), Some((2, false)), "still being read");
+        assert_eq!(
+            ask(5_000, 4, 0),
+            Some((3, true)),
+            "joins the read under way"
+        );
+        let crashed = cache.wait_for_new(key(), fresh_for, true, fresh_for, || {
+            panic!("a read that crashes")
+        });
+        assert_eq!(crashed, Some((3, false)));
+    }
 
     #[test]
     fn cold_miss_is_pending_then_ready_and_deduplicated() {

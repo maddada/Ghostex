@@ -64,6 +64,10 @@ pub(super) fn editor_id(place: &PanelPlace, block_id: &str, item_id: Option<&str
 fn permission_label(permission: &str) -> &'static str {
     match permission {
         "sessions.open" => "Open projects and sessions",
+        "sessions.manage" => "Pin, rename, and park chats",
+        "spaces.read" => "See and switch your Spaces",
+        "inbox.read" => "See your Inbox count",
+        "usage.read" => "See your AI usage limits",
         "agents.start" => "Start agents",
         "projects.read" => "See your projects",
         "sessions.read" => "See your sessions",
@@ -89,7 +93,7 @@ impl GhostexGpuiApp {
     ) {
         if !panel_action_allowed(action, &place.granted_permissions) {
             let needed = action.required_permission().unwrap_or_default();
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Extension not allowed",
                 &format!(
@@ -196,7 +200,7 @@ impl GhostexGpuiApp {
             let answer = gx_rpc(None, "/api/extensionPanelAction", params).await;
             if let Err(error) = answer {
                 let _ = app.update(cx, |app, cx| {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Panel didn't update",
                         &error.message,
@@ -226,7 +230,7 @@ impl GhostexGpuiApp {
     }
 
     fn native_panel_missing_project(&mut self, reference: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "warning",
             "Project not found",
             &format!("{reference} isn't a project on this computer. Add it with Add Project."),
@@ -318,7 +322,78 @@ impl GhostexGpuiApp {
             })
     }
 
-    fn focus_local_chat(
+    /// Opens a local project from a custom sidebar page (`projects.open` bridge call) without
+    /// leaving the custom sidebar mode.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_custom_sidebar_project(
+        &mut self,
+        reference: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Result<(), String> {
+        let Some(project_id) = self.native_panel_project_id(reference) else {
+            return Err(format!("{reference} isn't a project on this computer."));
+        };
+        let latest = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded_live(&MachineId::Local)
+            .and_then(|loaded| {
+                loaded
+                    .server_sessions()
+                    .filter(|session| session.project_id == project_id)
+                    .max_by(|left, right| left.last_active_at.cmp(&right.last_active_at))
+                    .map(|session| session.session_id.clone())
+            });
+        match latest {
+            Some(session_id) => {
+                self.focus_local_chat(&format!("{project_id}:{session_id}"), window, cx);
+            }
+            None => {
+                self.swap_agents_workspace_to_project_id(Some(project_id), cx);
+                cx.notify();
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a new agent/chat from a custom sidebar page (`agents.start` bridge call).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn start_custom_sidebar_session(
+        &mut self,
+        project_ref: &str,
+        agent: Option<String>,
+        draft: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Result<(), String> {
+        let Some(project_id) = self.native_panel_project_id(project_ref) else {
+            return Err(format!("{project_ref} isn't a project on this computer."));
+        };
+        let project = ProjectKey {
+            machine: MachineId::Local,
+            project_id,
+        };
+        let agent_id = agent
+            .filter(|a| !a.trim().is_empty())
+            .or_else(|| {
+                crate::app::gx_store::read_agent_choices()
+                    .agent_for(&self.gx_store_project_agent_choice_place(&project))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "claude".to_string());
+        let group_id = project.to_sidebar_group_id();
+        self.gx_store_request_agent_launch_with_draft(
+            &agent_id,
+            Some(&group_id),
+            None,
+            draft.as_deref(),
+            cx,
+        );
+        Ok(())
+    }
+
+    pub(crate) fn focus_local_chat(
         &mut self,
         session: &str,
         window: &mut Window,
@@ -360,7 +435,7 @@ impl GhostexGpuiApp {
             return;
         };
         let Some(coordinator) = self.project_coordinator_to_write_to(&project_id) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "No coordinator here",
                 &format!("{reference} has no coordinator. Start one in that project first."),
@@ -372,7 +447,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(not(ghostex_web))]
-    fn add_to_native_panel_coordinator_draft(
+    pub(crate) fn add_to_native_panel_coordinator_draft(
         &mut self,
         session: &SessionKey,
         draft: &str,
@@ -396,7 +471,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(ghostex_web)]
-    fn add_to_native_panel_coordinator_draft(
+    pub(crate) fn add_to_native_panel_coordinator_draft(
         &mut self,
         session: &SessionKey,
         draft: &str,
@@ -432,7 +507,7 @@ impl GhostexGpuiApp {
             Some(mode) => {
                 self.open_view_tab(mode, window, cx);
             }
-            None => self.dispatch_gpui_app_modal_toast(
+            None => self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "View not available",
                 &format!("{view} isn't a view Ghostex can open here."),
@@ -448,7 +523,7 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "info",
             "Open it on the computer",
             &format!("The {view} view opens in the Ghostex app."),

@@ -597,12 +597,16 @@ fn ghostex_ai_machine(
 /// CDXC:Chief 2026-12-28 DECISION:
 /// User (Q3448, picked "B. Ghostex AI is one row, and there is one list"): "Ghostex AI becomes a single row you click to talk to it. It has no list under it. All chats without a project are in Chats." It keeps two answers of 2026-12-24: "Ghostex AI is always exactly one row" with its workers "in the project they work in" (Q84), and the other computers' chats under Earlier Chats (Q83). So with computers combined the row is the main computer's ([`ghostex_ai_machine`]); the other computers' Ghostex AI open from the pill above the chat box (Q3465, apps/desktop native_chat/where_pill.rs) and are the row while they are open; sleeping earlier chats are in the row's Earlier Chats (apps/desktop native_sidebar/chief.rs); an earlier chat that is awake or open is in Chats, so nothing that runs is out of sight. Supersedes a row per computer (Q5287 B, 2026-11-27), the "Sessions" of Ghostex Help under Ghostex AI, and Ghostex AI's threads under its row (2026-12-01 in thread_fold.rs). The Unified sidebar and Autopilot's own list are as before. A computer from before No project has no Chats, so its chats stay under the row.
 /// SEE-ALSO: apps/mobile/app/src/components/sessions/drawerModel.ts (the phone's twin).
+///
+/// Returns the Ghostex AI chats no list draws after this, each with the group of the row that
+/// stands for it, which Active projects reads too (active_projects.rs).
 pub(crate) fn one_ghostex_ai_row(
     plans: &mut [super::groups::GroupPlan],
     focus: &mut FocusKey,
     store: &PresentationStore,
     inputs: &SidebarInputs,
-) {
+) -> Vec<(String, std::sync::Arc<SessionRow>)> {
+    let mut not_drawn = Vec::new();
     let is_project =
         |plan: &super::groups::GroupPlan| plan.kind == super::groups::GroupKind::Project;
     let machine_of = |plan: &super::groups::GroupPlan| {
@@ -667,13 +671,14 @@ pub(crate) fn one_ghostex_ai_row(
                     kept.push(row);
                 } else if let Some(key) = &row.row.key {
                     elsewhere.extend(super::machines::ghostex_ai_status(store, &key.machine));
+                    not_drawn.push((plans[home].group_id.clone(), row.row));
                 }
             } else if row.row.is_earlier_chief
                 && row.row.lifecycle_state == "sleeping"
                 && row.row.key.as_ref().map(|key| key.session_id.as_str())
                     != focus.focused_session_id.as_deref()
             {
-                continue;
+                not_drawn.push((plans[home].group_id.clone(), row.row));
             } else if chats.is_some() {
                 moved.push(row);
             } else {
@@ -701,6 +706,7 @@ pub(crate) fn one_ghostex_ai_row(
         }
         plans[chats].rows.extend(moved);
     }
+    not_drawn
 }
 
 /// What the Ghostex AI rows are called together (the home entry's header) and in a tooltip.

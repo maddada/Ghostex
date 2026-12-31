@@ -1047,6 +1047,19 @@ impl SidebarViewModel {
         }
 
         super::machines::mark_rows_out_of_reach(store, &mut plans);
+        // Workers whose next coordinator is on its way (presentation_store/waiting_rows.rs).
+        let mut rows_wait_until_ms = None;
+        for plan in &mut plans {
+            plan.rows.retain(|row| {
+                let key = row.row.key.as_ref();
+                let Some(until) = key.and_then(|key| store.waits_for_place(key, now_ms)) else {
+                    return true;
+                };
+                rows_wait_until_ms = min_deadline(rows_wait_until_ms, until);
+                false
+            });
+        }
+        state.next_deadline_ms = min_deadline(state.next_deadline_ms, rows_wait_until_ms);
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
@@ -1054,9 +1067,12 @@ impl SidebarViewModel {
         // (`chief.rs`).
         let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
         // Ghostex AI is one row, and every other chat without a project is in Chats (`chief.rs`).
-        if !effective.settings.unified_sidebar && !autopilot.mode {
-            super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective);
-        }
+        let ghostex_ai_not_drawn = match !effective.settings.unified_sidebar && !autopilot.mode {
+            true => {
+                super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective)
+            }
+            false => Vec::new(),
+        };
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -1245,6 +1261,7 @@ impl SidebarViewModel {
             placed: &placed,
             listed_in: &listed_in,
             active_facts: &active_facts,
+            ghostex_ai_not_drawn: &ghostex_ai_not_drawn,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
@@ -1288,6 +1305,7 @@ impl SidebarViewModel {
         state.view.project_copies = project_copies;
         state.view.merged_project_rows = merged_project_rows;
         state.view.active_facts = Arc::new(active_facts);
+        state.view.rows_wait_until_ms = rows_wait_until_ms;
         // A project leaves Active projects once its hours are up, with no store change.
         state.next_deadline_ms = min_deadline(state.next_deadline_ms, active_until_ms);
         // The waiting copy of an empty sidebar moves with the clock alone.
@@ -1751,6 +1769,7 @@ pub(super) fn project_context(
         is_home: project.is_home,
         is_help_home: project.is_help_home,
         is_no_project: project.is_no_project,
+        added_by_agent: project.added_by_agent,
         is_autopilot: project.autopilot_supervisor_project,
         gbot: project.gbots_bot.clone(),
         folder_problem: super::folder_problem::FolderProblemView::new(

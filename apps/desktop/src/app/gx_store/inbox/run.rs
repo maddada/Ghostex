@@ -331,9 +331,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Later: the item stays in the Inbox and the run goes on.
+    /// Skip: the item stays in the Inbox and the run goes on.
     pub(crate) fn inbox_run_later(&mut self, on: &InboxStepId, cx: &mut gpui::Context<Self>) {
-        self.inbox_run_send(on, InboxMark::Later, "Kept for later", Vec::new(), true, cx);
+        self.inbox_run_send(
+            on,
+            InboxMark::Later,
+            ghostex_i18n::tr("Skipped"),
+            Vec::new(),
+            true,
+            cx,
+        );
     }
 
     pub(crate) fn inbox_run_skip(&mut self, project: &str, cx: &mut gpui::Context<Self>) {
@@ -367,6 +374,23 @@ impl GhostexGpuiApp {
         let answers = vec![(on.0.clone(), command)];
         self.inbox_run_send(on, InboxMark::Answered, label, answers, false, cx);
         if let Some(session) = session {
+            self.open_inbox_chat(&session, None, cx);
+        }
+    }
+
+    /// A suggestion's Add to Chat: `pill` goes into the box of its chat, which opens. Nothing is sent,
+    /// and the suggestion keeps waiting here.
+    pub(crate) fn inbox_run_add_to_chat(
+        &mut self,
+        on: &InboxStepId,
+        pill: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session = self
+            .inbox_run()
+            .and_then(|run| run.session(run.entry(&on.0)?));
+        if let Some(session) = session {
+            self.add_to_native_panel_coordinator_draft(&session, pill, cx);
             self.open_inbox_chat(&session, None, cx);
         }
     }
@@ -498,6 +522,21 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The time the Undo of the last thing done in `run` has, when it runs out.
+    pub(crate) fn inbox_run_undo_clock(
+        &self,
+        run: &InboxRun,
+        cx: &gpui::App,
+    ) -> Option<crate::app::window::toast::UndoClock> {
+        let sent = run.undoable()?.sent.as_deref()?;
+        #[cfg(not(ghostex_web))]
+        if let Some(page_id) = InboxRun::page_waits(sent) {
+            return crate::app::pending_actions::undo_clock(page_id, cx);
+        }
+        let _ = cx;
+        self.gx_store.inbox.undo_clock(sent)
     }
 
     /// Takes the last thing back, with what was sent for it.

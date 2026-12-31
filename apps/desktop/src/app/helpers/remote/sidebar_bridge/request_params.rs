@@ -43,6 +43,7 @@ pub(crate) fn gpui_remote_sidebar_request_params(
             Some(shaped)
         }
         "/api/startSessionProvider" => gpui_remote_sidebar_session_lifecycle_params(params, None),
+        "/api/closeSessions" => gpui_remote_sidebar_close_sessions_params(params),
         "/api/sendSessionMessage" => gpui_remote_sidebar_send_session_message_params(params),
         "/api/queueSessionChatPrompt" => {
             let mut shaped = gpui_remote_sidebar_send_session_message_params(params)?;
@@ -70,6 +71,58 @@ pub(crate) fn gpui_remote_sidebar_request_params(
         }
         _ => Some(params),
     }
+}
+
+/// Shapes `/api/closeSessions` to a bounded array of validated `{ projectId, sessionId }` pairs
+/// plus optional bounded `reason`, `closeSource`, and `respectClaudeCloudSleep`.
+fn gpui_remote_sidebar_close_sessions_params(
+    params: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let object = params.as_object()?;
+    let raw_sessions = object.get("sessions")?.as_array()?;
+    if raw_sessions.is_empty() || raw_sessions.len() > 500 {
+        return None;
+    }
+    let mut sessions = Vec::with_capacity(raw_sessions.len());
+    for entry in raw_sessions {
+        let entry = entry.as_object()?;
+        let project_id = entry
+            .get("projectId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| gpui_remote_sidebar_project_id_allowed(value))?;
+        let session_id = entry
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| gpui_remote_sidebar_session_id_allowed(value))?;
+        sessions.push(serde_json::json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+        }));
+    }
+    let mut shaped = serde_json::Map::new();
+    shaped.insert("sessions".to_string(), serde_json::Value::Array(sessions));
+    for key in ["reason", "closeSource"] {
+        if let Some(value) = object
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| gpui_remote_sidebar_bounded_text_label_allowed(value))
+        {
+            shaped.insert(key.to_string(), serde_json::json!(value));
+        }
+    }
+    if let Some(respect) = object
+        .get("respectClaudeCloudSleep")
+        .and_then(serde_json::Value::as_bool)
+    {
+        shaped.insert(
+            "respectClaudeCloudSleep".to_string(),
+            serde_json::json!(respect),
+        );
+    }
+    Some(serde_json::Value::Object(shaped))
 }
 
 /// A new chat that goes away there: moved, or left empty. `unused` makes gxserver look first

@@ -125,6 +125,10 @@ pub struct PresentationCapabilities {
     /// (`/api/draftWorktree`). An older one closes it at once.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub unused_drafts: bool,
+    /// The daemon has `/api/deleteSession` with its Undo (server/src/session_delete.rs). On an
+    /// older one a deleted chat could not come back, so clients offer no Delete there.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub delete_session: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
@@ -250,6 +254,10 @@ pub struct PresentationGbotsBot {
     /// Its soonest routine run, which its row's tooltip names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run: Option<PresentationGbotsNextRun>,
+    /// When the user took it out of Active projects (ISO). Only what they write to it after that
+    /// brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_active_at: Option<String>,
 }
 
 /// A GBot's next routine run (`gbotsBot.nextRun`).
@@ -353,6 +361,11 @@ pub struct PresentationProject {
     /// (server/src/no_project/project.rs). Absent for every other project and from an older daemon.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_no_project: bool,
+    /// Only an agent's worker made this folder a project (server/src/agents/worker_folders.rs):
+    /// listed while it holds a chat of its own. Absent for every other project and from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub added_by_agent: bool,
     /// On the home project: the server id of the main computer (Settings > Sync), whose Ghostex AI
     /// the sidebar's one row opens. Absent while none is picked and from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1481,6 +1494,10 @@ pub struct PresentationSession {
     pub coordinator_project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_session_id: Option<String>,
+    /// The coordinator above stands in for the thread's own one, which is closed: the row goes
+    /// under it, but closing it leaves the thread open (server/src/coordinators/left_workers.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub coordinator_stands_in: bool,
     /// `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`; an unknown value reads as
     /// `finished`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1505,6 +1522,10 @@ pub struct PresentationSession {
     /// `coordinator_remote_threads`. Absent otherwise and from an older gxserver.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_subworker: bool,
+    /// A coordinator's thread that stays when its coordinator moves to another computer
+    /// (server/src/coordinators/stays_here.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stays_on_this_computer: bool,
     /// The main session this session is a side chat of (server/src/side_chats/); a side chat is
     /// left out of every session list and shown from its main chat's Side chats pill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1697,6 +1718,10 @@ pub struct PresentationRemoteThread {
     pub is_subworker: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub started_by_coordinator: bool,
+    /// The session listing it only stands in for its own coordinator, which is closed
+    /// (`PresentationSession::coordinator_stands_in`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub coordinator_stands_in: bool,
 }
 
 #[cfg(test)]

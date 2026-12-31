@@ -40,6 +40,13 @@ pub(crate) const MAX_CLOUD_PROMPT_CHARS: usize = 12_000;
 const START_TIMEOUT: Duration = Duration::from_secs(180);
 /// After the session URL appears, how long the CLI gets to finish on its own.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// What Claude Code asks when it can't start the session from GitHub.
+///
+/// CDXC:ClaudeCloud 2026-12-30 WHY:
+/// `claude --cloud` clones from GitHub only when the Claude account it runs on is connected to GitHub and Claude's GitHub app is on the repository. Otherwise it offers to upload the local repository, "including unpushed commits and uncommitted changes to tracked files" (Claude Code 2.1.358). Ghostex never says yes to that: a cloud session gets only what is on GitHub. It has no switch that turns the upload off, so the start stops at the question instead of waiting out its time limit; `claude_cloud/github_access.rs` asks before the start, for a repository where someone once chose "don't ask again".
+const UPLOAD_QUESTION: &str = "Upload this repository to Anthropic";
+/// Why a start that would upload was stopped.
+pub(crate) const NOT_FROM_GITHUB: &str = "This Claude account can't read the repository on GitHub, so nothing was started or uploaded. Connect GitHub to the account at claude.ai/code, check that Claude's GitHub app is on the repository, then try again.";
 /// How long sending a follow-up may take.
 const SEND_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -50,6 +57,8 @@ pub(crate) struct CloudStartRequest<'a> {
     pub(crate) prompt: &'a str,
     /// An existing branch the session works on and pushes to (a PR's head branch).
     pub(crate) on_branch: Option<&'a str>,
+    /// The Claude model the session runs on; `None` leaves it to the account's default.
+    pub(crate) model: Option<&'a str>,
 }
 
 pub(crate) struct CloudSession {
@@ -165,6 +174,9 @@ impl CloudRunner for ClaudeCodeOnTheWeb {
         command.arg(request.prompt);
         // A headless start cannot answer the "send this machine's settings?" question.
         command.args(["--forward-home-settings", "false"]);
+        if let Some(model) = request.model {
+            command.args(["--model", model]);
+        }
         if let Some(branch) = request.on_branch {
             command.args(["--on-branch", branch]);
         }
@@ -212,6 +224,9 @@ impl CloudRunner for ClaudeCodeOnTheWeb {
                 }
             }
             let screen = terminal.text();
+            if screen.contains(UPLOAD_QUESTION) {
+                break Err(NOT_FROM_GITHUB.to_string());
+            }
             let url = session_url(&screen);
             if url.is_some() && url_seen_at.is_none() {
                 url_seen_at = Some(Instant::now());

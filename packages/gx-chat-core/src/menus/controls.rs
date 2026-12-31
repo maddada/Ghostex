@@ -53,12 +53,19 @@ fn managed_providers(state: &ChatState) -> AccountProviders {
         return AccountProviders::default();
     }
     let agent = state.session.agent.as_deref();
+    let panel = account_family(state);
     let switch = switch_progress(state)
         .map(|progress| progress.provider)
         .or_else(|| match agent {
             Some(agent @ ("claude" | "codex" | "grok")) => Some(agent.to_string()),
             _ => None,
         });
+    AccountProviders { switch, panel }
+}
+
+/// The chat's agent when it is one Ghostex keeps accounts of: a draft's base agent, else the
+/// transcript family.
+pub(crate) fn account_family(state: &ChatState) -> Option<String> {
     let family = DraftAgent::list(state.session.available_agents.as_ref())
         .and_then(|agents| {
             agents
@@ -68,12 +75,8 @@ fn managed_providers(state: &ChatState) -> AccountProviders {
                 })
                 .and_then(|row| row.base_agent_id.clone())
         })
-        .or_else(|| agent.map(str::to_string));
-    let panel = match family.as_deref() {
-        Some(family @ ("claude" | "codex" | "grok")) => Some(family.to_string()),
-        _ => None,
-    };
-    AccountProviders { switch, panel }
+        .or_else(|| state.session.agent.clone());
+    family.filter(|family| matches!(family.as_str(), "claude" | "codex" | "grok"))
 }
 
 /// The switch the chat shows: the one gxserver reports, or a pick it does not report on yet.
@@ -92,20 +95,31 @@ pub fn reported_switch(state: &ChatState) -> Option<SwitchProgress> {
 
 /// `ready`: the target account is bound and no queued model change is still pending.
 pub fn switch_ready(state: &ChatState) -> bool {
-    let bound = match switch_progress(state).and_then(|progress| progress.to_account_id) {
+    let bound = match switch_progress(state) {
         None => true,
-        Some(target) if target.is_empty() => true,
-        Some(target) => {
-            crate::menus::options::accounts_state(state)
-                .and_then(|accounts| {
-                    accounts
-                        .session
-                        .as_ref()
-                        .and_then(|session| session.account_id.clone())
-                })
-                .as_deref()
-                == Some(target.as_str())
-        }
+        Some(progress) if progress.to_own_login => crate::menus::options::accounts_state(state)
+            .and_then(|accounts| {
+                accounts
+                    .session
+                    .as_ref()
+                    .map(|session| session.account_id.is_none())
+            })
+            .unwrap_or(false),
+        Some(progress) => match progress.to_account_id {
+            None => true,
+            Some(target) if target.is_empty() => true,
+            Some(target) => {
+                crate::menus::options::accounts_state(state)
+                    .and_then(|accounts| {
+                        accounts
+                            .session
+                            .as_ref()
+                            .and_then(|session| session.account_id.clone())
+                    })
+                    .as_deref()
+                    == Some(target.as_str())
+            }
+        },
     };
     let pending_state = state
         .session

@@ -42,9 +42,7 @@ pub struct SidebarView {
     pub autopilot_available: bool,
     /// The list shows only the Autopilot rows (`SidebarMode::Autopilot`).
     pub autopilot_mode: bool,
-    /// GBots are on and some computer has one, so the rail draws the GBots button (gbots.rs).
-    pub gbots_available: bool,
-    /// The list shows only the GBots, the rail's GBots space (`SidebarMode::Gbots`).
+    /// The list shows only the GBots: All GBots (`SidebarMode::Gbots`).
     pub gbots_mode: bool,
     /// How the Autopilot rows count, for the Autopilot button's dot.
     pub autopilot_counts: MachineSummary,
@@ -90,6 +88,8 @@ pub struct SidebarView {
     /// What Active projects reads of every computer's store, for the Unified sidebar, which has only
     /// the views (`active_projects.rs`). Empty while Active projects is off.
     pub active_facts: Arc<super::active_projects::ActiveFacts>,
+    /// When a row that waits outside the list is back at the latest (presentation_store/waiting_rows.rs).
+    pub rows_wait_until_ms: Option<u64>,
 }
 
 /// One copy of a merged project: another computer's, or a second clone here
@@ -1346,9 +1346,15 @@ pub struct SessionRow {
     /// The one Ghostex AI or Autopilot supervisor row of its computer that reads the computer's
     /// name and draws its icon (chief.rs `name_home_chief_rows`).
     pub named_by_computer: bool,
-    /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
-    /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
+    /// A chat of a GBot (`gbotsChat`): its row wears its agent's logo, not a coordinator's crown
+    /// (apps/desktop/src/app/native_sidebar/icons.rs).
+    pub is_gbots_chat: bool,
+    /// A GBot chat Ghostex AI opened (gxserver's `gbotsChat.openedBy`): its row wears Ghostex AI's
+    /// flower and its tooltip says so.
     pub opened_by_chief: bool,
+    /// A GBot chat the user opened, not Ghostex AI, a routine or another bot: only these can stand
+    /// in for a main chat no computer marked.
+    pub gbots_opened_by_user: bool,
     /// Its GBot's main chat (`gbotsChat.main`), the one the bot's row opens (gbots.rs).
     pub gbots_main: bool,
     /// What its GBot said last in it (`gbotsChat.lastMessage`): the text and, when known, when.
@@ -1403,6 +1409,8 @@ pub struct SessionRow {
     /// gxserver `startedByCoordinator`: a coordinator started it as a thread, also one on another
     /// computer (which leaves `coordinator_parent` empty on this computer's own row).
     pub started_by_coordinator: bool,
+    /// It stays when its coordinator moves to another computer (gxserver `staysOnThisComputer`).
+    pub stays_on_this_computer: bool,
     /// The session leads others through lead links (gxserver `isLead`, server/src/agents/lead_links):
     /// its linked sessions nest under it, folding and counted like a coordinator's threads
     /// (`folds_threads`).
@@ -1457,9 +1465,6 @@ pub struct SessionRow {
     /// Every PR, GitHub issue and Linear ticket the session is linked to, in every project
     /// (server/src/session_links/); `None` when it has none and nothing to suggest.
     pub links: Option<super::links::SessionLinks>,
-    /// Present when this session is a fork of another conversation (gxserver's
-    /// `forkedFromSessionId`), used to offer Bring Back to Parent in its session menu (Q5394).
-    pub forked_from_session_id: Option<String>,
 }
 
 /// What a row's context menu, hover actions and Copy Details need beyond what it draws.

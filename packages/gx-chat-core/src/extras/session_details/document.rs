@@ -1250,7 +1250,11 @@ fn seeded_from_where(where_data: &Value) -> Value {
             "account": where_data.get("account").cloned().unwrap_or(Value::Null),
             "accountEmail": where_data.get("accountEmail").cloned().unwrap_or(Value::Null),
         },
-        "changes": where_data.get("git").cloned().unwrap_or(Value::Null),
+        "changes": where_data
+            .get("git")
+            .filter(|git| git["countsLeftOut"] != true)
+            .cloned()
+            .unwrap_or(Value::Null),
     })
 }
 

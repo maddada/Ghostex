@@ -17,6 +17,22 @@ pub(crate) struct SpaceTabPlaces {
     pub(crate) tab: f32,
     /// From the sidebar's inset to the first Space the user can move.
     pub(crate) leading: f32,
+    /// The names the tabs show beside their icons (space_row_fit.rs).
+    pub(crate) names: super::space_row_fit::TabNames,
+}
+
+impl SpaceTabPlaces {
+    /// Where the Space at `index` starts, from the first one's start, and how wide its tab is.
+    fn span(&self, index: usize) -> (f32, f32) {
+        let start = index as f32 * self.pitch;
+        match self.names {
+            super::space_row_fit::TabNames::Picked { index: wide, width } => (
+                start + if index > wide { width - self.tab } else { 0.0 },
+                if index == wide { width } else { self.tab },
+            ),
+            _ => (start, self.tab),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -118,25 +134,21 @@ impl SpaceDragPreview {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) -> Option<Value> {
-        let SpaceTabPlaces {
-            pitch,
-            tab,
-            leading,
-        } = self.places;
+        let places = self.places;
         let left = if target_kind == "space-row" {
-            bounds.left() + px((super::navigation::SIDEBAR_SIDE_INSET + leading) * scale)
+            bounds.left() + px((super::navigation::SIDEBAR_SIDE_INSET + places.leading) * scale)
         } else {
             let index = self
                 .visible_ids
                 .iter()
                 .position(|id| id == target_id)
                 .or_else(|| (target_id == "other").then_some(self.visible_ids.len()))?;
-            bounds.left() - px(index as f32 * pitch * scale)
+            bounds.left() - px(places.span(index).0 * scale)
         };
-        let candidate =
-            self.visible_ids.iter().enumerate().find(|(index, _)| {
-                pointer.x < left + px((tab / 2.0 + *index as f32 * pitch) * scale)
-            });
+        let candidate = self.visible_ids.iter().enumerate().find(|(index, _)| {
+            let (start, width) = places.span(*index);
+            pointer.x < left + px((start + width / 2.0) * scale)
+        });
         let (target_index, target_id, after) = match candidate {
             Some((index, id)) => (index, id, false),
             None => (

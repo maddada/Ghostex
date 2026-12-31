@@ -372,12 +372,7 @@ pub(super) fn merge_machines(
                 })
                 .or_else(|| open.first().copied())
         };
-        for project_id in machine
-            .meta
-            .project_order
-            .iter()
-            .chain(&machine.meta.gbot_order)
-        {
+        for project_id in machine.meta.order_with_gbots.iter() {
             let (Some(project), Some(members)) = (
                 machine.contexts.get(project_id),
                 machine.membership.get(project_id),
@@ -729,6 +724,14 @@ pub(super) fn merge_machines(
             for copy in entry_copies {
                 outcome.copies.insert(copy.group_id.clone(), listed.clone());
             }
+            // The user's own copy keeps the entry in the list, whoever added the others
+            // (`is_empty_worker_folder` in assemble.rs).
+            if let Some(project) = plans[*entry].project.as_mut().filter(|project| {
+                project.added_by_agent
+                    && entry_copies.iter().any(|copy| !copy.project.added_by_agent)
+            }) {
+                Arc::make_mut(project).added_by_agent = false;
+            }
         }
     }
     // The ids each entry is ordered by: every copy's, so the entry keeps its place whichever copy
@@ -766,6 +769,13 @@ pub(super) fn merge_machines(
         .map(|groups| groups.project_order.as_slice())
         .unwrap_or_default();
     super::merged_order::sort_plans(plans, &mut order_ids, stored_order);
+    super::merged_order::lead_with_new_gbots(plans, &mut order_ids, stored_order, |bot| {
+        let groups = store
+            .machine(&bot.machine)
+            .and_then(|entry| entry.side_state().workspace_groups.as_ref());
+        let name = super::gbots::place_name(true, &bot.project_id);
+        groups.is_some_and(|groups| groups.project_order.contains(&name))
+    });
     outcome.rows = super::merged_order::merged_rows(plans, &order_ids);
     previous.worktree_rows = previous_marked;
     let retired = (!previous.is_empty()).then_some(previous);
@@ -1050,7 +1060,7 @@ fn refresh_guest(
     let mut contexts = BTreeMap::new();
     // Its GBots too, so the GBots space lists every computer's GBots (they all live on the main
     // computer once moved there: CDXC:GBots 2026-12-10 in gxserver gbots/main_computer/mod.rs).
-    for project_id in meta.project_order.iter().chain(&meta.gbot_order) {
+    for project_id in &meta.order_with_gbots {
         let members = previous
             .as_ref()
             .filter(|_| {
@@ -1204,7 +1214,7 @@ fn project_copies(copies: &[Copy]) -> Vec<ProjectCopy> {
 
 /// The shortest end of `path` (whole folder names) that none of `others` ends with: the folder's
 /// name, or `customer-a/repo` beside `customer-b/repo`.
-fn distinguishing_path(path: &str, others: &[&str]) -> String {
+pub(crate) fn distinguishing_path(path: &str, others: &[&str]) -> String {
     let parts = path_parts(path);
     let others: Vec<Vec<&str>> = others.iter().map(|other| path_parts(other)).collect();
     for take in 1..=parts.len() {

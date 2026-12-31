@@ -109,6 +109,8 @@ fn linear_workspace_list() -> Value {
             head_sha: None,
             reviewers: None,
             assignees: None,
+            viewer_can_merge: None,
+            head_commit: None,
             people: Default::default(),
         }],
     );

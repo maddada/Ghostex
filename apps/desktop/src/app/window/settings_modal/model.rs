@@ -64,6 +64,8 @@ pub(crate) enum SettingsTabId {
     DevicesPairing,
     /// Devices > Remote screen (id `remoteScreen`).
     DevicesScreen,
+    /// Devices > Apps (id `outsideApps`): Claude, Grok Bot and others that may use Ghostex.
+    DevicesApps,
     Sync,
     Projects,
     Agents,
@@ -101,6 +103,8 @@ pub(crate) enum SettingsTabId {
     VoiceAgent,
     /// The Freefall built-in extension's own page (packages/settings-catalog/src/pages/freefall.rs).
     Freefall,
+    /// The Bots mode (Gx Air) built-in extension's own page (packages/settings-catalog/src/pages/gx_air.rs).
+    GxAir,
 }
 
 /// The icon rail's entries (CDXC:Settings 2026-12-02 and 2026-12-05 below): seven groups, one icon
@@ -141,7 +145,7 @@ pub(crate) enum RailTier {
     AgentsAccounts,
     /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
     Accounts,
-    /// Devices: Your devices, Ways to connect and, once it is on, Remote screen.
+    /// Devices: Your devices, Ways to connect, Remote screen once it is on, and Apps.
     Devices,
     /// Sync, Collab, Sharing.
     Connections,
@@ -266,7 +270,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 52] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 54] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -311,6 +315,7 @@ impl SettingsTabId {
         SettingsTabId::Remote,
         SettingsTabId::DevicesPairing,
         SettingsTabId::DevicesScreen,
+        SettingsTabId::DevicesApps,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
@@ -330,6 +335,8 @@ impl SettingsTabId {
         SettingsTabId::GrokWeb,
         // CDXC:Freefall 2026-12-15 DECISION: User: "i want it to have settings page under extensions for configuring stuff like which model etc". Listed while the Freefall extension is on (`settingsPages` in official_extensions.rs).
         SettingsTabId::Freefall,
+        // CDXC:GxAir 2026-12-30 DECISION: User (Q3828): "please set a setting page for this on the 2ndary sidebar". Listed while the Bots mode extension is on (`settingsPages` in official_extensions.rs).
+        SettingsTabId::GxAir,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
         SettingsTabId::About,
@@ -341,7 +348,7 @@ impl SettingsTabId {
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
     /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Input group (Keyboard & voice until 2026-12-05), after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
-    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 11] = [
+    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 12] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
         SettingsTabId::Connectors,
@@ -351,6 +358,7 @@ impl SettingsTabId {
         SettingsTabId::Storage,
         SettingsTabId::GrokWeb,
         SettingsTabId::Freefall,
+        SettingsTabId::GxAir,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
     ];
@@ -400,7 +408,8 @@ impl SettingsTabId {
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
             | SettingsTabId::DevicesPairing
-            | SettingsTabId::DevicesScreen => RailTier::Devices,
+            | SettingsTabId::DevicesScreen
+            | SettingsTabId::DevicesApps => RailTier::Devices,
             SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
@@ -417,6 +426,7 @@ impl SettingsTabId {
             | SettingsTabId::Storage
             | SettingsTabId::GrokWeb
             | SettingsTabId::Freefall
+            | SettingsTabId::GxAir
             | SettingsTabId::OsIntegration
             | SettingsTabId::Debugging => RailTier::Extensions,
         }
@@ -483,6 +493,7 @@ impl SettingsTabId {
             SettingsTabId::Remote => "remote",
             SettingsTabId::DevicesPairing => "easyConnect",
             SettingsTabId::DevicesScreen => "remoteScreen",
+            SettingsTabId::DevicesApps => "outsideApps",
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
@@ -509,6 +520,7 @@ impl SettingsTabId {
             SettingsTabId::Dictation => "dictation",
             SettingsTabId::VoiceAgent => "voiceAgent",
             SettingsTabId::Freefall => "freefall",
+            SettingsTabId::GxAir => ghostex_settings_catalog::built_in_extensions::GX_AIR,
         }
     }
 
@@ -566,7 +578,7 @@ impl SettingsTabId {
     /// CDXC:Connectors 2026-12-11 DECISION: the user asked to mark the Connectors page and the Connectors Hub as Beta for now: a Beta badge beside its title in Settings, its Settings search row and the phone's Connectors screen.
     pub(crate) fn badge(self) -> Option<&'static str> {
         match self {
-            SettingsTabId::Connectors => Some("Beta"),
+            SettingsTabId::Connectors | SettingsTabId::GxAir => Some("Beta"),
             _ => None,
         }
     }
@@ -604,6 +616,7 @@ impl SettingsTabId {
             SettingsTabId::Remote => "Your devices",
             SettingsTabId::DevicesPairing => "Ways to connect",
             SettingsTabId::DevicesScreen => "Remote screen",
+            SettingsTabId::DevicesApps => "Apps",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
@@ -630,6 +643,7 @@ impl SettingsTabId {
             SettingsTabId::Dictation => "Dictation",
             SettingsTabId::VoiceAgent => "Voice Agent",
             SettingsTabId::Freefall => "Freefall",
+            SettingsTabId::GxAir => "Bots mode",
         }
     }
 
@@ -662,6 +676,7 @@ impl SettingsTabId {
             SettingsTabId::Remote => "titlebar/devices.svg",
             SettingsTabId::DevicesPairing => "modals/settings/plug-connected.svg",
             SettingsTabId::DevicesScreen => "modals/settings/device-desktop.svg",
+            SettingsTabId::DevicesApps => "modals/settings/apps.svg",
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
@@ -674,7 +689,7 @@ impl SettingsTabId {
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
-            SettingsTabId::Collab => "modals/settings/users-group.svg",
+            SettingsTabId::Collab => ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH,
             SettingsTabId::Sharing => "titlebar/link.svg",
             SettingsTabId::Secrets => "modals/settings/key.svg",
             SettingsTabId::Actions => "modals/settings/player-play.svg",
@@ -690,6 +705,7 @@ impl SettingsTabId {
             SettingsTabId::Dictation => "modals/settings/microphone.svg",
             SettingsTabId::VoiceAgent => "titlebar/headset.svg",
             SettingsTabId::Freefall => "titlebar/parachute.svg",
+            SettingsTabId::GxAir => "gbots/ghost.svg",
         }
     }
 }
@@ -865,6 +881,7 @@ impl SettingsOpenRequest {
                             | "addComputer"
                             | "addComputerSsh"
                             | "remoteScreen"
+                            | "outsideApps"
                             | "advancedRemote"
                             | "remoteMachines"
                             | "currentMachine"
@@ -1205,7 +1222,7 @@ mod tests {
                 (
                     "Devices",
                     "Devices",
-                    vec!["Your devices", "Ways to connect", "Remote screen"]
+                    vec!["Your devices", "Ways to connect", "Remote screen", "Apps"]
                 ),
                 (
                     "Connect",
@@ -1231,6 +1248,7 @@ mod tests {
                         "Storage",
                         "Grok Bot Embed",
                         "Freefall",
+                        "Bots mode",
                         "Default Apps",
                         "Debugging"
                     ]
@@ -1268,6 +1286,7 @@ mod tests {
             assert_eq!(page(old), Some(SettingsTabId::DevicesPairing), "{old}");
         }
         assert_eq!(page("remoteScreen"), Some(SettingsTabId::DevicesScreen));
+        assert_eq!(page("outsideApps"), Some(SettingsTabId::DevicesApps));
         assert_eq!(page("accounts"), None);
         for (section, title) in ghostex_settings_catalog::DEVICES_PAGES {
             assert_eq!(page(section).map(SettingsTabId::title), Some(title));

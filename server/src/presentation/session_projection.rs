@@ -125,6 +125,10 @@ pub(crate) fn project_presentation_project_with_mounts(
     if crate::no_project::is_no_project_project(project) {
         output.insert("isNoProject".to_string(), Value::Bool(true));
     }
+    // A folder only an agent's worker made a project (agents/worker_folders.rs). Present only when true.
+    if crate::agents::worker_folders::is_worker_folder(project) {
+        output.insert("addedByAgent".to_string(), Value::Bool(true));
+    }
     insert_optional_value(&mut output, "path", project.get("path").cloned());
     // The extra folders beside the main folder (domain/project_folders.rs); absent when none, so
     // older clients see nothing new.
@@ -801,6 +805,9 @@ pub(crate) fn session_effective_working_started_at(
     session: &Value,
     generated_at: &str,
 ) -> Option<String> {
+    if effective_lifecycle_state(session) != "running" {
+        return None;
+    }
     let generated_at_ms = parse_iso_ms(generated_at).unwrap_or_else(now_ms);
     effective_working_started_at(session_agent_activity(session), generated_at_ms).or_else(|| {
         (presentation_activity(session, generated_at) == "working")
@@ -876,6 +883,9 @@ pub(crate) fn select_presentation_sessions(sessions: Vec<Value>) -> Vec<Value> {
     let mut active = Vec::new();
     let mut pinned_stopped = Vec::new();
     for session in sessions {
+        if crate::session_delete::is_deleted_session(&session) {
+            continue;
+        }
         if is_active(&session) {
             active.push(session);
         } else if should_include_presentation_session(&session) {

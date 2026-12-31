@@ -58,6 +58,7 @@ pub fn is_job_reminder_text(text: &str) -> bool {
 /// Whether a prompt is one of the reminders Ghostex sends a thread by itself.
 pub fn is_reminder_text(text: &str) -> bool {
     is_job_reminder_text(text)
+        || super::is_ask_for_a_word(text)
         || text.trim_start().starts_with(IDLE_CARRY_ON_MESSAGE)
         || text.trim_start().starts_with(REMOTE_CARRY_ON_MESSAGE)
         || super::stall::is_stall_nudge_text(text)
@@ -406,7 +407,7 @@ fn own_scripts(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> HashSet<OwnScript> {
-    super::delivery::resolve_thread_transcript(session, path);
+    super::delivery::resolve_thread_transcript_local(session, path);
     let (Ok(zmx_name), Some(transcript)) =
         (crate::zmx::provider_zmx_session_name(session), path.file())
     else {
@@ -650,7 +651,7 @@ fn says_the_job_ended(sentence: &str) -> bool {
 /// turn and never took: `queue-operation` `enqueue` rows that no user or assistant row follows.
 /// Other agents keep no such queue in their transcript, so they read as none.
 fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTranscriptPath) -> usize {
-    let Some(agent) = super::delivery::resolve_thread_transcript(session, path) else {
+    let Some(agent) = super::delivery::resolve_thread_transcript_local(session, path) else {
         return 0;
     };
     if agent != crate::session_chat::SessionChatTranscriptAgent::Claude {

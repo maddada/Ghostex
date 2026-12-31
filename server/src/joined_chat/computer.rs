@@ -474,6 +474,7 @@ async fn pack(
         if let Some(reason) = switch::kept_apart(&db, &session) {
             return Err(refuse(reason));
         }
+        crate::accounts::apart::leaving::refuse(&db, &session)?;
         not_going_back(&wanted)?;
         match open_asks::refusal(&worker, &db, &wanted) {
             Some(refusal) => Err(refusal),

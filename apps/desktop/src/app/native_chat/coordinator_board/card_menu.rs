@@ -29,7 +29,7 @@ pub(super) fn board_menu_entries(row: &Value) -> Vec<Value> {
         extra.push(json!({"label": "Snooze", "icon": "moon", "submenu": "snooze"}));
     }
     if dock["dismiss"].is_object() {
-        let label = dock["dismissLabel"].as_str().unwrap_or("Dismiss");
+        let label = dock["dismissLabel"].as_str().unwrap_or("Discard");
         let icon = if super::work_actions::is_clear_label(label) {
             "check"
         } else {
@@ -69,7 +69,7 @@ fn board_snooze_choices(row: &Value) -> Vec<Value> {
 
 /// An open card menu: its card, the window point it opened at, whether it shows its Tags, or only
 /// the card's Snooze lengths (its Snooze button), and the window its board is in (the docked
-/// chat's, or the floating board's or the columns' own) with that window's size.
+/// chat's, or the floating board's own) with that window's size.
 pub(crate) struct BoardCardMenu {
     pub(super) key: String,
     pub(super) at: gpui::Point<gpui::Pixels>,
@@ -420,7 +420,7 @@ impl NativeChatView {
     /// link, Mention in chat, Tags, Mark done, Remove from board" on near-black): "pls make this
     /// context menu look like the one we have in the sessions sidebar. it's so dark now". The card
     /// menu and its Tags page take the sidebar menu's surface, rows, icons, hover and spacing, in the
-    /// docked board, the floating board and the columns; under window glass it is a frosted window
+    /// docked board, and the floating board; under window glass it is a frosted window
     /// of its own (`FrostedHostKind::BoardCardMenu`), as the sidebar's menu is, never a black slab
     /// on the glass. Supersedes the card menu in `menu_opaque`.
     fn board_card_menu_panel(

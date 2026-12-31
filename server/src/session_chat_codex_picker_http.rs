@@ -108,7 +108,7 @@ pub(crate) async fn handle_select_session_chat_model_http(
                     &project_id,
                     &session_id,
                     level,
-                    false,
+                    Some(crate::acp::channel::RAISE_REFUSED),
                 )
                 .await
                 {
@@ -134,6 +134,10 @@ pub(crate) async fn handle_select_session_chat_model_http(
         crate::session_chat_model_selection::enqueue_for_caller(state, &params, is_user_device)
     } else {
         let immediate = select_session_chat_model(state, &params, is_user_device).await;
+        if immediate.is_ok() {
+            crate::session_chat_model_selection::keep_picked_level(state, &params, is_user_device)
+                .await;
+        }
         if immediate.is_ok() && !project_id.is_empty() && !session_id.is_empty() {
             // A successful non-deferred pick also clears any earlier failed deferred pick so the
             // session's queue is not left blocked behind it.

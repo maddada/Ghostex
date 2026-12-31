@@ -141,6 +141,9 @@ impl GhostexGpuiApp {
                         Ok(CrashReportSendResult::Sent(sent)) => {
                             modal.set_sent(sent.issue_number, sent.issue_url, window, cx)
                         }
+                        Ok(CrashReportSendResult::Kept { message }) => {
+                            modal.set_kept(message, window, cx)
+                        }
                         Ok(CrashReportSendResult::SavedLocally { message }) => {
                             modal.set_saved_locally(message, cx)
                         }

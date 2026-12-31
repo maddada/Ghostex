@@ -1,4 +1,4 @@
-//! Catch up follows the Inbox: Pings first, then what is under Review (Read is Approve there,
+//! Catch up follows the Inbox: Pings first, then what is under Review (Read is Seen there, or Merge,
 //! `inbox_review`), then unread statuses under Finished. Answering a
 //! ping moves on by itself, and the answer waits a few seconds behind an Undo (`held.rs`). Read (→)
 //! marks a status seen, Later (←) keeps it in the Inbox. A reader who opened an item further down
@@ -98,7 +98,7 @@ pub const QUEUE_SHOWN: usize = 12;
 /// What the run's last step did, for its Undo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Took {
-    /// Read (Approve in Review), on one finished item or on a whole section.
+    /// Read (Seen or Merge in Review), on one finished item or on a whole section.
     Read,
     /// Later on a finished item.
     Later,
@@ -385,13 +385,23 @@ fn review_count<'a>(rows: impl Iterator<Item = &'a Value>) -> usize {
         .count()
 }
 
-/// Whether the run's item `id` is for review: as the Inbox has it now, else as it started.
+/// Whether the run's item `id` is for review: as the Inbox has it now, else as it last had it. A done
+/// one stays as it was, or the reader, who stands there, would move with it to another section.
 fn is_review(run: &CatchUpState, statuses: &[Value], id: &str) -> bool {
-    statuses
-        .iter()
-        .find(|row| status_id(row) == id)
+    let listed = || statuses.iter().find(|row| status_id(row) == id);
+    let row = if run.is_done(id) {
+        started_row(run, id).or_else(listed)
+    } else {
+        listed().or_else(|| started_row(run, id))
+    };
+    row.is_some_and(super::inbox_review::is_review)
+}
+
+/// Whether its button is a Merge (`inbox_review::merges`).
+fn merges(run: &CatchUpState, statuses: &[Value], id: &str) -> bool {
+    (statuses.iter().find(|row| status_id(row) == id))
         .or_else(|| started_row(run, id))
-        .is_some_and(super::inbox_review::is_review)
+        .is_some_and(super::inbox_review::merges)
 }
 
 impl CatchUpState {
@@ -401,6 +411,13 @@ impl CatchUpState {
             .iter()
             .find(|(settled, _)| settled == id)
             .map(|(_, how)| how.as_str())
+    }
+
+    /// Whether something was done with `id` here.
+    fn is_done(&self, id: &str) -> bool {
+        self.settled_as(id).is_some()
+            || self.read.iter().any(|(read, _)| read == id)
+            || self.later.iter().chain(&self.kept).any(|kept| kept == id)
     }
 
     /// What is left of it once it closes: the answers still waiting or on their way.
@@ -720,7 +737,7 @@ fn drawn(
     let approved = run
         .read
         .iter()
-        .filter(|(id, _)| started_row(run, id).is_some_and(super::inbox_review::is_review))
+        .filter(|(id, _)| started_row(run, id).is_some_and(super::inbox_review::merges))
         .count();
     let read = run.read.len() - approved;
     let later = run.later.len();
@@ -748,7 +765,7 @@ fn drawn(
             let row = step.ids.first()?;
             Some((row.as_str(), held::typed_for(state, row)?))
         });
-    let (undo, done) = steps::values(steps, typed, past, context.now_millis());
+    let (undo, done) = steps::values(steps, &run.settled, typed, past, context.now_millis());
     let mut out = json!({
         "title": "Catch up",
         "close": close,
@@ -832,9 +849,9 @@ fn drawn(
         (approved, "approved"),
         (read, "seen"),
         (answered + settled("answered"), "answered"),
-        (later + run.kept.len(), "for later"),
+        (later + run.kept.len(), "skipped"),
         (settled("snoozed"), "snoozed"),
-        (settled("dismissed"), "dismissed"),
+        (settled("dismissed"), "discarded"),
     ]);
     // Only an item opened further down can leave some above it when the list ends.
     if !now.left.is_empty() {
@@ -883,7 +900,7 @@ fn drawn(
         "title": if run.part == Part::Finished { "That was everything" } else { "All caught up" },
         "chips": chips,
         "kept": kept_rows,
-        "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
+        "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "What you skipped stays in your Inbox." },
         "back": { "label": "Back to the chat", "command": close },
         // The last answer can still be undone here, so the card waits for that first. One press that took many keeps its Undo as long as it does outside Catch up (CDXC:Inbox 2026-12-26 on `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
         "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
@@ -1077,14 +1094,17 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
     })
 }
 
-/// Approve all on the list's Review header and Clear all on its Finished one, `null` when the bar's own Read already says the
+/// Mark all seen on the list's Review header and Clear all on its Finished one, `null` when the bar's own Read already says the
 /// same (one item left, and it is the one shown).
 fn read_all(now: &Now, section: &str, items: &[&Value]) -> Value {
     if now.statuses_left.is_empty() || (items.len() == 1 && items[0]["state"] == "current") {
         return Value::Null;
     }
     let (label, hint) = if section == super::inbox_review::REVIEW.0 {
-        ("Approve all", super::inbox_hints::REVIEW_APPROVE)
+        (
+            super::inbox_review::MARK_ALL_SEEN,
+            super::inbox_hints::REVIEW_SEEN,
+        )
     } else {
         ("Clear all", super::inbox_hints::FINISHED_CLEAR)
     };
@@ -1255,7 +1275,7 @@ fn read_statuses(state: &mut ChatState, ids: Vec<String>) -> Vec<Effect> {
     effects
 }
 
-/// Approves items of Review, all in one message to the agent (`inbox_review`). Returns the
+/// Merges items of Review, all in one message to the agent (`inbox_review`). Returns the
 /// approval's id with the calls.
 fn approve_statuses(
     state: &mut ChatState,
@@ -1287,7 +1307,7 @@ fn approve_statuses(
     (effects, approval)
 }
 
-/// Whether a Seen, Approve or Later was pressed on another card than the one the run is at now. A
+/// Whether a Seen, Merge or Later was pressed on another card than the one the run is at now. A
 /// second quick press would otherwise approve the next item unread. One that names no card
 /// (a renderer of before 2026-12-26) is for the card on screen.
 fn names_another(state: &ChatState, context: &ChatContext, key: &str) -> bool {
@@ -1296,7 +1316,7 @@ fn names_another(state: &ChatState, context: &ChatContext, key: &str) -> bool {
     !key.is_empty() && now(run, &rows, &statuses, &retired_ids(state)).current != Some(key)
 }
 
-/// `inboxCatchUp {op}`: `start`, `read {key}` (Approve on an item of Review), `readAll {section}` (every
+/// `inboxCatchUp {op}`: `start`, `read {key}` (Merge on an item of Review that waits for it), `readAll {section}` (every
 /// item of that section left), `later {key}`, `undo`,
 /// `top` (Start from the top), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
 /// {key, how, command}` (Snooze or Dismiss), `pass {key, how}` (Next on an item that left the Inbox
@@ -1452,17 +1472,20 @@ pub fn handle(
                 let run = &mut state.extras.panels.inbox_catch_up;
                 run.later.push(id.clone());
                 run.kept_rows.extend(kept);
-                let step = Step::new(Took::Later, vec![id], "Kept for later", &title);
+                let step = Step::new(Took::Later, vec![id], "Skipped", &title);
                 steps::note(state, context, step.from(on.clone()));
             } else {
                 // A section's own button clears that section only.
-                let approve = match field("section").as_str() {
+                let review = match field("section").as_str() {
                     "" => is_review(run, &statuses, &id),
                     section => section == super::inbox_review::REVIEW.0,
                 };
+                // Only its own Merge is a yes, never a press on the whole section.
+                let approve = op == "read" && merges(run, &statuses, &id);
                 let ids: Vec<String> = if op == "readAll" {
                     left.into_iter()
-                        .filter(|id| is_review(run, &statuses, id) == approve)
+                        .filter(|id| is_review(run, &statuses, id) == review)
+                        .filter(|id| !merges(run, &statuses, id))
                         .collect()
                 } else {
                     vec![id]
@@ -1586,7 +1609,7 @@ pub fn handle(
                 run.kept_rows.push(json!({ "id": key, "kind": "ask", "askKind": row["kind"], "title": row["title"], "at": row["at"], "age": row["age"] }));
                 run.stand_at(&key);
                 let title = text(&row, "title");
-                let step = Step::new(Took::AskLater, vec![key.clone()], "Kept for later", title);
+                let step = Step::new(Took::AskLater, vec![key.clone()], "Skipped", title);
                 steps::note(state, context, step.from(Some(key)));
             }
         }

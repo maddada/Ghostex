@@ -6,6 +6,7 @@ use std::{
 };
 
 pub mod agent_homes;
+pub mod agents_folder;
 pub mod antigravity_plugins;
 pub mod chat_link;
 pub mod codex_workers;
@@ -42,7 +43,8 @@ pub mod windows_tray_pause;
 
 pub use home_env::{
     appdata_dir_for_home, env_dir_for_home, env_dir_for_home_expanding_tilde,
-    env_dir_for_home_expanding_tilde_or_relative, local_appdata_dir_for_home, xdg_dir_for_home,
+    env_dir_for_home_expanding_tilde_or_relative, is_within, local_appdata_dir_for_home, same_path,
+    xdg_dir_for_home,
 };
 
 #[cfg(test)]
@@ -250,12 +252,6 @@ impl GhostexPaths {
     /// (`migrate_sidebar_rail_autopilot_once` in the desktop app).
     pub fn sidebar_rail_autopilot_marker_file(&self) -> PathBuf {
         self.state_dir.join("sidebar-rail-autopilot-pinned")
-    }
-
-    /// Written once GBots has been pinned on the rail's saved pins
-    /// (`migrate_sidebar_rail_gbots_once` in the desktop app).
-    pub fn sidebar_rail_gbots_marker_file(&self) -> PathBuf {
-        self.state_dir.join("sidebar-rail-gbots-pinned")
     }
 
     /// Written once Devices has come off the saved rail pins

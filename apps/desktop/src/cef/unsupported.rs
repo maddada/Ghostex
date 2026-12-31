@@ -21,6 +21,27 @@ pub fn context_initialized() -> bool {
     false
 }
 
+pub fn gpu_pages_paused() -> bool {
+    false
+}
+
+pub fn gpu_process_starts() -> u32 {
+    0
+}
+
+pub fn paused_at_gpu_starts() -> u32 {
+    0
+}
+
+pub fn pause_gpu_pages() {}
+
+pub fn watch_for_repeated_losses(
+    _cx: &mut gpui::App,
+    _on_repeated: fn(&mut gpui::App),
+    _on_later_loss: fn(&mut gpui::App),
+) {
+}
+
 pub fn runtime_start_error() -> Option<String> {
     None
 }
@@ -405,11 +426,15 @@ impl CefBrowser {
         None
     }
 
+    pub fn page_kept_awake_since(&self, _since: std::time::Instant) -> Option<bool> {
+        None
+    }
+
     pub fn ask_about_swipe(&self) -> Option<PageSwipe> {
         None
     }
 
-    pub fn end_swipe(&self) {}
+    pub fn end_swipe(&self, _coasting: bool) {}
 
     pub fn load_url(&self, _url: &str) {}
 

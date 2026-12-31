@@ -609,7 +609,8 @@ pub(super) async fn route_agents_http(
         | "/api/transitionSession"
         | "/api/sleepSession"
         | "/api/wakeSession"
-        | "/api/killSession" => {
+        | "/api/killSession"
+        | "/api/closeSessions" => {
             // A chat on Skip permissions starts its own new terminal with a command; everyone else
             // goes on into the refusal below.
             if crate::agents::own_terminal::lets_through(
@@ -631,7 +632,7 @@ pub(super) async fn route_agents_http(
             if matches!(
                 endpoint.path.as_str(),
                 "/api/startSessionProvider" | "/api/wakeSession" | "/api/attachSessionMetadata"
-            ) && !caller.is_user_device()
+            ) && !caller.may_raise_level()
             {
                 if let Ok(params) = read_domain_rpc_params(&body_json) {
                     let has_startup_text = params
@@ -639,13 +640,26 @@ pub(super) async fn route_agents_http(
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty());
                     if has_startup_text {
+                        let message =
+                            crate::connected_computers::user_acted::start_refusal(&caller);
+                        if message.is_some() && endpoint.path == "/api/startSessionProvider" {
+                            let (state, caller) = (state.clone(), caller.clone());
+                            let removed = crate::server::blocking_section(move || {
+                                crate::server::remove_unstarted_terminal(&state, &caller, &params)
+                            });
+                            if let Err(error) = removed.await {
+                                eprintln!("take back a refused terminal failed: {}", error.message);
+                            }
+                        }
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,
                             DomainStateError {
                                 code: "forbidden",
-                                message: "Only your own devices can pass a custom startup command."
-                                    .to_string(),
+                                message: message.unwrap_or_else(|| {
+                                    "Only your own devices can pass a custom startup command."
+                                        .to_string()
+                                }),
                             },
                         ));
                     }
@@ -672,7 +686,7 @@ pub(super) async fn route_agents_http(
             }
             if matches!(
                 endpoint.path.as_str(),
-                "/api/killSession" | "/api/transitionSession"
+                "/api/killSession" | "/api/transitionSession" | "/api/closeSessions"
             ) {
                 if let crate::security::Principal::Session {
                     project_id,

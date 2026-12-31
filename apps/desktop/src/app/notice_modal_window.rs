@@ -82,7 +82,7 @@ impl GhostexGpuiApp {
                 // Owned by the main window, never by the modal that was active (CDXC:AppModal
                 // 2026-10-06 in native_app_modal_lifecycle.rs).
                 #[cfg(target_os = "windows")]
-                crate::app::window::own_gpui_popup_window(window, main_window_native_view);
+                crate::app::window::own_gpui_dialog_window(window, main_window_native_view, cx);
                 let view =
                     cx.new(|cx| GpuiNoticeModalWindow::new(palette, host, items, window, cx));
                 *view_out.borrow_mut() = Some(view.clone());

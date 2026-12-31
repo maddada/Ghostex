@@ -89,6 +89,8 @@ pub struct QuestionsState {
     /// The approval answer on its way, which keeps its card drawn dimmed until the prompt is gone
     /// (`crate::questions::pending_approval`).
     pub pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
+    /// The request whose card shows the Skip permissions notice (`crate::questions::approval_why`).
+    pub stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     /// The "Approved" / "Denied" row an answered approval left in the dock, until
     /// `settled_until` (`extras::dock_approvals`).
     pub settled_approval: Option<serde_json::Value>,
@@ -281,6 +283,9 @@ pub struct AsyncQuestionsState {
     pub load_started: bool,
     /// The send or skip in flight.
     pub submit: Option<AsyncSubmit>,
+    /// The question keys the user typed an answer to in this view, or whose answer was refused
+    /// here (`crate::questions::past_questions::give_back`).
+    pub answering_here: Vec<String>,
 }
 
 impl Default for AsyncQuestionsState {
@@ -300,6 +305,7 @@ impl Default for AsyncQuestionsState {
             pending_reads: 0,
             load_started: false,
             submit: None,
+            answering_here: Vec::new(),
         }
     }
 }

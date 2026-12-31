@@ -53,6 +53,7 @@ mod publish;
 mod question_numbers;
 mod questions;
 mod retire;
+pub(crate) mod saves;
 mod scroll;
 mod search_text;
 mod section_numbers;
@@ -106,8 +107,8 @@ pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub use exported::EXPORT_VISUAL_PAGE_ENDPOINT;
 pub(crate) use exported::{
-    download as download_exported_page, handle_export_http as handle_export_visual_page_http,
-    is_export_route,
+    download as download_exported_page, exported_page,
+    handle_export_http as handle_export_visual_page_http, is_export_route,
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
@@ -165,13 +166,16 @@ pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
     retire_pages, retired_page_ids, take_back_retired_pages,
 };
+pub(crate) use saves::save_from_page;
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use search_text::{
     page_files, page_record, page_words, PageFiles, PageRecord, PageWords,
 };
 pub(crate) use section_numbers::{section_numbers, SectionNumber};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
-pub(crate) use shared::{online_page, shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use shared::{
+    online_page, shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY, SHARED_PAGE_SANDBOX,
+};
 pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,
@@ -201,6 +205,7 @@ pub(crate) use take_back::{
     handle_http as handle_take_back_visual_page_answers_http, taken_back_pages,
     TAKE_BACK_ENDPOINT as TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
+pub(crate) use thumbnail::stored_picture;
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,
@@ -209,13 +214,14 @@ pub(crate) use thumbnail::{
 #[cfg(test)]
 pub(crate) use user_actions::resolve_page_target;
 pub(crate) use user_actions::{
-    active_change_request_titles_for_coordinator, clear_stale_change_requests_for_session,
-    handle_request_changes_http, handle_undo_withdraw_http, handle_withdraw_http,
-    hydrate_page_resource_entry, is_request_changes_route, resume_pending_withdrawals,
+    active_change_request_titles_for_coordinator, handle_request_changes_http,
+    handle_undo_withdraw_http, handle_withdraw_http, hydrate_page_resource_entry,
+    is_request_changes_route, resume_pending_withdrawals, return_forgotten_change_requests,
     strip_page_action_envelopes, submit_request_changes_http, REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT,
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub(crate) use videos::film_picture;
 pub use videos::inside::MAX_FILM_BYTES;
 pub(crate) use videos::{
     carry_videos, check_page_video, check_shared_video, is_video_check_route, is_video_route,

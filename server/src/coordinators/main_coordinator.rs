@@ -86,13 +86,15 @@ fn pick_time(after: Option<&str>) -> String {
 }
 
 /// A coordinator that can carry the label: its session is still there and not closed, and it is
-/// neither Chief of Staff nor a GBot's chat.
+/// neither Chief of Staff nor a GBot's chat, nor one the user deleted, which no list shows.
 fn can_be_main(
     record: &CoordinatorRecord,
     repository: &DomainRepository<'_>,
     chief: Option<&SessionKey>,
 ) -> bool {
-    if chief == Some(&record.key()) {
+    if chief == Some(&record.key())
+        || crate::session_delete::is_deleted(&record.project_id, &record.session_id)
+    {
         return false;
     }
     let Ok(Some(session)) = repository.get_shared_session(&record.project_id, &record.session_id)
@@ -231,6 +233,12 @@ pub fn successor_after_close(
         return None;
     }
     main_coordinator_of(db, repository, &closed.0).filter(|successor| successor != closed)
+}
+
+/// Whether the kept answer (`mains`) names `key`: one read, for a caller that runs after a row
+/// was built, which keeps it current.
+pub(crate) fn is_stored_main(db: &Connection, key: &SessionKey) -> bool {
+    stored(db, &key.0).as_deref() == Some(key.1.as_str())
 }
 
 /// Whether a presentation session is its project's main coordinator, for `isMainCoordinator`.

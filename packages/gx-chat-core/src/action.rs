@@ -103,6 +103,8 @@ action_kinds! {
     InboxStatuses => "inboxStatuses",
     InboxReview => "inboxReview",
     InboxPings => "inboxPings",
+    // Search in the Inbox opened or closed, `{open}` (extras/inbox_search.rs).
+    InboxSearch => "inboxSearch",
     InboxCatchUp => "inboxCatchUp",
     // An answer given in the Inbox of every project (extras/inbox_catch_up/elsewhere.rs).
     InboxAnswer => "inboxAnswer",
@@ -284,6 +286,8 @@ action_kinds! {
     AsyncQuestionSend => "asyncQuestionSend",
     AsyncQuestionSkip => "asyncQuestionSkip",
     DismissNotice => "dismissNotice",
+    // An approval card's "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
+    StopAsking => "stopAsking",
     SignInCode => "signInCode",
     NoticePrimary => "noticePrimary",
     NoticeSecondary => "noticeSecondary",

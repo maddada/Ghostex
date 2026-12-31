@@ -432,7 +432,7 @@ impl GhostexGpuiApp {
             let leaves = free && key == "escape" && !keys.modified();
             return leaves && self.islands_leave_inbox(cx);
         }
-        // An empty pane has its cards for the arrows, Enter and Delete.
+        // An empty pane has its cards for the arrows, Enter, Delete and their own keys.
         if free
             && !overview
             && !keys.modified()

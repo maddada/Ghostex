@@ -152,6 +152,32 @@ impl Move {
         line.push(self.id.clone());
         line
     }
+
+    /// It is a coordinator's worker that moves (crew.rs), not the coordinator.
+    pub(super) fn is_worker(&self) -> bool {
+        self.counts[WORKER] == json!(true)
+    }
+
+    /// What moves, for the user.
+    pub(super) fn called(&self) -> &'static str {
+        match self.is_worker() {
+            true => "worker",
+            false => "coordinator",
+        }
+    }
+}
+
+/// The mark in `countsJson` of a worker's move, there from its first write.
+pub(super) const WORKER: &str = "worker";
+
+/// Says that the move `move_id`, just begun, is a worker's, and what it was stopped in.
+pub(super) fn is_a_workers(db: &Step<'_>, move_id: &str, counts: &Value) -> Result<()> {
+    db.execute(
+        "UPDATE coordinator_moves SET countsJson = ?2 WHERE moveId = ?1 AND state = 'packed'",
+        params![move_id, counts.to_string()],
+    )
+    .map_err(internal)?;
+    Ok(())
 }
 
 const COLUMNS: &str = "moveId, side, state, projectId, sessionId, otherJson, keyText, keyHash, \
@@ -249,8 +275,10 @@ pub(crate) fn open_moves(db: &Connection) -> Result<Vec<Move>> {
 pub(super) fn arrived(db: &Connection) -> Result<Vec<Move>> {
     let mut statement = db
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM coordinator_moves WHERE side = 'new' \
-             AND state IN ('opened', 'forced') ORDER BY rowid DESC LIMIT 100"
+            "SELECT {COLUMNS} FROM coordinator_moves AS moves WHERE side = 'new' \
+             AND state IN ('opened', 'forced') AND EXISTS (SELECT 1 FROM coordinators AS led \
+             WHERE led.projectId = moves.projectId AND led.sessionId = moves.sessionId) \
+             ORDER BY moves.rowid DESC LIMIT 100"
         ))
         .map_err(internal)?;
     let rows = statement.query_map([], read).map_err(internal)?;
@@ -418,9 +446,7 @@ pub(super) fn pack(
     );
     match written {
         Ok(_) => known(db, &id),
-        Err(error) if is_unique_constraint_error(&error) => {
-            Err(refuse("This coordinator is already on its way."))
-        }
+        Err(error) if is_unique_constraint_error(&error) => Err(under_way()),
         Err(error) => Err(internal(error)),
     }
 }
@@ -464,6 +490,7 @@ pub(super) fn end(db: &Step<'_>, move_id: &str) -> Result<bool> {
     let row = known(db, move_id)?;
     if ended {
         goes_on(db, &row, &row.line)?;
+        super::crew::note_it_stays(db, &row)?;
     }
     Ok(row.state == State::Ended)
 }
@@ -483,9 +510,10 @@ pub(super) fn end_of_earlier_runs(db: &Step<'_>) -> Result<usize> {
 /// as [`release`].
 pub(super) fn may_release(row: &Move, now_ms: i64) -> Result<()> {
     if row.state != State::Packed || row.is_over(now_ms) {
-        return Err(refuse(
-            "This move is over. The coordinator goes on where it was.",
-        ));
+        return Err(refuse(format!(
+            "This move is over. The {} goes on where it was.",
+            row.called()
+        )));
     }
     Ok(())
 }
@@ -540,13 +568,23 @@ pub(super) fn key_again(row: &Move, to: &Place) -> Option<String> {
         .flatten()
 }
 
+/// The code of a second move of a chat that is on its way: neither a yes nor a no.
+pub(crate) const UNDER_WAY_CODE: &str = "moveUnderWay";
+
+pub(super) fn under_way() -> crate::domain::DomainStateError {
+    crate::domain::DomainStateError {
+        code: UNDER_WAY_CODE,
+        message: "This chat is already on its way.".to_string(),
+    }
+}
+
 /// The code of a hand-over that found something new in the coordinator: it is packed again.
 pub(crate) const CHANGED_CODE: &str = "coordinatorChanged";
 
-fn changed_meanwhile() -> crate::domain::DomainStateError {
+pub(super) fn changed_meanwhile() -> crate::domain::DomainStateError {
     crate::domain::DomainStateError {
         code: CHANGED_CODE,
-        message: "Something changed in this coordinator while it was on its way.".to_string(),
+        message: "Something changed in it while it was on its way.".to_string(),
     }
 }
 
@@ -562,6 +600,7 @@ pub(super) fn take_back(db: &Step<'_>, move_id: &str) -> Result<bool> {
     if taken {
         let row = known(db, move_id)?;
         goes_on(db, &row, &row.line)?;
+        super::crew::note_it_stays(db, &row)?;
     }
     Ok(taken)
 }
@@ -574,6 +613,7 @@ pub(super) fn force(db: &Step<'_>, move_id: &str) -> Result<bool> {
     if forced {
         let row = known(db, move_id)?;
         goes_on(db, &row, &row.and_itself())?;
+        super::crew::note_it_stays(db, &row)?;
     }
     Ok(forced)
 }

@@ -316,6 +316,59 @@ fn answered_since_it_rang(session: &Value) -> Option<bool> {
     (answered_ms >= rang.timestamp_millis()).then_some(goes_on)
 }
 
+/// What a session's row tells of its agent's turn after a card ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TurnAfterCard {
+    Works,
+    Over,
+    /// Finished by its row, which opening a chat that asks makes of it too: what was allowed there
+    /// can still run.
+    Idle,
+    Unknown,
+}
+
+impl TurnAfterCard {
+    pub(super) fn of(session: &Value, state: ThreadState) -> Self {
+        let answered = answered_since_it_rang(session);
+        let says_so = session.pointer("/runtimeSettings/agentActivity/activity")
+            == Some(&Value::from("working"));
+        match state {
+            // By the answer alone.
+            ThreadState::Working if answered == Some(true) && !says_so => Self::Unknown,
+            ThreadState::Working => Self::Works,
+            ThreadState::Finished
+                if crate::acp::session_is_acp(session)
+                    || attention_source(session).as_deref()
+                        == Some(TURN_COMPLETE_ATTENTION_SOURCE)
+                    || answered == Some(false) =>
+            {
+                Self::Over
+            }
+            ThreadState::Finished => Self::Idle,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// As another computer reads it (`turnIsOver`).
+    pub(super) fn is_over(self) -> Option<bool> {
+        match self {
+            Self::Works => Some(false),
+            Self::Over => Some(true),
+            Self::Idle | Self::Unknown => None,
+        }
+    }
+
+    /// By what another computer read; an older Ghostex says only its state.
+    pub(super) fn of_read(read: &Value) -> Self {
+        match read["turnIsOver"].as_bool() {
+            Some(true) => Self::Over,
+            Some(false) => Self::Works,
+            None if read["state"] == ThreadState::Finished.as_str() => Self::Idle,
+            None => Self::Unknown,
+        }
+    }
+}
+
 fn session_has_seen_working(session: &Value) -> bool {
     session
         .pointer("/runtimeSettings/agentActivity/hasSeenWorking")
@@ -973,9 +1026,9 @@ impl ThreadScreenWait {
         let at_limit =
             |notice: &SessionChatTerminalNotice| notice.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT;
         // Only blocking sign-in prompts (`loginExpired`, never informational `empryoSignIn`
-        // banners that stay on screen after resolution) turn into a Needs you wait.
+        // banners or passive removed-account cards on healthy running chats) turn into a wait.
         let is_sign_in = |notice: &SessionChatTerminalNotice| {
-            notice.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+            (notice.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED && !notice.passive_account_removed)
                 || (notice.kind == SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN && notice.blocks_input())
         };
         // A dialog the chat reads off the screen ("Enter plan mode?") or a screen it can only pass

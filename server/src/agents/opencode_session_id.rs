@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 /// CDXC:SessionIdentity 2026-11-05 WHY:
 /// Issue #418: an OpenCode chat could not send until the TUI plugin had created a conversation and
@@ -79,20 +79,67 @@ pub(crate) fn with_opencode_session_id(command: &str, id: &str) -> String {
     format!("{} --session {id}", kept.trim_end())
 }
 
-/// An id in OpenCode's own shape (`ses_`, 12 hex digits of the inverted creation time, 14 base62
-/// characters), so OpenCode lists the conversation in its place among the others: the hex part is
-/// `!(milliseconds * 4096 + counter)`, which makes newer conversations sort first.
-pub(crate) fn new_opencode_session_id() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+/// Per-millisecond 1-based counter matching OpenCode's `Identifier.descending`
+/// (`packages/schema/src/identifier.ts`).
+///
+/// CDXC:SessionIdentity 2026-12-30 WHY:
+/// GitHub #3521: the counter used to start at 0, making the first chat after startup (and every 4096th) encode `fff` in its low 12 hex bits, which OpenCode's gateway rejects on free models with HTTP 429 (`FreeUsageLimitError`). OpenCode's own `Identifier.descending` (`packages/schema/src/identifier.ts`) keeps a per-millisecond counter starting at 1 (1..=0xfff, advancing the encoded millisecond on overflow instead of emitting 0), so Ghostex follows the same rule.
+struct SessionIdClock {
+    last_timestamp: u64,
+    last_time: u64,
+    counter: u64,
+}
+
+impl SessionIdClock {
+    const fn new() -> Self {
+        Self {
+            last_timestamp: 0,
+            last_time: 0,
+            counter: 0,
+        }
+    }
+
+    fn next_encoded(&mut self, timestamp: u64) -> u64 {
+        if timestamp < self.last_timestamp || timestamp > self.last_time {
+            self.last_time = timestamp;
+            self.counter = 0;
+        }
+        self.last_timestamp = timestamp;
+        if self.counter == 0xfff {
+            self.last_time = self.last_time.wrapping_add(1);
+            self.counter = 0;
+        }
+        self.counter += 1;
+
+        let current = self
+            .last_time
+            .wrapping_mul(0x1000)
+            .wrapping_add(self.counter);
+        !current & 0xffff_ffff_ffff
+    }
+}
+
+fn format_opencode_session_id(time: u64) -> String {
     const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let millis = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed) % 0x1000;
-    let time = !(millis.wrapping_mul(0x1000).wrapping_add(counter)) & 0xffff_ffff_ffff;
     let random: String = uuid::Uuid::new_v4().as_bytes()[..14]
         .iter()
         .map(|byte| BASE62[usize::from(*byte) % BASE62.len()] as char)
         .collect();
     format!("ses_{time:012x}{random}")
+}
+
+/// An id in OpenCode's own shape (`ses_`, 12 hex digits of the inverted creation time, 14 base62
+/// characters), so OpenCode lists the conversation in its place among the others: the hex part is
+/// `!(milliseconds * 4096 + counter)` with a 1-based counter, which makes newer conversations sort
+/// first and matches OpenCode's `Identifier.descending`.
+pub(crate) fn new_opencode_session_id() -> String {
+    static CLOCK: Mutex<SessionIdClock> = Mutex::new(SessionIdClock::new());
+    let time = {
+        let mut clock = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let millis = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        clock.next_encoded(millis)
+    };
+    format_opencode_session_id(time)
 }
 
 enum SessionChoice {
@@ -184,3 +231,69 @@ const OPENCODE_SUBCOMMANDS: &[&str] = &[
     "github",
     "agent",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_session_ids_start_at_one_and_stay_ordered() {
+        let millis = 1_767_000_000_000;
+        let mut clock = SessionIdClock::new();
+
+        // First chat after startup starts at counter 1 (`ffe`, never `fff`).
+        let first = format_opencode_session_id(clock.next_encoded(millis));
+        assert_eq!(first.len(), 30);
+        assert!(first.starts_with("ses_"));
+        assert!(crate::session_chat_opencode::safe_id(&first));
+        let first_hex = &first[4..16];
+        assert_eq!(
+            first_hex,
+            format!("{:012x}", !(millis * 0x1000 + 1) & 0xffff_ffff_ffff)
+        );
+        assert!(first_hex.ends_with("ffe"), "{first}");
+
+        // Second chat in the same millisecond increments to counter 2 (`ffd`), unique and newer first.
+        let second = format_opencode_session_id(clock.next_encoded(millis));
+        assert_ne!(second, first);
+        assert!(second < first, "{second} should sort before {first}");
+        assert!(second[4..16].ends_with("ffd"), "{second}");
+
+        // Later millisecond resets counter to 1 (`ffe`) and stays strictly descending.
+        let next_ms = format_opencode_session_id(clock.next_encoded(millis + 1));
+        assert!(next_ms < second, "{next_ms} should sort before {second}");
+        assert!(next_ms[4..16].ends_with("ffe"), "{next_ms}");
+
+        // Overflowing 0xfff in one millisecond advances the encoded millisecond and starts at 1,
+        // never emitting `fff`, and stays unique and ordered when the real clock catches up.
+        let mut overflow_clock = SessionIdClock::new();
+        let mut at_max = String::new();
+        for _ in 0..0xfff {
+            at_max = format_opencode_session_id(overflow_clock.next_encoded(millis));
+        }
+        assert!(at_max[4..16].ends_with("000"), "{at_max}");
+        let rolled = format_opencode_session_id(overflow_clock.next_encoded(millis));
+        assert!(rolled[4..16].ends_with("ffe"), "{rolled}");
+        assert!(rolled < at_max, "{rolled} should sort before {at_max}");
+        let caught_up = format_opencode_session_id(overflow_clock.next_encoded(millis + 1));
+        assert!(caught_up[4..16].ends_with("ffd"), "{caught_up}");
+        assert!(
+            caught_up < rolled,
+            "{caught_up} should sort before {rolled}"
+        );
+
+        // A fresh clock (after restart) also starts at counter 1 (`ffe`).
+        let mut restarted = SessionIdClock::new();
+        let after_restart = format_opencode_session_id(restarted.next_encoded(millis));
+        assert!(after_restart[4..16].ends_with("ffe"), "{after_restart}");
+
+        // Public entry point produces valid non-`fff` ids.
+        let live_one = new_opencode_session_id();
+        let live_two = new_opencode_session_id();
+        assert_eq!(live_one.len(), 30);
+        assert!(live_one.starts_with("ses_"));
+        assert_ne!(live_one, live_two);
+        assert!(!live_one[4..16].ends_with("fff"), "{live_one}");
+        assert!(!live_two[4..16].ends_with("fff"), "{live_two}");
+    }
+}

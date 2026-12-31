@@ -29,9 +29,8 @@ impl GhostexGpuiApp {
             self.gx_store_place_session(&command, cx);
             return;
         }
-        // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
-        if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
-            self.bring_back_native_sidebar_fork(&command["message"], cx);
+        if command["type"] == "command" && command["message"]["type"] == "deleteSession" {
+            self.delete_native_sidebar_chat(&command, cx);
             return;
         }
         self.web_run_sidebar_command(command, cx);

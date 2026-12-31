@@ -1006,7 +1006,7 @@ impl InboxPage {
             return false;
         }
         if bound("catchUpReply", keys) && secret::takes_reply(&row) {
-            self.open_run_reply(&on, InboxWrite::Reply, window, cx);
+            self.press_run_reply(&on, &row, window, cx);
             return true;
         }
         let link = text(&row["link"], "url");
@@ -1062,7 +1062,7 @@ impl InboxPage {
             return true;
         }
         let answers = bar::run_item_answers(row);
-        if (answers.get(place)).is_some_and(|answer| answer["comments"] == true) {
+        if (answers.get(place)).is_some_and(|answer| answer["comment"].is_object()) {
             if !self.too_soon() {
                 self.open_run_reply(&on, InboxWrite::Comment, window, cx);
             }
@@ -1117,6 +1117,8 @@ impl InboxPage {
         }
         let (mark, said) = if answer["approves"] == true {
             (InboxMark::Approved, "Approved".to_string())
+        } else if answer["sees"] == true {
+            (InboxMark::Read, "Seen".to_string())
         } else if answer["queues"] == true {
             (InboxMark::Answered, crate::app::gx_store::queued_in(row))
         } else {
@@ -1169,7 +1171,7 @@ fn answers_question(row: &Value, answer: &Value) -> bool {
     };
     asked
         && text(row, "kind") != "approval"
-        && ["approves", "queues", "opensChat"]
+        && ["approves", "sees", "queues", "opensChat"]
             .iter()
             .all(|own| answer[*own] != true)
 }

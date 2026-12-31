@@ -6,9 +6,15 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
+    let gx_paths = crate::paths::get_gxserver_paths(None);
     let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
     if let Some(ep) = endpoint.as_ref() {
-        super::live_rate_limits::install(ep);
+        let account_id = super::live_rate_limits::resolve_launched_account_id(
+            spec.family,
+            &parsed.profile,
+            &gx_paths.home_dir,
+        );
+        super::live_rate_limits::install(ep, account_id);
         super::options_changed::install(ep, "claude");
     }
     let spool_session_id = endpoint
@@ -19,7 +25,6 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     println!("Ghostex Native Host · {} · Starting...", spec.display_name);
     let _ = std::io::stdout().flush();
 
-    let gx_paths = crate::paths::get_gxserver_paths(None);
     let signal_guard = TerminationSignalGuard::install();
 
     let state = Arc::new(Mutex::new(ClaudeState::new(
@@ -142,6 +147,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
 
     // 3. Main `/api/agentChatChannel` long-poll loop.
     let mut switch_to_cli_requested = false;
+    let mut chat_asks = false;
     let capabilities = json!([
         "acp",
         "send",
@@ -369,7 +375,10 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "pid": std::process::id(),
             "instance": ep.instance,
             "version": 1,
-            "capabilities": capabilities,
+            "capabilities": crate::acp::capabilities_now(
+                &capabilities,
+                Some(&state.lock().unwrap_or_else(|p| p.into_inner()).native_mode),
+            ),
         });
         if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);
@@ -1121,6 +1130,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     );
                     ep.close_channel();
                     switch_to_cli_requested = true;
+                    chat_asks = params.get("chatAsks").and_then(Value::as_bool) == Some(true);
                     break;
                 }
                 other => {
@@ -1155,13 +1165,15 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 s.current_effort.clone(),
             )
         };
+        let mut profile = parsed.profile.clone();
+        profile.chat_asks = chat_asks;
         return exec_interactive_cli(
             spec,
             parsed.cli_command.as_deref(),
             sid.as_deref(),
             approval_level,
             read_only,
-            &parsed.profile,
+            &profile,
             Some(&cwd),
             carry_model.as_deref(),
             carry_effort.as_deref(),

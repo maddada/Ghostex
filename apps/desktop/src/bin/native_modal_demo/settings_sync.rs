@@ -6,7 +6,7 @@
 //! import rows), `autopilot`, `autopilot-supervisor`, `collab`, `security`. Environment: `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL` (`http://127.0.0.1:<port>`)
 //! and `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_TOKEN_FILE` (that server's `auth/token`). Without them
 //! the page shows the service as unreachable. `security` also takes `GHOSTEX_NATIVE_MODAL_DEMO_SECTION`
-//! (a section a link names, `log`) and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` (a Settings search).
+//! (a section a link names, such as `agentChanges`, or `log`) and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` (a Settings search).
 use serde_json::{Value, json};
 
 pub(super) fn owns(state: &str) -> bool {
@@ -39,9 +39,10 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             ("initialSection", "GHOSTEX_NATIVE_MODAL_DEMO_SECTION"),
             ("initialSearchQuery", "GHOSTEX_NATIVE_MODAL_DEMO_QUERY"),
         ] {
-            let value = super::super::env(name);
-            if !value.is_empty() {
-                open[key] = json!(value);
+            // As written: a section's name counts its capitals (`agentChanges`).
+            let value = std::env::var(name).unwrap_or_default();
+            if !value.trim().is_empty() {
+                open[key] = json!(value.trim());
             }
         }
     }

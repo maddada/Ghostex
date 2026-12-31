@@ -132,6 +132,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:LivePages 2026-12-29 DECISION:
     // User, on a place for all Live pages: "yes put it as an icon in the rail"; then, with it built right under Search: "Pls put this one in rail under the 3 dots sub menu". So it is a row of ⋯ for everyone until it is pinned, never pinned by default or on saved pins. A click opens the page in the work area (apps/desktop/src/app/native_live_pages/).
     item("livePages", "Live pages", "General"),
+    // Everything the agents made (apps/desktop/src/app/native_library/): a row of ⋯ until it is
+    // pinned, as Live pages is. Media Gen's button below opens the same page with Media Gen on.
+    item("library", "Library", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
@@ -152,9 +155,6 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // User: "we need to add ghostex docs as one of the default sidebar rail icons". Like Settings it opens a window of its own ("a popup just like settings"), so it never shows as on. Pinned by default and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog). Its place: `RAIL_FOOT_ITEM`, 2026-12-27.
     item("docs", "Docs", "General"),
     item("settings", "Settings", "General"),
-    // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
-    // `pin_gbots_on_saved_rail_pins`); drawn only while GBots are on.
-    item("gbots", "GBots", "Agents"),
     item("hermes", "Hermes bots", "Agents"),
     // Shows only Autopilot's rows in the sidebar (CDXC:Autopilot 2026-12-05 in
     // sidebar_view/chief.rs `split_autopilot_rows`); drawn only while some computer has one.
@@ -200,6 +200,13 @@ const fn place(
     }
 }
 
+/// The list of every GBot, a page of the sidebar.
+///
+/// CDXC:GBots 2026-12-30 DECISION:
+/// User: "this way we can take away gbots from the rail". GBots stand among the projects (sidebar_view/gbots.rs), so the rail has no GBots button: the list opens from All GBots in the sidebar's menu and New GBot is in the menu beside New session (Q4033). Supersedes the button of 2026-12-10 (Q1210).
+pub const GBOTS_PLACE: &str = "gbots";
+pub const GBOTS_PLACE_LABEL: &str = "All GBots";
+
 pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
     place(
         "storage",
@@ -217,11 +224,16 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
         "badges trophies progress what have i done learn ghostex",
     ),
     place(
+        "library",
+        "library",
+        "agents folder files made by agents pictures films sounds documents downloads find a file gallery",
+    ),
+    place(
         "livePages",
         "livePages",
         "visual pages html pages answers questions videos pictures starred browse all",
     ),
-    place("gbots", "gbots", "ghostex bots"),
+    place(GBOTS_PLACE, GBOTS_PLACE, "ghostex bots"),
     place("allAutomations", "allAutomations", ""),
     place("bots", "hermes", ""),
     place("claudeWeb", "claude", ""),
@@ -261,6 +273,9 @@ pub fn rail_item_ready(key: &str) -> bool {
 
 /// Where rail item or panel `key` is now, for the line beside its Open button.
 pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
+    if key == GBOTS_PLACE {
+        return "Also in the sidebar's menu, as All GBots.";
+    }
     let layout = rail_layout(settings);
     if crate::sidebar_rail_off::rail_is_off(settings, key) {
         "Hidden from the rail. Turn it on under Panels & menus."
@@ -281,7 +296,6 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     RAIL_FLOW_ITEM,
     RAIL_ALL_PANES_ITEM,
     "search",
-    "gbots",
     "heyGhostex",
     "allAutomations",
     "remoteScreen",

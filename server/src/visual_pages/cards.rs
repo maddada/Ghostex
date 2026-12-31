@@ -1047,7 +1047,8 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
                 .all(|question| is_sent(record, &question.key))
             && !cards.iter().any(|(_, card)| is_held(record, card))
             && !has_unsent_change(record)
-            && !has_words_beside_the_cards(record, &questions);
+            && !has_words_beside_the_cards(record, &questions)
+            && super::change_send::unsent_words(record).is_none();
         if !last {
             return Some(None);
         }
@@ -1088,7 +1089,7 @@ const WORDS_BACK: &str = "wordsBack";
 /// The failed jobs a later Send made up for, until `drop_failed_words` removed them.
 const WORDS_OVER: &str = "wordsOver";
 /// The Sends of that kind the page took, by the id each try of one press carries.
-const SEND_IDS: &str = "sendIds";
+pub(super) const SEND_IDS: &str = "sendIds";
 const REMEMBERED_SENDS: usize = 20;
 
 pub(super) fn has_sent_words(record: &Value) -> bool {

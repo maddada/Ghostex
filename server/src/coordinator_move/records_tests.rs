@@ -62,6 +62,11 @@ fn a_whole_one(db: &Connection, key: &Key) {
              VALUES (?1, ?2, 'L1', 'A key', 'given', 5)",
             "secret line",
         ),
+        (
+            "INSERT INTO session_inbox_deliveries (projectId, sessionId, deliveryId, place, kind, title, threadRef, atMs) \
+             VALUES (?1, ?2, 'S1', 'finished', 'result', 'It is live', 'P1:G5', 5)",
+            "delivery",
+        ),
     ] {
         db.execute(sql, params![key.0, key.1]).expect(what);
     }
@@ -91,6 +96,14 @@ fn a_whole_one(db: &Connection, key: &Key) {
             json!({ "changes": [] }),
         ),
         (
+            format!("coordinatorStepLines/pending/v1/{}/{}", key.0, key.1),
+            json!({ "rows": [{ "kind": "result", "of": "W1", "title": "The door", "text": "It is green.", "at": 9 }] }),
+        ),
+        (
+            format!("coordinatorStepLines/shown/v1/{}/{}", key.0, key.1),
+            json!({ "lines": [{ "at": 5, "text": "**The wall:** done.", "of": [["W2", 4]] }] }),
+        ),
+        (
             format!("coordinatorUnlinkedPages:{}:{}", key.0, key.1),
             json!([]),
         ),
@@ -107,6 +120,10 @@ fn a_whole_one(db: &Connection, key: &Key) {
         (
             format!("coordinatorLeftOverPoints:{}:{}", key.0, key.1),
             json!([]),
+        ),
+        (
+            format!("coordinatorAllDoneOwed/{}/{}", key.0, key.1),
+            json!({ "owed": true }),
         ),
         (
             "sessionWorkTopics".to_string(),
@@ -148,6 +165,9 @@ fn a_coordinator_is_the_same_on_the_other_computer() {
     }
     for own in &OWN {
         assert!(records.own.contains_key(&own.name()), "{}", own.name());
+    }
+    for own in &ALERTS {
+        assert!(records.alerts.contains_key(&own.name()), "{}", own.name());
     }
     // Nobody silenced it.
     assert_eq!(records.shared.len(), SHARED.len() - 1);
@@ -191,6 +211,46 @@ fn a_coordinator_is_the_same_on_the_other_computer() {
 }
 
 #[test]
+fn a_line_that_waits_is_written_where_its_coordinator_went() {
+    let (old, new) = (database(), database());
+    let (here, there) = (chat("G1"), ("P9".to_string(), "G9".to_string()));
+    let has_it = |db: &Connection, key: &Key| {
+        let lines = own("coordinatorStepLines/shown/v1/", '/').key(key);
+        let lines = metadata(db, &lines).expect("lines").unwrap_or_default();
+        lines.contains("**The door:** It is green.")
+    };
+    a_whole_one(&old, &here);
+    old.execute(
+        "INSERT INTO coordinator_moves (moveId, side, state, projectId, sessionId, createdAt, \
+         updatedAt) VALUES ('M1', 'old', 'packed', ?1, ?2, '', '')",
+        params![here.0, here.1],
+    )
+    .expect("a move");
+
+    // On its way it stays as it was packed, or the old computer wouldn't let it go.
+    let packed = Records::read(&old, &here).expect("read");
+    coordinators::write_due_lines(&old);
+    assert_eq!(Records::read(&old, &here).expect("read"), packed);
+
+    coordinators::insert_coordinator(&new, &there.0, &there.1, "", "").expect("row");
+    packed.write(&new, &there).expect("written");
+    coordinators::write_due_lines(&new);
+    assert!(
+        has_it(&new, &there),
+        "it waited for a chat that isn't there"
+    );
+    let waiting = own("coordinatorStepLines/pending/v1/", '/').key(&there);
+    assert_eq!(metadata(&new, &waiting).expect("waiting"), None);
+
+    // Taken back, it goes on here.
+    assert!(!has_it(&old, &here));
+    old.execute("UPDATE coordinator_moves SET state = 'takenBack'", [])
+        .expect("taken back");
+    coordinators::write_due_lines(&old);
+    assert!(has_it(&old, &here));
+}
+
+#[test]
 fn every_table_that_names_a_coordinator_goes_along_or_says_why_not() {
     let db = database();
     let mut statement = db
@@ -231,6 +291,11 @@ fn a_clock_is_no_change_and_a_new_note_is_one() {
     .expect("seen");
     db.execute("UPDATE coordinators SET updatedAt = 'now'", [])
         .expect("touched");
+    db.execute(
+        "DELETE FROM metadata WHERE key LIKE 'coordinatorAllDoneOwed/%'",
+        [],
+    )
+    .expect("said");
     assert_eq!(sealed(&Records::read(&db, &key).expect("read")), before);
     coordinators::record_coordinator_digest(&db, &key, "One more");
     assert_ne!(sealed(&Records::read(&db, &key).expect("read")), before);
@@ -260,12 +325,40 @@ fn workers_are_named_with_their_computer() {
         records.rows["coordinator_coming_pages"][0]["builderServerId"],
         "S1"
     );
+    let sender = |records: &Records| {
+        records.rows["session_inbox_deliveries"][0]["threadRef"]
+            .as_str()
+            .map(str::to_string)
+    };
+    assert_eq!(sender(&records).as_deref(), Some("S1:P1:G5"));
     // And back again.
     records.name_computers("S2", "S1");
+    assert_eq!(sender(&records).as_deref(), Some("P1:G5"));
     assert_eq!(
         records.rows["coordinator_coming_pages"][0]["builderServerId"],
         Value::Null
     );
+}
+
+#[test]
+fn a_worker_that_followed_is_named_here_where_it_wrote_to_the_inbox() {
+    let (old, new) = (database(), database());
+    let (here, there) = (chat("G1"), ("P9".to_string(), "G9".to_string()));
+    a_whole_one(&old, &here);
+    let mut records = Records::read(&old, &here).expect("read");
+    records.name_computers("S1", "S2");
+    coordinators::insert_coordinator(&new, &there.0, &there.1, "", "").expect("row");
+    records.write(&new, &there).expect("written");
+    let sender = || {
+        Records::read(&new, &there).expect("read").rows["session_inbox_deliveries"][0]["threadRef"]
+            .clone()
+    };
+    let worker = |id: &str| ("S1".to_string(), "P1".to_string(), id.to_string());
+    let its_chat = ("P9".to_string(), "G10".to_string());
+    name_worker(&new, &there, &worker("G6"), &its_chat).expect("another one");
+    assert_eq!(sender(), "S1:P1:G5");
+    name_worker(&new, &there, &worker("G5"), &its_chat).expect("named");
+    assert_eq!(sender(), "P9:G10");
 }
 
 #[test]
@@ -302,6 +395,34 @@ fn a_pack_writes_only_what_a_coordinator_has() {
             refused.message
         );
     }
+}
+
+/// A pack from a Ghostex that keeps no such notes, and one with a note not known here: both come
+/// in, and only what is known is written.
+#[test]
+fn a_note_about_an_alert_never_stops_a_move() {
+    let db = database();
+    let key = chat("G1");
+    a_whole_one(&db, &key);
+    let mut sent = json!(Records::read(&db, &key).expect("read"));
+    sent["alerts"] = json!({ "coordinatorNotKnownHere/{}": "{}" });
+    let mut without = sent.clone();
+    without.as_object_mut().expect("records").remove("alerts");
+    for (to, records) in [("G8", sent), ("G9", without)] {
+        let records: Records = serde_json::from_value(records).expect("records");
+        records.write(&db, &chat(to)).expect("written");
+        let there = Records::read(&db, &chat(to)).expect("read");
+        assert!(there.alerts.is_empty());
+        assert_eq!(there.own.len(), OWN.len());
+    }
+    let unknown: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM metadata WHERE key LIKE 'coordinatorNotKnownHere%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(unknown, 0);
 }
 
 #[test]
@@ -406,6 +527,7 @@ fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
     assert!(found.contains("coordinatorDrift"), "{found:?}");
     let known: Vec<&str> = OWN
         .iter()
+        .chain(&ALERTS)
         .map(|own| own.before)
         .chain(OWN_LEFT.iter().chain(&OTHERS).map(|(row, _)| *row))
         .map(|row| row.trim_end_matches([':', '/']))

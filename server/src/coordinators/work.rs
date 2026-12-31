@@ -457,6 +457,12 @@ impl WorkAsk {
         self.settled_at.is_none()
     }
 
+    /// Whether the coordinator's own `item ask` rang when it was asked: one that names a question
+    /// its chat or a page asked rings there, and a thread's rings from that thread.
+    pub(crate) fn rings_when_asked(&self) -> bool {
+        self.from_thread.is_none() && self.chat_question != Some(true)
+    }
+
     /// The whole answer as an agent reads it: what was picked, then the note beside it.
     pub fn answer_words(&self) -> String {
         answer_with_note(&self.answered, &self.answer_note)
@@ -1122,7 +1128,7 @@ pub(crate) fn write_work_item_row(
         ],
     )
     .map_err(sql_error)?;
-    Ok(())
+    crate::inbox_deliveries::note_asks(db, (&key.0, &key.1), item).map_err(sql_error)
 }
 
 /// Inserts a brand-new work item row (`INSERT`, never `ON CONFLICT DO UPDATE`).
@@ -1172,7 +1178,10 @@ fn try_insert_work_item_row(
             item.parent_number,
         ],
     ) {
-        Ok(_) => Ok(true),
+        Ok(_) => {
+            crate::inbox_deliveries::note_asks(db, (&key.0, &key.1), item).map_err(sql_error)?;
+            Ok(true)
+        }
         Err(error) if is_unique_constraint_error(&error) => Ok(false),
         Err(error) => Err(sql_error(error)),
     }
@@ -1249,6 +1258,7 @@ pub(crate) fn write_work_item(
     item: &WorkItem,
 ) -> Result<(), DomainStateError> {
     write_work_item_row(db, key, item)?;
+    super::step_lines::note_item(db, key, item);
     if db.is_autocommit() {
         after_work_item_written(db, key, item);
     }

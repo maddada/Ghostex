@@ -274,7 +274,11 @@ fn natural_width(
                 let words = text_width(super::render::PUT_IN_CHAT) * 12.0 / m.text * 1.08;
                 return words + PICK_SEND_SIDES;
             }
-            let label = text_width(row["label"].as_str().unwrap_or_default());
+            let mut label = text_width(row["label"].as_str().unwrap_or_default());
+            // Its question takes the label's place (`confirm_in_place`).
+            if row["confirm"] == true {
+                label = label.max(text_width(ghostex_gx_core::confirm_in_place::question(row)));
+            }
             let description = row["description"].as_str().map(text_width).unwrap_or(0.0);
             let icon = if row["icon"].is_string() || row["iconPath"].is_string() {
                 m.icon + m.row_gap

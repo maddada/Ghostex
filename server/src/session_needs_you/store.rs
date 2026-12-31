@@ -54,11 +54,17 @@ pub(crate) fn command_refusal(command: &str) -> Option<String> {
 /// `detail` within what a to-do holds, its cut marked with "…": only for a question Ghostex files
 /// out of an agent's own question tool, where a refusal would keep it from the user.
 pub(crate) fn shortened_detail(detail: &str) -> String {
+    shortened_detail_beside(detail, 0)
+}
+
+/// [`shortened_detail`] with room for `beside` more characters.
+pub(super) fn shortened_detail_beside(detail: &str, beside: usize) -> String {
+    let most = MAX_DETAIL_CHARS.saturating_sub(beside).max(1);
     let detail = detail.trim();
-    if detail.chars().count() <= MAX_DETAIL_CHARS {
+    if detail.chars().count() <= most {
         return detail.to_string();
     }
-    let kept: String = detail.chars().take(MAX_DETAIL_CHARS - 1).collect();
+    let kept: String = detail.chars().take(most - 1).collect();
     format!("{}\u{2026}", kept.trim_end())
 }
 
@@ -105,9 +111,17 @@ pub(crate) struct NeedsYouItem {
     /// The agent stops until it is answered (`--holds`). Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) holds: bool,
+    /// Autopilot handed this question over (server/src/server/autopilot_ask.rs): no agent settles or
+    /// snoozes it, and it stays marked when it moves to another chat. Additive: older clients ignore
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_autopilot: bool,
     /// Optional verified desktop window (`ghostex needs-you add --window <id or app>`). Additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
+    /// Ghostex's own question whether to merge (merge_asks.rs). Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) merge: Option<super::merge_asks::Ask>,
 }
 
 /// The stored `kind` of a to-do that only reminds the user of something they were already asked. On the wire, a to-do or work ask that is only a reminder (this kind,
@@ -177,9 +191,15 @@ pub(crate) struct SettledItem {
     pub(crate) asked_at: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) holds: bool,
+    /// Preserved from the open item ([`NeedsYouItem::from_autopilot`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_autopilot: bool,
     /// Preserved from the open item so Undo / Restore keeps a waiting-window to-do's window tie.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
+    /// As on the open item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) merge: Option<super::merge_asks::Ask>,
 }
 
 /// A to-do style status (`ghostex needs-you status`): a short report that asks nothing, shown under
@@ -259,9 +279,16 @@ pub(crate) struct StatusNote {
     pub(crate) review: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) review_why: String,
-    /// It links a pull request that is ready, so approving it merges (review.rs `settle_why`).
+    /// It links a pull request that is ready and that the user may merge, so they are asked to
+    /// (review.rs `settle_why`, merge_asks.rs).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) awaits_merge: bool,
+    /// They were asked before, so asking again makes no sound.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) merge_asked: bool,
+    /// The agent said it is only to look at (`--look-only`): never asked to merge. Additive.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) look_only: bool,
     /// The user said there is nothing to check, so it stays under Finished.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) review_cleared: bool,
@@ -385,7 +412,7 @@ const SEEN_STATUSES_KEEP: usize = 20;
 const MAX_STATUS_DETAIL_CHARS: usize = 4_000;
 
 /// When `at` was, and never for what is no time.
-fn at_ms(at: &str) -> i64 {
+pub(super) fn at_ms(at: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(at).map_or(i64::MIN, |at| at.timestamp_millis())
 }
 
@@ -636,7 +663,9 @@ impl NeedsYouRecord {
             answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
             holds: item.holds,
+            from_autopilot: item.from_autopilot,
             screen_target: item.screen_target.clone(),
+            merge: item.merge.clone(),
         });
         let keep = kept(
             self.settled.iter().rev().map(|item| at_ms(&item.at)),
@@ -644,6 +673,30 @@ impl NeedsYouRecord {
         );
         self.settled.drain(..self.settled.len() - keep);
         Some(item)
+    }
+
+    pub(super) fn status_mut(&mut self, id: &str) -> Option<&mut StatusNote> {
+        (self.statuses.iter_mut()).find(|note| note.id.eq_ignore_ascii_case(id))
+    }
+
+    /// What the open to-do `tag` asks to merge, `None` for any other to-do.
+    pub(super) fn merge_of(&self, tag: &str) -> Option<&super::merge_asks::Ask> {
+        (self
+            .open
+            .iter()
+            .find(|item| item.tag.eq_ignore_ascii_case(tag)))?
+        .merge
+        .as_ref()
+    }
+
+    /// Whether a merge question stands in for the status, open or, once the user is done with both,
+    /// answered (merge_asks.rs).
+    pub(super) fn is_asked(&self, note: &StatusNote) -> bool {
+        let open = self.open.iter().filter_map(|item| item.merge.as_ref());
+        let settled = (self.settled.iter())
+            .filter(|_| !note.seen_at.is_empty())
+            .filter_map(|item| item.merge.as_ref());
+        open.chain(settled).any(|ask| ask.status == note.id)
     }
 
     /// Snoozes an open to-do until `until` (RFC3339), or clears its snooze when `None`.
@@ -657,6 +710,14 @@ impl NeedsYouRecord {
         };
         item.snoozed_until = until;
         true
+    }
+
+    /// Whether Autopilot handed over the question `tag`, open or settled.
+    pub(crate) fn is_from_autopilot(&self, tag: &str) -> bool {
+        (self.open.iter())
+            .map(|item| (&item.tag, item.from_autopilot))
+            .chain((self.settled.iter()).map(|item| (&item.tag, item.from_autopilot)))
+            .any(|(known, from_autopilot)| from_autopilot && known.eq_ignore_ascii_case(tag))
     }
 
     /// Restores a settled to-do back into `open`: a dismissed one (Clear Inbox's Undo, Q4685 A) and,
@@ -695,7 +756,9 @@ impl NeedsYouRecord {
             snoozed_until: None,
             kind: String::new(),
             holds: settled.holds,
+            from_autopilot: settled.from_autopilot,
             screen_target: settled.screen_target,
+            merge: settled.merge,
         });
         true
     }
@@ -986,7 +1049,9 @@ pub(crate) fn add(
         snoozed_until: None,
         kind: String::new(),
         holds: new.holds,
+        from_autopilot: false,
         screen_target: new.screen_target,
+        merge: None,
     };
     record.open.push(item.clone());
     Ok(item)
@@ -1010,14 +1075,17 @@ pub(crate) fn write(
 ) -> Result<bool, DomainStateError> {
     let save = |db: &rusqlite::Connection, record: &NeedsYouRecord| {
         let value = serde_json::to_string(record).unwrap_or_else(|_| "{}".to_string());
-        db.execute(
+        let changed = db.execute(
             &format!(
                 "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{RUNTIME_KEY}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
             ),
             rusqlite::params![project_id, session_id, value],
         )
         .map(|changed| changed > 0)
-        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        crate::inbox_deliveries::note_statuses(db, (project_id, session_id), &record.statuses)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        Ok::<bool, DomainStateError>(changed)
     };
     crate::session_chat_queue::with_write_tx(db, |db| {
         let kept = super::suggestion_queue::with_entries(db, (project_id, session_id), record)?;
@@ -1037,6 +1105,9 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
 
 /// Whether the session has a to-do or a to-do style status the Inbox may list.
 pub(crate) fn has_any(session: &Value) -> bool {
+    if crate::autopilot::never_asks(session) {
+        return false;
+    }
     let record = NeedsYouRecord::of(session);
     !record.open.is_empty()
         || (record.statuses.iter()).any(|note| note.seen_at.is_empty() && !note.is_held())
@@ -1047,8 +1118,18 @@ pub(crate) fn open_count(session: &Value) -> usize {
     waiting_items(session).len()
 }
 
+/// The tags of a stored session's open to-dos, snoozed ones too.
+pub(crate) fn open_tags(session: &Value) -> Vec<String> {
+    (NeedsYouRecord::of(session).open.into_iter())
+        .map(|item| item.tag)
+        .collect()
+}
+
 /// The to-dos [`open_count`] counts, in the order they were asked.
 pub(crate) fn waiting_items(session: &Value) -> Vec<&Value> {
+    if crate::autopilot::never_asks(session) {
+        return Vec::new();
+    }
     // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too
     // (gx-chat-core extras/inbox_pings.rs, where the decision lives).
     let read: Vec<String> = crate::session_chat_open_questions::read_ping_keys(session)
@@ -1123,6 +1204,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.opens_chat.is_empty() {
                 value["opensChat"] = json!(item.opens_chat);
             }
+            if let Some(ask) = &item.merge {
+                value["merges"] = json!(ask.pull_requests);
+                value["thread"] = json!(ask.thread);
+                value["threadRef"] = json!(ask.thread_ref);
+            }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {
                     value["snoozedUntil"] = json!(until);
@@ -1159,12 +1245,16 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.answer_details.is_empty() {
                 value["answerDetails"] = json!(item.answer_details);
             }
+            // Recent offers no Mark as unread for it.
+            if super::merge_asks::stays_done(item) {
+                value["staysDone"] = json!(true);
+            }
             value
         }).collect::<Vec<_>>(),
         // To-do style statuses (`StatusNote`), unseen and recently seen: the Inbox's Statuses
         // section and Recent (gx-chat-core extras/inbox_statuses.rs). A key of its own, so an
         // older client, which reads `items` only, never shows one as an ask.
-        "statuses": record.statuses.iter().filter(|note| !note.is_held()).map(|note| {
+        "statuses": record.statuses.iter().filter(|note| !note.is_held() && !record.is_asked(note)).map(|note| {
             let mut value = json!({
                 "id": note.id,
                 "title": note.title,

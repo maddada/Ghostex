@@ -69,8 +69,11 @@ impl GhostexGpuiApp {
         self.gx_store.flow_lanes.places.get(session)
     }
 
-    /// What the Space of `lane` holds; `None` for a lane outside every Space.
+    /// What the Space of `lane` holds; `None` for a lane outside every Space, and for a GBot's.
     pub(crate) fn gx_store_flow_holds_of(&self, lane: &str) -> Option<FlowHolds> {
+        if self.gx_store_flow_list()?.lane(lane)?.is_gbots() {
+            return None;
+        }
         let space = self.gx_store_flow_space_of(lane)?;
         (!space.id.is_empty()).then(|| self.gx_store_flow_space_holds(&space))?
     }
@@ -293,7 +296,7 @@ fn shown_only<'a>(token: &'a str, spaces: &'a [FlowSpaceRef]) -> FlowEditContext
 /// The Spaces the list shows, as saved facts name them. Home has accounts and apps like the others.
 fn known_spaces(list: &FlowList) -> Vec<FlowSpaceRef> {
     let spaces = list.spaces.iter().map(|at| at.space.clone());
-    let spaces = spaces.filter(|space| !space.id.is_empty());
+    let spaces = spaces.filter(|space| !space.id.is_empty() && !space.is_home());
     std::iter::once(FlowSpaceRef::home())
         .chain(spaces)
         .collect()

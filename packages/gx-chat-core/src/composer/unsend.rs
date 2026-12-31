@@ -10,8 +10,8 @@
 //! default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
 //! should have this undo thing please", so the agent is stopped only when the wait is over. The
 //! default is 5 seconds since 2026-12-24 ("looks great make it 5s by default"), 3 before that.
-//! Since 2026-12-28 a new user starts with it off, and whoever has it on is asked once whether to
-//! keep it (packages/settings-catalog/src/unsend.rs).
+//! It is on for everybody, new or not, and after a few messages a card asks once whether to keep it
+//! (2026-12-30, packages/settings-catalog/src/unsend.rs).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
@@ -311,6 +311,11 @@ fn can_wait(state: &ChatState, action: &UserAction, attaching: bool) -> bool {
             .capabilities
             .can_queue
     {
+        return false;
+    }
+    // Stash puts the message straight into the queue paused; it never sends to the agent, so it
+    // does not wait out Unsend.
+    if action.kind == ActionKind::Queue && flag(action, "paused") {
         return false;
     }
     !images.is_empty()
@@ -734,6 +739,33 @@ pub fn send_now(
     context: &ChatContext,
     message: Option<&str>,
 ) -> Vec<Effect> {
+    // Paused while its picture was on its way, it is not paused any more. A single row's press
+    // leaves earlier rows paused; SendWaitingNow (no name) sends everything that waits.
+    match message {
+        Some(message) => {
+            if let Some(at) = position(state, message) {
+                let id = state.composer.unsend.waiting[at].id.clone();
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
+        None => {
+            let ids: Vec<String> = state
+                .composer
+                .unsend
+                .waiting
+                .iter()
+                .map(|waiting| waiting.id.clone())
+                .collect();
+            for id in ids {
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
+    }
+    end_wait(state, context, message)
+}
+
+/// [`send_now`] without its press: what the user paused stays paused.
+fn end_wait(state: &mut ChatState, context: &ChatContext, message: Option<&str>) -> Vec<Effect> {
     let at = match message {
         Some(message) => position(state, message),
         None => state.composer.unsend.waiting.len().checked_sub(1),
@@ -755,6 +787,62 @@ pub fn send_now(
     }
     state.core.request_render();
     release(state, context)
+}
+
+/// Pause on a waiting row of the queue strip: it goes to the queue now, paused. The messages typed
+/// before it keep their wait, since a paused one stands below them all anyway. One whose picture is
+/// still on its way stays here meanwhile, and Resume (`paused` false) undoes its pause.
+pub fn pause(
+    state: &mut ChatState,
+    context: &ChatContext,
+    message: &str,
+    paused: bool,
+) -> Vec<Effect> {
+    let Some(at) = position(state, message) else {
+        // Its wait ended between the press and now, so its row has the queue's name.
+        let name = message.trim_start_matches(UNSENDING_PROMPT_ID_PREFIX);
+        let mut action = UserAction::new(ActionKind::PauseQueue);
+        action.params.insert(
+            "promptId".to_string(),
+            json!(format!(
+                "{}{name}",
+                crate::composer::document::QUEUEING_PROMPT_ID_PREFIX
+            )),
+        );
+        action.params.insert("paused".to_string(), json!(paused));
+        return crate::composer::queue_early::press(state, &action, context).unwrap_or_else(|| {
+            // Gone to the agent, so there is nothing left to resume.
+            if paused {
+                vec![too_late()]
+            } else {
+                Vec::new()
+            }
+        });
+    };
+    let id = state.composer.unsend.waiting[at].id.clone();
+    if !paused {
+        crate::composer::queue_early::resume_waiting(state, &id);
+        return Vec::new();
+    }
+    crate::composer::queue_early::pause_waiting(state, &id);
+    let mut effects = Vec::new();
+    // gxserver's copy does not know that it is paused.
+    let copy = std::mem::take(&mut state.composer.unsend.waiting[at].copy);
+    if let Copy::Kept { until_ms, .. } = copy {
+        effects.push(cancel(state, &id, until_ms, false));
+    }
+    state.core.request_render();
+    if state.composer.unsend.waiting[at].attaching.is_some() {
+        // It leaves when its picture is in.
+        let now = context.now_millis();
+        let waiting = &mut state.composer.unsend.waiting[at];
+        waiting.due_ms = waiting.due_ms.min(now);
+        return effects;
+    }
+    let waiting = state.composer.unsend.waiting.remove(at);
+    effects.extend(leave(state, context, waiting));
+    effects.extend(release(state, context));
+    effects
 }
 
 /// The chat is about to change its agent, its project or its computer, which would leave behind
@@ -781,7 +869,7 @@ pub fn send_uncopied(state: &mut ChatState, context: &ChatContext) -> Vec<Effect
         )
     });
     match last.map(|at| shown_id(&state.composer.unsend.waiting[at])) {
-        Some(message) => send_now(state, context, Some(&message)),
+        Some(message) => end_wait(state, context, Some(&message)),
         None => Vec::new(),
     }
 }

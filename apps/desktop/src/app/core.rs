@@ -342,6 +342,10 @@ pub struct GhostexGpuiApp {
     /// free text; the sidebar page used to keep its own copy (`sidebar-page-frozen/metadata.ts`
     /// `connections`) and the store's list carried it from that publish until M4d part 2 step 3.
     pub(crate) remote_machine_status_messages: HashMap<String, String>,
+    /// The computers whose update waits for its question, the one asked about now first (remote_conn/app_update_question.rs).
+    pub(crate) remote_update_questions: std::collections::VecDeque<
+        crate::app::remote_conn::app_update_question::RemoteUpdateQuestion,
+    >,
     pub(crate) remote_gxserver_connections: HashMap<String, GpuiRemoteGxserverConnection>,
     pub(crate) remote_browser: crate::app::remote_browser::RemoteBrowserRuntime,
     pub(crate) remote_gxserver_connect_generations: HashMap<String, u64>,
@@ -433,8 +437,8 @@ pub struct GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     pub(crate) pending_inbox_run_ui_restore:
         Option<crate::app::native_inbox::PendingInboxRunUiRestore>,
-    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
-    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
+    /// The Library while its takeover is on (app/native_library/ `library_takeover_view`).
+    pub(crate) library_takeover: Option<Entity<crate::app::native_library::LibraryPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The cards of `Open a view` in the view panel (render/view_picker.rs).
@@ -1014,14 +1018,13 @@ pub struct GhostexGpuiApp {
     /// The toast stack drawn inside the main window above the chat's controls
     /// (window/toast/placement.rs).
     pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The toasts drawn beside a sidebar chat row: those `app_toast_rows` names a row for.
-    pub(crate) row_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The sidebar row (its `sidebarSessionId`) a toast sits beside, by toast id: a chat list
-    /// action's Undo (native_sidebar/undo.rs).
-    pub(crate) app_toast_rows: HashMap<String, String>,
-    /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
-    /// waits while it stays there, so an Undo is never pulled away mid-reach.
-    pub(crate) hovered_app_toast_id: Option<String>,
+    /// The toast stack drawn above the bottom of the sidebar, or beside the rail when the sidebar
+    /// is hidden (native_sidebar/toasts.rs, window/toast/placement.rs).
+    pub(crate) sidebar_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
+    /// Toast ids routed into `sidebar_toast_view` instead of the main chat-area stack.
+    pub(crate) sidebar_toast_ids: HashSet<String>,
+    /// How long the toasts stay, and whether the pointer holds them (window/toast/stay.rs).
+    pub(crate) app_toast_times: crate::app::window::toast::ToastTimes,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,
     pub(crate) app_toast_id_counter: u64,

@@ -1,4 +1,5 @@
 use super::*;
+use cef::ImplDownloadItem as _;
 
 /// Opens the page's DevTools as a window of its own.
 ///
@@ -38,6 +39,7 @@ fn show_browser_dev_tools_window(
             None,
             None,
             true,
+            false,
             StdRc::new(Cell::new(false)),
         )),
         None,
@@ -250,7 +252,9 @@ wrap_download_image_callback! {
 }
 
 wrap_download_handler! {
-    pub(crate) struct GhostexGpuiDownloadHandler {}
+    pub(crate) struct GhostexGpuiDownloadHandler {
+        browser_pane: bool,
+    }
 
     impl DownloadHandler {
         fn can_download(
@@ -265,7 +269,7 @@ wrap_download_handler! {
         fn on_before_download(
             &self,
             browser: Option<&mut cef::Browser>,
-            _download_item: Option<&mut DownloadItem>,
+            download_item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> c_int {
@@ -275,28 +279,71 @@ wrap_download_handler! {
             /*
             CDXC:Browser 2026-10-05 WHY:
             Alloy-style CEF cancels every download when the client has no download handler, so Save image/link as... and page downloads never reached disk. Every download asks where to save, starting in the user's Downloads folder with the page's suggested name.
+
+            CDXC:Browser 2026-12-29 WHY:
+            Only Browser panes had this handler, so Download on a sound or video in Files (the browser's own player) did nothing and said nothing. Every page has it now. A page an agent made could then open save dialogs by itself, so outside a Browser pane, and for all but ordinary web pages inside one (`pane_download_needs_press`), a download needs a real press on that page, and each press gives one (`press_allows_download`, both in hidden_page_dialogs.rs). A tab that shows no page yet: tab_downloads.rs.
             */
             let suggested_name = suggested_name
                 .map(|name| name.to_string())
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "download".to_string());
+                .unwrap_or_default();
+            let suggested_name =
+                crate::app::helpers::download_names::safe_file_name(&suggested_name);
             let download_path = std::env::home_dir()
                 .map(|home| home.join("Downloads").join(&suggested_name))
                 .unwrap_or_else(|| PathBuf::from(&suggested_name));
             // A page that is not on screen asks where to save once it is shown
             // (hidden_page_dialogs.rs).
+            let download_id = download_item.as_ref().map(|item| item.id()).unwrap_or(0);
             if let Some(browser) = browser {
-                match hold_hidden_page_download(browser, callback, &download_path) {
+                if browser_is_closing_for_download(browser.identifier()) {
+                    return 0;
+                }
+                let address = download_item
+                    .map(|item| CefString::from(&item.original_url()).to_string())
+                    .unwrap_or_default();
+                let needs_press = !self.browser_pane
+                    || (!app_load_allows_download(browser, &address)
+                        && pane_download_needs_press(browser));
+                if needs_press && !press_allows_download(browser) {
+                    return 0;
+                }
+                match hold_hidden_page_download(browser, download_id, callback, &download_path) {
                     HeldDownload::NotHidden => {}
                     HeldDownload::Held => return 1,
                     HeldDownload::Refused => return 0,
                 }
+                continue_download_with_dialog(
+                    browser.identifier(),
+                    download_id,
+                    callback,
+                    &download_path,
+                );
+                return 1;
             }
             callback.cont(
                 Some(&CefString::from(download_path.to_string_lossy().as_ref())),
                 1,
             );
             1
+        }
+
+        fn on_download_updated(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let (Some(browser), Some(item)) = (browser, download_item) else {
+                return;
+            };
+            if note_download_updated(
+                browser.identifier(),
+                item.id(),
+                item.is_in_progress() != 0,
+            ) && let Some(callback) = callback
+            {
+                callback.cancel();
+            }
         }
     }
 }
@@ -539,14 +586,21 @@ fn run_browser_context_menu_command(
                 (_, None) => false,
             }
         }
-        CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID => target
-            .link_url
-            .as_deref()
-            .is_some_and(|url| start_browser_download(Some(&mut browser.clone()), url) != 0),
-        CEF_CONTEXT_MENU_SAVE_IMAGE_AS_COMMAND_ID => target
-            .image_url
-            .as_deref()
-            .is_some_and(|url| start_browser_download(Some(&mut browser.clone()), url) != 0),
+        CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID | CEF_CONTEXT_MENU_SAVE_IMAGE_AS_COMMAND_ID => {
+            let url = if command_id == CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID {
+                target.link_url.as_deref()
+            } else {
+                target.image_url.as_deref()
+            };
+            let Some(url) = url else {
+                return false;
+            };
+            // The choice in the menu is the press, however long the menu was open.
+            if let Some(host) = browser.host() {
+                note_real_user_press(host_view_key(&host));
+            }
+            start_browser_download(Some(&mut browser.clone()), url) != 0
+        }
         CEF_CONTEXT_MENU_COPY_LINK_ADDRESS_COMMAND_ID => {
             target.link_url.clone().is_some_and(copy_text)
         }
@@ -734,6 +788,9 @@ wrap_life_span_handler! {
         code_window_popup_handler: Option<BrowserPopupOpenHandler>,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
         register_created_native_view: bool,
+        // Sandboxed extension pages (`sidebar.page`, `web` blocks): refuse every popup, sign-in
+        // popup, and external-app scheme launch (`mailto:`, `slack://`, etc.) unconditionally.
+        sandboxed: bool,
         app_initiated_close: StdRc<Cell<bool>>,
     }
 
@@ -750,6 +807,12 @@ wrap_life_span_handler! {
         }
 
         fn do_close(&self, browser: Option<&mut cef::Browser>) -> c_int {
+            if browser
+                .as_ref()
+                .is_some_and(|browser| browser_is_closing_for_download(browser.identifier()))
+            {
+                return 1;
+            }
             /*
             CDXC:CefRuntime 2026-12-09 WHY:
             A windowless page has no window for CEF to close: returning 0 lets the close finish (the renderer exits), which is what `CefBrowser::drop` asks for. A close the page or DevTools asks for itself goes to the tab model first and is held (1), as below; the tab model then drops the page, which closes it for real.
@@ -838,6 +901,8 @@ wrap_life_span_handler! {
                 return;
             };
             site_prompts_browser_closed(browser.identifier());
+            forget_app_load(browser.identifier());
+            forget_download_close_guard(browser.identifier());
             #[cfg(target_os = "linux")]
             forget_linux_deferred_close(browser.identifier());
             let Some(host) = browser.host() else {
@@ -884,6 +949,13 @@ wrap_life_span_handler! {
             if self.app_initiated_close.get() {
                 return 1;
             }
+            // Sandboxed extension pages (Q1862) open no windows and no other apps.
+            if self.sandboxed {
+                if let Some(no_javascript_access) = no_javascript_access {
+                    *no_javascript_access = 1;
+                }
+                return 1;
+            }
             // A sign-in popup (OAuth, Google sign-in) opens as its own native window with its
             // opener intact (sign_in_popup.rs); only a Browser pane hands out popups.
             // A page that is not on screen gets no window of its own and nothing in front: its
@@ -896,12 +968,16 @@ wrap_life_span_handler! {
                 && is_sign_in_popup(target_disposition, target_url)
                 && let (Some(window_info), Some(client)) = (window_info, client)
             {
-                prepare_sign_in_popup(window_info, client, popup_features);
-                return 0;
+                return if prepare_sign_in_popup(window_info, client, popup_features) {
+                    0
+                } else {
+                    1
+                };
             }
             if let Some(no_javascript_access) = no_javascript_access {
                 *no_javascript_access = 1;
             }
+            let opener = browser.as_deref().cloned();
             if dispatch_external_app_popup(browser, target_url) {
                 return 1;
             }
@@ -917,6 +993,7 @@ wrap_life_span_handler! {
                 } else {
                     BrowserPopupPlacement::Selected
                 };
+                note_tab_opened_by_page(opener.as_ref(), &requested_url);
                 (popup_open_handler)(requested_url, placement);
             }
             1
@@ -966,7 +1043,7 @@ wrap_display_handler! {
 
         fn on_address_change(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
@@ -984,6 +1061,12 @@ wrap_display_handler! {
             }
 
             let url = url.map(CefString::to_string).unwrap_or_default();
+            if let Some(browser) = browser
+                && !url.is_empty()
+                && !url.eq_ignore_ascii_case("about:blank")
+            {
+                forget_app_load(browser.identifier());
+            }
             if self.suppress_initial_about_blank.get() {
                 if url.eq_ignore_ascii_case("about:blank") {
                     return;

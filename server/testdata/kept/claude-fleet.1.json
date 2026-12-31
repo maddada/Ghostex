@@ -1,0 +1,132 @@
+{
+  "appliedStarts": [
+    {
+      "at": 1798624800000,
+      "source": "Startup"
+    },
+    {
+      "at": 1798624801000,
+      "source": "Resume"
+    },
+    {
+      "at": 1798624802000,
+      "source": "Clear"
+    }
+  ],
+  "consumedTo": 2314,
+  "file": "",
+  "format": 1,
+  "parent": {
+    "background": {
+      "pending": {
+        "t4": {
+          "at": 1798624807000,
+          "command": "tail -f log",
+          "kind": "monitor",
+          "output_file": null,
+          "title": "watch"
+        }
+      },
+      "running": {
+        "b1": {
+          "at": 1798624805000,
+          "command": "sleep 600",
+          "kind": "shell",
+          "output_file": "/tmp/b1.output",
+          "title": "wait"
+        }
+      },
+      "stops": [
+        "t6"
+      ]
+    },
+    "children": {
+      "a1": {
+        "launch": {
+          "at": 1798624801000,
+          "name": "reader",
+          "task": "read it"
+        },
+        "launched_at": 1798624802000,
+        "model": {
+          "effort": "high",
+          "model": "claude-opus-5-6"
+        },
+        "resident": false,
+        "turn": {
+          "started_at": 1798624802000,
+          "timestamp": 1798624802000,
+          "working": true
+        }
+      },
+      "a2": {
+        "launch": {
+          "at": 1798624803000,
+          "name": "quick",
+          "task": "a teammate"
+        },
+        "launched_at": 1798624804000,
+        "model": {},
+        "resident": false,
+        "turn": null
+      }
+    },
+    "launches": {
+      "t1": {
+        "at": 1798624801000,
+        "name": "reader",
+        "task": "read it"
+      },
+      "t2": {
+        "at": 1798624803000,
+        "name": "quick",
+        "task": "a teammate"
+      }
+    },
+    "queued_notifications": {
+      "<task-id>w1</task-id><status>completed</status>": [
+        1798624810000
+      ]
+    },
+    "started_at": 1798624802000,
+    "starts": {
+      "through": 1798624802000
+    },
+    "stop_requests": {
+      "t6": "b9"
+    },
+    "teammates": {
+      "quick": "a2",
+      "quick@team": "a2"
+    },
+    "workflows": {
+      "launches": [
+        {
+          "call_id": "t5",
+          "finished_at": 1798624810000,
+          "launched_at": 1798624809000,
+          "name": "look",
+          "run_id": "r1",
+          "script_path": "/tmp/look.js",
+          "status": "completed",
+          "summary": "looks",
+          "task_id": "w1"
+        }
+      ],
+      "run_by_task": {
+        "w1": "r1"
+      },
+      "runs": {
+        "r1": {
+          "finished_at": 1798624810000,
+          "launched_at": 1798624809000,
+          "name": "look"
+        }
+      },
+      "scripts": {
+        "t5": "export const meta = {}"
+      }
+    }
+  },
+  "seam": "3b915e551b80226ac57ec8d683fc7361ed6fc4db6aac4b38d2223484bab998ad"
+}

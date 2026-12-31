@@ -39,7 +39,7 @@ pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
 /// How a Grok account's id starts.
 pub(super) const GROK_ID_PREFIX: &str = "grok_";
 /// The account id of a login's identity: the same on every computer it is signed in on.
-pub(super) fn id_of(provider: Provider, identity: &str) -> String {
+pub(crate) fn id_of(provider: Provider, identity: &str) -> String {
     let hash = hex::encode(Sha256::digest(identity.as_bytes()));
     match provider {
         // `grok-` is the usage-only entry's (usage_only::owns_id).
@@ -259,6 +259,8 @@ pub(super) fn dispatch_checked(
         }
         state.accounts.invalidate();
     }
+    let mut refresh_errors: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     let mut snapshot = if matches!(
         operation,
         "select"
@@ -277,10 +279,26 @@ pub(super) fn dispatch_checked(
     {
         state.accounts.snapshot()
     } else {
-        state.accounts.refresh(
-            &state.paths.home_dir,
-            params.get("refresh").and_then(Value::as_bool) == Some(true) || operation == "register",
-        )
+        let forced =
+            params.get("refresh").and_then(Value::as_bool) == Some(true) || operation == "register";
+        let mut snap = state.accounts.refresh(&state.paths.home_dir, forced);
+        if forced
+            && matches!(operation, "roster" | "list")
+            && snap.accounts.iter().any(|account| {
+                account.provider == Provider::Claude
+                    && account.long_token
+                    && account.status == "ready"
+            })
+        {
+            let (pulled, errors) = super::long_token::usage::pull_all_now(state, &snap);
+            refresh_errors = errors;
+            if pulled {
+                snap = state
+                    .accounts
+                    .refresh_since(&state.paths.home_dir, std::time::Instant::now());
+            }
+        }
+        snap
     };
     // CDXC:AgentProviders 2026-10-23 WHY:
     // The four read operations change nothing, so they no longer queue behind `mutations`: a switch restarting a session holds it for seconds, and every open chat's 30-second `session` poll and the titlebar's read used to wait that out.
@@ -296,6 +314,26 @@ pub(super) fn dispatch_checked(
     let mut changed_sessions = Vec::new();
     // What Keep its chats apart did, for the client that asked (`setKeepApart`).
     let mut apart_answer = Value::Null;
+    if matches!(operation, "select" | "continueWithModel") && super::named_by::is_agent(params) {
+        // This computer's login: `switchSession` alone asks an agent's rule for it (cli.rs).
+        if params.get("useOwnLogin").and_then(Value::as_bool) == Some(true) {
+            return Err(DomainStateError::bad_request(
+                "An agent may move a session to this computer's login only when the user asked for it. If the user asked for it, use `ghostex agents switch-account --computer-login --user-named`.",
+            ));
+        }
+        let session = get_session(&repository, params)?;
+        let project = repository
+            .get_project(required(params, "projectId")?)?
+            .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
+        super::named_by::refuse_move(
+            &db,
+            &registry,
+            &snapshot,
+            &project,
+            &session,
+            required(params, "accountId")?,
+        )?;
+    }
     match operation {
         "list" | "roster" | "session" | "titlebar" => {
             register_discovered(state, &db, &mut registry, &snapshot)?;
@@ -352,6 +390,7 @@ pub(super) fn dispatch_checked(
             store::write(&db, &registry)?;
             super::epoch::bump(id);
             meters_changed(state);
+            super::removed_account::on_accounts_changed(state, &repository, &registry, id);
             if !enabled {
                 changed_sessions.extend(super::queued_switch::drop_for_account(
                     &repository,
@@ -669,6 +708,7 @@ pub(super) fn dispatch_checked(
                 let account = registry.accounts.iter().find(|a| a.id == id).unwrap();
                 changed_sessions.extend(reassign_sessions(state, &repository, account)?);
             }
+            super::removed_account::on_accounts_changed(state, &repository, &registry, &id);
         }
         "update" => {
             let id = required(params, "id")?;
@@ -770,6 +810,7 @@ pub(super) fn dispatch_checked(
             }
             super::epoch::bump(id);
             meters_changed(state);
+            super::removed_account::on_accounts_changed(state, &repository, &registry, id);
         }
         "defaultAccount" => {
             let provider = provider_param(params)?;
@@ -854,6 +895,11 @@ pub(super) fn dispatch_checked(
                 .pointer("/runtimeSettings/claudeCloud")
                 .is_some_and(Value::is_object) =>
         {
+            if params.get("useOwnLogin").and_then(Value::as_bool) == Some(true) {
+                return Err(DomainStateError::bad_request(
+                    "Claude Cloud sessions can't use this computer's login.",
+                ));
+            }
             let session = get_session(&repository, params)?;
             if let Some(selected) = crate::claude_cloud::select_cloud_account(
                 state,
@@ -1004,13 +1050,38 @@ pub(super) fn dispatch_checked(
                 // keeps working and switches once its task ends. Without it nothing changes for
                 // older clients and the CLI.
                 let when_idle = params.get("whenIdle").and_then(Value::as_bool) == Some(true);
-                // Refused now, not once the task ends.
-                super::apart::refuse_move(
-                    &db,
-                    &registry,
-                    &session,
-                    params.get("accountId").and_then(Value::as_str),
-                )?;
+                let use_own_login =
+                    params.get("useOwnLogin").and_then(Value::as_bool) == Some(true);
+                let chosen = if use_own_login {
+                    if provider == Provider::Grok {
+                        return Err(DomainStateError::bad_request(
+                            "Grok chats don't have a separate computer login to switch to. Pick a saved Grok account instead.",
+                        ));
+                    }
+                    if params.get("accountId").is_some_and(|v| {
+                        !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty())
+                    }) {
+                        return Err(DomainStateError::bad_request(
+                            "Choose either accountId or useOwnLogin, not both.",
+                        ));
+                    }
+                    let user_asked = params
+                        .get(super::usage_only::USER_ASKED)
+                        .and_then(Value::as_bool)
+                        == Some(true);
+                    let user_named = params.get("userNamed").and_then(Value::as_bool) == Some(true);
+                    if !user_asked && !user_named {
+                        return Err(DomainStateError::bad_request(
+                            "An agent may move a session to this computer's login only when the user asked for it. If the user asked for it, run again with --user-named.",
+                        ));
+                    }
+                    None
+                } else {
+                    Some(required(params, "accountId")?)
+                };
+                // Refused now, not once the task ends. To this computer's login too: a removed
+                // account that kept its chats apart keeps them.
+                super::apart::refuse_move(&db, &registry, &session, chosen)?;
                 if !force && working && when_idle {
                     super::queued_switch::queue(
                         &repository,
@@ -1018,7 +1089,7 @@ pub(super) fn dispatch_checked(
                         &snapshot,
                         provider,
                         &session,
-                        required(params, "accountId")?,
+                        chosen,
                     )?;
                     super::queued_switch::spawn_waiter(
                         state,
@@ -1034,11 +1105,12 @@ pub(super) fn dispatch_checked(
                     // The limit card's "Use Personal once" in a Space (space_pool.rs).
                     let once = params.get("once").and_then(Value::as_bool) == Some(true);
                     let held = super::space_hold::is_held(&session);
-                    let chosen = required(params, "accountId")?;
                     // Retry on the card of a failed switch finishes that switch, the message
                     // that gets the chat going again included.
-                    let forced =
-                        force || super::continuation::retries_owed_carry_on(&session, chosen);
+                    let forced = force
+                        || chosen.is_some_and(|chosen| {
+                            super::continuation::retries_owed_carry_on(&session, chosen)
+                        });
                     let source = if once {
                         SwitchSource::Once {
                             goes_on: !held && session["lifecycleState"] == "running",
@@ -1055,36 +1127,46 @@ pub(super) fn dispatch_checked(
                         &snapshot,
                         &project,
                         &session,
-                        Some(chosen),
+                        chosen,
                         source,
                     )?;
                     if held {
-                        super::space_hold::picked(state, &repository, &session, chosen, source)?;
+                        if let Some(chosen) = chosen {
+                            super::space_hold::picked(
+                                state,
+                                &repository,
+                                &session,
+                                chosen,
+                                source,
+                            )?;
+                        }
                     }
                     // Also handles picking the current account, which changes no launch settings.
                     super::queued_switch::clear(&repository, &session)?;
                     // The switch may have marked the account it left as needing sign-in (login_expired.rs), so the writes below start from the stored list.
                     registry = store::read(&db)?;
-                    // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
-                    if let Some(account) = registry
-                        .accounts
-                        .iter_mut()
-                        .find(|a| a.id == chosen && a.disabled.is_some())
-                    {
-                        if let Some(disabled) = account.disabled.take() {
-                            account.eligible = disabled.was_eligible.unwrap_or(true);
+                    if let Some(chosen) = chosen {
+                        // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
+                        if let Some(account) = registry
+                            .accounts
+                            .iter_mut()
+                            .find(|a| a.id == chosen && a.disabled.is_some())
+                        {
+                            if let Some(disabled) = account.disabled.take() {
+                                account.eligible = disabled.was_eligible.unwrap_or(true);
+                            }
+                            store::write(&db, &registry)?;
                         }
-                        store::write(&db, &registry)?;
-                    }
-                    let selected = get_session(&repository, params)?;
-                    if selected
-                        .pointer("/runtimeSettings/accountSwitchAttempt")
-                        .is_none()
-                    {
-                        registry
-                            .last_used_accounts
-                            .insert(provider, required(params, "accountId")?.to_string());
-                        store::write(&db, &registry)?;
+                        let selected = get_session(&repository, params)?;
+                        if selected
+                            .pointer("/runtimeSettings/accountSwitchAttempt")
+                            .is_none()
+                        {
+                            registry
+                                .last_used_accounts
+                                .insert(provider, chosen.to_string());
+                            store::write(&db, &registry)?;
+                        }
                     }
                 }
             }
@@ -1106,6 +1188,17 @@ pub(super) fn dispatch_checked(
         &state.paths.home_dir,
         params,
     )?;
+    if !refresh_errors.is_empty() {
+        if let Some(rows) = value["accounts"].as_array_mut() {
+            for row in rows.iter_mut() {
+                if let Some(id) = row["id"].as_str() {
+                    if let Some(error) = refresh_errors.get(id) {
+                        row["refreshError"] = json!(error);
+                    }
+                }
+            }
+        }
+    }
     // The saved Limits order (limits_order.rs). New and optional: older clients ignore it, and a
     // client only offers moving cards when its computer answers it.
     if matches!(operation, "list" | "titlebar" | "setLimitsOrder") {
@@ -1488,10 +1581,20 @@ pub(crate) fn select(
         .pointer("/runtimeSettings/accountSwitch/phase")
         .and_then(Value::as_str)
         == Some("failed")
-        && session
-            .pointer("/runtimeSettings/accountSwitch/toAccountId")
-            .and_then(Value::as_str)
-            == id;
+        && match id {
+            Some(id) => {
+                session
+                    .pointer("/runtimeSettings/accountSwitch/toAccountId")
+                    .and_then(Value::as_str)
+                    == Some(id)
+            }
+            None => {
+                session
+                    .pointer("/runtimeSettings/accountSwitch/toOwnLogin")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            }
+        };
     if current == id && !retrying_failed_switch {
         return Ok(());
     }
@@ -1499,6 +1602,15 @@ pub(crate) fn select(
     if let Some(from) = current.filter(|from| Some(*from) != id) {
         super::login_expired::mark_left_account(state, repository.db, registry, session, from);
     }
+    // CDXC:Drafts 2026-11-21 WHY: a session with no conversation yet (a draft, a coordinator
+    // before Start, an agent that recorded no prompt; agents/no_conversation.rs) has nothing to
+    // resume: it gets a fresh launch, without the conversation id its CLI published at start, and
+    // switches inside its live pane like an agent change, never through the resume restart.
+    // One that lies in an own history is found by its id, so it goes on and isn't started anew.
+    let no_conversation = super::apart::has_no_conversation(repository.db, registry, session)?;
+    let removed_from = super::removed_account::of_session(registry, project, session);
+    let was_removed = removed_from.is_some();
+    let resend_removed_failure = source != SwitchSource::Automatic && (was_removed || id.is_none());
     let mut runtime = session["runtimeSettings"]
         .as_object()
         .cloned()
@@ -1507,8 +1619,14 @@ pub(crate) fn select(
         let account = switch_target(registry, snapshot, provider, id)?;
         // The resumed conversation has to be where the new account's Claude reads it; see conversation_link.rs.
         if provider == Provider::Claude {
+            let own = super::apart::own_files::OwnFiles::read(
+                &state.paths.home_dir,
+                &state.paths.app_data_dir,
+                registry,
+            );
             super::conversation_link::bring_claude_conversation(
                 &state.paths.home_dir,
+                &own,
                 session,
                 account,
             )?;
@@ -1516,11 +1634,39 @@ pub(crate) fn select(
         let command = launch::launch_command(&state.paths.home_dir, account)?;
         launch::assign(&mut runtime, account, command)?;
     } else {
+        if provider == Provider::Grok {
+            return Err(DomainStateError::bad_request(
+                "Grok chats don't have a separate computer login to switch to. Pick a saved Grok account instead.",
+            ));
+        }
+        // Hard-link any conversation kept inside a cswap/xswap profile into this computer's own
+        // provider home so resuming on the computer's own login finds it.
+        if !no_conversation {
+            let own = super::apart::own_files::OwnFiles::read(
+                &state.paths.home_dir,
+                &state.paths.app_data_dir,
+                registry,
+            );
+            if provider == Provider::Claude {
+                super::conversation_link::bring_claude_conversation_to_default(
+                    &state.paths.home_dir,
+                    &own,
+                    session,
+                )?;
+            } else if provider == Provider::Codex {
+                super::conversation_link::bring_codex_conversation_to_default(
+                    &state.paths.home_dir,
+                    &own,
+                    session,
+                )?;
+            }
+        }
         for k in [
             "accountId",
             "accountName",
             "accountColor",
             "accountProvider",
+            "accountSlot",
             "accountCommand",
             "agentCommand",
         ] {
@@ -1539,6 +1685,7 @@ pub(crate) fn select(
     // still be cancelled, and a cancelled wait cannot be resurrected as an error card.
     if source != SwitchSource::Automatic {
         runtime.remove(super::queued_switch::KEY);
+        runtime.remove("accountRecoverySuppressed");
     }
     // An automatic switch keeps the error episode; one the user picks ends it (api_errors.rs).
     super::api_errors::switch_recovery(&mut runtime, None, source == SwitchSource::Automatic);
@@ -1557,11 +1704,6 @@ pub(crate) fn select(
     for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
         launch_settings.remove(key);
     }
-    // CDXC:Drafts 2026-11-21 WHY: a session with no conversation yet (a draft, a coordinator
-    // before Start, an agent that recorded no prompt; agents/no_conversation.rs) has nothing to
-    // resume: it gets a fresh launch, without the conversation id its CLI published at start, and
-    // switches inside its live pane like an agent change, never through the resume restart.
-    let no_conversation = crate::agents::session_has_no_conversation(repository.db, session);
     if no_conversation && !crate::agents::session_is_draft(session) {
         for key in ["agentSessionId", "agentSessionPath"] {
             runtime.remove(key);
@@ -1588,7 +1730,14 @@ pub(crate) fn select(
             let mut planned = session.clone();
             planned["runtimeSettings"] = Value::Object(runtime.clone());
             planned["launchSettings"] = Value::Object(launch_settings.clone());
-            Some(super::restart::plan(state, repository, project, &planned)?)
+            Some(super::restart::plan(
+                state,
+                repository,
+                project,
+                &planned,
+                resend_removed_failure,
+                was_removed,
+            )?)
         } else {
             None
         };
@@ -1617,23 +1766,30 @@ pub(crate) fn select(
                 &state.paths.home_dir,
             )
         });
-    runtime.insert(
-        "accountSwitch".into(),
-        json!({
-            "id": uuid::Uuid::new_v4().to_string(),
-            "provider": provider,
-            "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
-            "phase": "switching",
-            // Whether the chat still has to be told to carry on once it is there, which its Retry
-            // reads (continuation.rs `retries_owed_carry_on`); `source` says who chose the account.
-            "carriesOn": !source.stays_quiet(),
-            "fromAccountId": from_account,
-            "toAccountId": id,
-            // When the session left `fromAccountId`; `updatedAt` follows every later phase (recovery::left_account).
-            "leftAt": chrono::Utc::now().to_rfc3339(),
-            "updatedAt": chrono::Utc::now().to_rfc3339(),
-        }),
-    );
+    let removed_from_name = removed_from
+        .map(|removed| removed.label)
+        .filter(|label| !label.is_empty());
+    let mut switch_record = json!({
+        "id": uuid::Uuid::new_v4().to_string(),
+        "provider": provider,
+        "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
+        "phase": "switching",
+        // Whether the chat still has to be told to carry on once it is there, which its Retry
+        // reads (continuation.rs `retries_owed_carry_on`); `source` says who chose the account.
+        "carriesOn": !source.stays_quiet(),
+        "fromAccountId": from_account,
+        "toAccountId": id,
+        // When the session left `fromAccountId`; `updatedAt` follows every later phase (recovery::left_account).
+        "leftAt": chrono::Utc::now().to_rfc3339(),
+        "updatedAt": chrono::Utc::now().to_rfc3339(),
+    });
+    if id.is_none() {
+        switch_record["toOwnLogin"] = json!(true);
+    }
+    if let Some(name) = removed_from_name {
+        switch_record["fromAccountName"] = json!(name);
+    }
+    runtime.insert("accountSwitch".into(), switch_record);
     if source.stays_quiet() || no_conversation {
         super::carry_on::forget(&mut runtime, session);
     } else {
@@ -1673,12 +1829,20 @@ pub(crate) fn select(
     if provider == Provider::Grok {
         super::quota_wait::end_for_switch(session, &mut runtime);
     }
+    if let Some(plan) = restart.as_ref() {
+        super::restart::prepare_runtime(&mut runtime, plan, source);
+    }
     let updated = update_session_changes(
         repository,
         session,
         &runtime,
         launch_settings.as_object().cloned().unwrap_or_default(),
     )?;
+    super::live_usage::session_account_changed(
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
+        id,
+    );
     super::switch_progress::publish(state, &updated);
     if !restarting_in_place {
         crate::session_chat_notice::suppress_account_usage_notice(
@@ -1706,16 +1870,36 @@ pub(crate) fn select(
         session["sessionId"].as_str().unwrap_or(""),
     );
     // The in-place restart starts an automatic continuation only after verifying the new login; starting it here would let the dot reach the CLI that is about to exit.
+    let pid = session["projectId"].as_str().unwrap_or_default();
+    let sid = session["sessionId"].as_str().unwrap_or_default();
     if !restarting_in_place {
+        super::removed_account::sync_session_from_db(repository, pid, sid);
         super::continuation::start(state, repository, session, source)?;
+        crate::session_chat_send_wake::forget_held_wake_failures(pid, sid);
+        if !was_running && resend_removed_failure {
+            crate::session_chat_send_wake::wake_for_unblocked_messages(state, pid, sid);
+        }
+        if resend_removed_failure {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let resend_state = state.clone();
+                let resend_pid = pid.to_string();
+                let resend_sid = sid.to_string();
+                handle.spawn(async move {
+                    let _ = crate::session_chat_send_failure::resend_after_account_switch(
+                        &resend_state,
+                        &resend_pid,
+                        &resend_sid,
+                        was_removed,
+                    )
+                    .await;
+                });
+            }
+        }
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
         // An in-place restart refreshes the cards once its new login is verified (restart.rs).
         super::usage_warning::refresh_now(state);
     }
-    crate::session_chat_options::session_chat_terminal_notice_publisher(
-        state,
-        session["projectId"].as_str().unwrap_or_default(),
-        session["sessionId"].as_str().unwrap_or_default(),
-    )();
+    crate::session_chat_options::session_chat_terminal_notice_publisher(state, pid, sid)();
     Ok(())
 }
 pub(crate) fn cycle(

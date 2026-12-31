@@ -249,6 +249,17 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// Compact a full chat and go on (server/src/accounts/refused_request.rs `compact_now`). Rides
+    /// the `restartAgent` answer lane every installed client already sends.
+    pub fn compact_full_chat(label: &str) -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT.to_string(),
+            label: label.to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     /// A button that opens `url` in the browser.
     pub fn open_link(id: &str, label: &str, url: &str) -> Self {
         Self {
@@ -273,6 +284,9 @@ impl SessionChatTerminalNoticeAction {
         map.insert("id".to_string(), json!(self.id));
         map.insert("label".to_string(), json!(self.label));
         map.insert("kind".to_string(), json!(self.kind.as_str()));
+        if self.id == crate::accounts::removed_account::ACTION_USE_OWN_LOGIN {
+            map.insert("primary".to_string(), json!(true));
+        }
         if let Some(send) = self.send.as_deref() {
             let key = match self.kind {
                 SessionChatTerminalNoticeActionKind::OpenLink => "url",
@@ -390,6 +404,9 @@ pub struct SessionChatTerminalNotice {
     /// from session_chat_agent_sign_in.rs. The chat core words and draws it for the device; older
     /// clients ignore it and show `title`, `detail` and `actions`, which name the computer.
     pub sign_in: Option<Value>,
+    /// The service refused the request itself (refused_request.rs), so sending it again can't work.
+    /// Never sent to a client.
+    pub(crate) refused: Option<super::RefusedRequest>,
     /// Server-side delivery policy for this particular detected state.
     blocks_input: bool,
     /// The identity of the exact request an OMP approval's rows answer (`omp_request_identity` in
@@ -399,6 +416,13 @@ pub struct SessionChatTerminalNotice {
     /// `detected_at` is when the agent itself recorded this, not when Ghostex first saw it, so a
     /// later one in the same words is another notice (`with_recorded_at`). Never sent to a client.
     recorded: bool,
+    /// Informational removed-account card shown on a healthy running chat whose live agent still
+    /// works (`accounts/removed_account.rs`). Never blocks sends, queue delivery, or coordinators;
+    /// cleared when an actual agent login/start failure decorates the notice. Never sent on wire.
+    pub(crate) passive_account_removed: bool,
+    /// Set on a removed-account card whose conversation was kept apart (`accounts/removed_account.rs`),
+    /// which carries no actions on a Native chat. Never sent on wire.
+    pub(crate) removed_account_stays: crate::accounts::apart::Stays,
 }
 
 impl SessionChatTerminalNotice {
@@ -438,9 +462,12 @@ impl SessionChatTerminalNotice {
             offers_other_agent: false,
             send_failure_prompt_id: None,
             sign_in: None,
+            refused: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
             recorded: false,
+            passive_account_removed: false,
+            removed_account_stays: Default::default(),
         }
     }
 
@@ -454,6 +481,16 @@ impl SessionChatTerminalNotice {
     /// Whether `detected_at` is the agent's own record of when it happened.
     pub fn is_recorded(&self) -> bool {
         self.recorded
+    }
+
+    pub(crate) fn with_refused(mut self, refused: Option<super::RefusedRequest>) -> Self {
+        self.refused = refused;
+        self
+    }
+
+    /// Whether the agent refuses to go on because its conversation is full.
+    pub(crate) fn chat_full(&self) -> bool {
+        self.refused.is_some_and(super::RefusedRequest::chat_full)
     }
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
@@ -607,6 +644,8 @@ impl SessionChatTerminalNotice {
                 && self.plan == other.plan
                 && self.source == other.source
                 && self.blocks_input == other.blocks_input
+                && self.passive_account_removed == other.passive_account_removed
+                && self.removed_account_stays == other.removed_account_stays
                 && self.actions == other.actions
                 && self.dialog == other.dialog
                 && self.conversation_lock == other.conversation_lock
@@ -753,6 +792,9 @@ impl SessionChatTerminalNotice {
     }
 
     pub fn blocks_queued_delivery(&self) -> bool {
+        if self.passive_account_removed {
+            return false;
+        }
         self.blocks_input()
             || matches!(
                 self.kind.as_str(),

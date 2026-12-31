@@ -21,6 +21,7 @@ use crate::sidebar_view::{
     LOCAL_MACHINE_ID,
 };
 
+use super::delete_chat::delete_offer;
 use super::group::MenuGroup;
 use super::host::MenuHost;
 use super::hover::HoverAction;
@@ -557,12 +558,10 @@ impl<'a> SidebarMenus<'a> {
         };
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
-        let mut menu = session::session_menu(&self.session_input(
-            &menu_group,
-            &session.row,
-            &below,
-            group_moves.as_ref(),
-        ));
+        let mut menu = session::session_menu(&session::SessionMenuInput {
+            delete: delete_offer(self.core, &session.row, &menu_group),
+            ..self.session_input(&menu_group, &session.row, &below, group_moves.as_ref())
+        });
         // A worktree session its parent project lists carries its worktree's Rename and Delete
         // Worktree, since the worktree has no header here (`sidebar_view/worktree_fold.rs`).
         if let Some(worktree) = &session.row.worktree {
@@ -582,12 +581,10 @@ impl<'a> SidebarMenus<'a> {
         let (group, session) = self.find_row(sidebar_session_id)?;
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
-        Some(session::session_menu_places(&self.session_input(
-            &menu_group,
-            &session.row,
-            &[],
-            group_moves.as_ref(),
-        )))
+        Some(session::session_menu_places(&session::SessionMenuInput {
+            delete: delete_offer(self.core, &session.row, &menu_group),
+            ..self.session_input(&menu_group, &session.row, &[], group_moves.as_ref())
+        }))
     }
 
     /// What the row's Copy ID copies (`[<session title>](<Global Ref>)`), which a session row
@@ -933,6 +930,7 @@ impl<'a> SidebarMenus<'a> {
             grok_accounts: self.host.grok_accounts(group.group_id),
             now_ms: self.now_ms,
             group_moves,
+            delete: None,
         }
     }
 
@@ -952,7 +950,7 @@ impl<'a> SidebarMenus<'a> {
             let from = loaded.and_then(|loaded| loaded.project(&key.project_id));
             from.is_some_and(|project| project.is_no_project)
         });
-        let only_projects = |projects: Vec<(String, String)>| {
+        let only_projects = |projects: Vec<session::SessionProjectTarget>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
                 groups: Vec::new(),
@@ -999,7 +997,7 @@ impl<'a> SidebarMenus<'a> {
     /// lists every computer's chats under this computer's group, so the computer is the row's, not
     /// the group's.
     /// CDXC:Projects 2026-12-24 WHY: they are read from the store and not from the drawn list, which holds the picked Space alone, and at Home that is no project at all.
-    fn project_moves(&self, row: &SessionRow) -> Vec<(String, String)> {
+    fn project_moves(&self, row: &SessionRow) -> Vec<session::SessionProjectTarget> {
         let targets = || {
             let key = row.key.as_ref()?;
             let store = self.core.presentation();
@@ -1041,7 +1039,11 @@ impl<'a> SidebarMenus<'a> {
             let projects = loaded.projects().iter().filter(listed);
             Some(
                 projects
-                    .map(|project| (project.project_id.clone(), project.title.clone()))
+                    .map(|project| session::SessionProjectTarget {
+                        project_id: project.project_id.clone(),
+                        name: project.title.clone(),
+                        path: project.path.clone().unwrap_or_default(),
+                    })
                     .collect(),
             )
         };

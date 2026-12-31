@@ -221,6 +221,48 @@ pub(crate) fn observe(
         crate::session_chat_notice_progress::usage_limit_error_at(project_id, session_id);
     let parsed_reset = parse_notice_reset_at(n, transcript_limit_at, anchor);
     let resets_at = parsed_reset.map(|reset| reset.at);
+    if launch::account_provider(&project, &session) == Some(super::model::Provider::Grok)
+        && !launch::session_uses_own_login(super::model::Provider::Grok, &session)
+        && session
+            .pointer("/runtimeSettings/accountSwitchAttempt")
+            .is_none()
+    {
+        if let Some(reset) = resets_at.filter(|at| *at > now) {
+            let limited_at = transcript_limit_at.unwrap_or(anchor);
+            let since_switch =
+                parse_rfc3339(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
+                    .is_none_or(|switched| limited_at > switched);
+            if since_switch {
+                if let Ok(registry) = store::read(&db) {
+                    if let Some(id) = super::session_identity::running_account_id(
+                        &registry,
+                        super::model::Provider::Grok,
+                        &session,
+                        &state.paths.home_dir,
+                    ) {
+                        let notice_text = [
+                            Some(n.title.as_str()),
+                            n.detail.as_deref(),
+                            n.details.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                        super::live_usage::refused_with_notice(
+                            Some(state),
+                            super::model::Provider::Grok,
+                            id,
+                            model_label.unwrap_or("grok"),
+                            &notice_text,
+                            limited_at,
+                            reset,
+                        );
+                    }
+                }
+            }
+        }
+    }
     let resume_at = parsed_reset.map(|reset| {
         let buffer = match reset.kind {
             NoticeResetKind::Clock => 60,

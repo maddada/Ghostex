@@ -30,6 +30,7 @@ mod places;
 pub(crate) mod plain;
 pub(crate) mod re_added;
 pub(crate) mod server_link_back;
+mod skip_everywhere;
 pub(crate) mod ui;
 
 use std::{
@@ -242,6 +243,8 @@ fn is_door_call(path: &str, params: &Value) -> bool {
             params.get("action").and_then(Value::as_str) == Some("runLimit")
                 && params.get("raise") == Some(&Value::Bool(true))
         }
+        // Its other calls carry it too: one of them may give an app more.
+        "/api/outsideApps" => params.get("op").and_then(Value::as_str) != Some("read"),
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -310,6 +313,21 @@ fn is_page_click(path: &str, params: &Value) -> bool {
         // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
         // session alone (server/src/agents/lead_links/project_switch.rs).
         "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),
+        // Connecting an app outside Ghostex (server/src/outside_apps/http.rs). Reading and closing
+        // work without the owner session.
+        "/api/outsideApps" => matches!(
+            params.get("op").and_then(Value::as_str),
+            Some(
+                "switchOn"
+                    | "newAddress"
+                    | "openWindow"
+                    | "closeWindow"
+                    | "pick"
+                    | "look"
+                    | "decide"
+                    | "letVisitor"
+            )
+        ),
         _ => false,
     }
 }
@@ -1206,6 +1224,18 @@ fn approve_with_shared_owner_key(
 /// own Settings > Permissions switch asks for it (it is this computer's key; second review, finding
 /// 6): one prompt at a time (`PROMPT_OPEN`), naming the computer and the SSH host.
 fn presence_for_unlock(transport: &Transport) -> Result<(), String> {
+    presence_when_asked_for(|| {
+        // macOS shows it as "Ghostex is trying to <reason>." (CDXC:Security 2026-11-17 at
+        // `machine_and_host`).
+        let title = offered_unlock_title(transport);
+        title.trim_end_matches('?').replacen("Let", "let", 1)
+    })
+}
+
+/// Touch ID, Windows Hello or the password before a yes of the user's in one of this app's own
+/// windows, when this computer's Settings > Permissions switch asks for it. BLOCKING until it is
+/// answered; one prompt at a time.
+pub(crate) fn presence_when_asked_for(reason: impl FnOnce() -> String) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     if !plain::this_computer_requires_presence() {
         return Ok(());
@@ -1216,11 +1246,7 @@ fn presence_for_unlock(transport: &Transport) -> Result<(), String> {
     {
         return Err("Another approval prompt is open. Finish it, then approve again.".to_string());
     }
-    // macOS shows it as "Ghostex is trying to <reason>." (CDXC:Security 2026-11-17 at
-    // `machine_and_host`).
-    let title = offered_unlock_title(transport);
-    let reason = title.trim_end_matches('?').replacen("Let", "let", 1);
-    let confirmed = ghostex_owner_keys::confirm_presence(&reason);
+    let confirmed = ghostex_owner_keys::confirm_presence(&reason());
     PROMPT_OPEN.store(false, Ordering::Release);
     confirmed.map(|_| ()).map_err(|error| error.to_string())
 }

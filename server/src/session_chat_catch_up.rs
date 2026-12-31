@@ -524,7 +524,7 @@ pub(crate) async fn run_one_shot(
             let _ = pipe.write_all(prompt.as_bytes()).await;
             drop(pipe);
         }
-        process.wait_with_output().await
+        crate::platform::child_output::wait_with_output(process).await
     };
     let output = tokio::time::timeout(limit, run)
         .await

@@ -24,10 +24,13 @@ fn unsent() -> std::sync::MutexGuard<'static, String> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The issue it became.
-pub(crate) struct SentReason {
-    pub(crate) number: u64,
-    pub(crate) url: String,
+/// What became of the words.
+pub(crate) enum SentReason {
+    /// The issue they are.
+    Posted { number: u64, url: String },
+    /// They can't go out now: gxserver keeps them and sends them by itself
+    /// (server/src/feedback/outbox.rs). Says when.
+    Kept(String),
 }
 
 /// Where the words go.
@@ -381,32 +384,37 @@ impl GpuiFlowHelloModalWindow {
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<AnyElement>) {
         let p = self.config.palette;
-        let number = sent.number.to_string();
-        let page = v_flex()
-            .size_full()
-            .justify_center()
-            .child(title("Thank you, it is sent").child(says(
-                &p,
-                ghostex_i18n::tr_args(
-                    "It is issue #{number} on GitHub now. You can follow it there.",
-                    &[("number", number.as_str())],
-                ),
-            )))
-            .into_any_element();
+        let page = v_flex().size_full().justify_center().child(match sent {
+            SentReason::Posted { number, .. } => {
+                let number = number.to_string();
+                title("Thank you, it is sent").child(says(
+                    &p,
+                    ghostex_i18n::tr_args(
+                        "It is issue #{number} on GitHub now. You can follow it there.",
+                        &[("number", number.as_str())],
+                    ),
+                ))
+            }
+            SentReason::Kept(message) => {
+                title("Thank you, it is saved").child(says(&p, message.clone()))
+            }
+        });
+        let page = page.into_any_element();
         let [_, done, open] = &self.button_focus;
-        let buttons = vec![
-            modal_focusable_action_button(
-                &p,
-                "flow-hello-reason-done",
-                "Done",
-                ModalButtonTone::Neutral,
-                done,
-                true,
-                false,
-                Self::close,
-                cx,
-            ),
-            modal_focusable_action_button(
+        let mut buttons = vec![modal_focusable_action_button(
+            &p,
+            "flow-hello-reason-done",
+            "Done",
+            ModalButtonTone::Neutral,
+            done,
+            true,
+            false,
+            Self::close,
+            cx,
+        )];
+        if let SentReason::Posted { url, .. } = sent {
+            let url = url.clone();
+            buttons.push(modal_focusable_action_button(
                 &p,
                 "flow-hello-reason-open",
                 "Open Issue",
@@ -414,15 +422,14 @@ impl GpuiFlowHelloModalWindow {
                 open,
                 true,
                 false,
-                |this: &mut Self, _, cx| {
-                    let sent = this.reason.as_ref().and_then(|reason| reason.sent.as_ref());
-                    if let (Some(sent), Some(post)) = (sent, &this.config.post) {
-                        (post.open_issue)(&sent.url, cx);
+                move |this: &mut Self, _, cx| {
+                    if let Some(post) = &this.config.post {
+                        (post.open_issue)(&url, cx);
                     }
                 },
                 cx,
-            ),
-        ];
+            ));
+        }
         (page, buttons)
     }
 }

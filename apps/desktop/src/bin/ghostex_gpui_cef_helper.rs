@@ -23,6 +23,9 @@ mod offscreen_slot_bridge;
 // Which frames of a Browser page play media, the same way.
 #[path = "../cef/page_sound_bridge.rs"]
 mod page_sound_bridge;
+// Renderer-side WebRTC lockdown for sandboxed extension pages, the same way.
+#[path = "../cef/extension_sandbox_bridge.rs"]
+mod extension_sandbox_bridge;
 use sidebar_bridge_manifest::{
     EXTENSION_BRIDGE_INSTALL_MESSAGE_NAME, EXTENSION_BRIDGE_PAYLOAD_MAX_CHARS,
     EXTENSION_BRIDGE_PROCESS_MESSAGE_NAME, EXTENSION_BRIDGE_RUNTIME_SHIM,
@@ -252,12 +255,17 @@ wrap_render_process_handler! {
             let mut browser = browser;
             let mut extra_info = extra_info;
             offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            extension_sandbox_bridge::sandbox_browser_created(
+                browser.as_deref_mut(),
+                extra_info.as_deref_mut(),
+            );
             page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
             let mut browser = browser;
             offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            extension_sandbox_bridge::sandbox_browser_destroyed(browser.as_deref_mut());
             page_sound_bridge::sound_browser_destroyed(browser);
         }
 
@@ -270,6 +278,10 @@ wrap_render_process_handler! {
             let mut browser = browser;
             let mut context = context;
             offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            extension_sandbox_bridge::sandbox_context_created(
+                browser.as_deref_mut(),
+                context.as_deref_mut(),
+            );
             page_sound_bridge::sound_context_created(browser, context);
         }
 

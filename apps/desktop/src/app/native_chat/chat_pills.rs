@@ -201,6 +201,9 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
     match id {
         CONTROL_PANEL => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         "threads" => "titlebar/users-group.svg",
+        ghostex_gx_chat_core::extras::collab::COLLAB_PILL => {
+            ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH
+        }
         super::coordinator_board::BOARD_MENU => "titlebar/layout-board-split.svg",
         ghostex_gx_chat_core::extras::coordinator_board::BLOCKED_PILL => {
             "titlebar/circle-minus-filled.svg"
@@ -505,9 +508,7 @@ impl NativeChatView {
         let extensions = id == ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL;
         let open = self.chat_menu_is_open(trigger)
             || (extensions && self.chat_extensions_menu_open())
-            || (board
-                && (self.coordinator_board_docked()
-                    || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)));
+            || (board && self.coordinator_board_docked());
         let bounds = self.pill_bounds.cell(&id);
         let measured = bounds.clone();
         // What the pill flags, inside it after its icon; with any, they stand in for its count.
@@ -860,9 +861,6 @@ impl NativeChatView {
         if id == super::coordinator_board::BOARD_MENU {
             return self.coordinator_board_menu_height();
         }
-        if id == super::coordinator_board::BOARD_COLUMNS_MENU {
-            return self.board_columns_height();
-        }
         if id == super::strip_overflow::OVERFLOW_MENU {
             return self.strip_overflow_height();
         }
@@ -920,7 +918,6 @@ impl NativeChatView {
             super::boosts::BOOST_PREVIEW => self.boost_preview_body(p),
             super::sent_history::SENT_MENU => self.sent_history_menu_body(p, window, cx),
             super::coordinator_board::BOARD_MENU => self.coordinator_board_menu_body(p, cx),
-            super::coordinator_board::BOARD_COLUMNS_MENU => self.board_columns_body(p, cx),
             super::session_details::SESSION_DETAILS_MENU => {
                 self.session_details_menu_body(p, window, cx)
             }

@@ -78,8 +78,10 @@ Commands:
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
   dev <folder> [--json]                 Run a script extension's folder in place, marked Dev;
-                                        it reloads when you save (from your own terminal)
-  dev --stop <id>                       Stop running that folder
+                                        it reloads when you save (from your own terminal).
+                                        A sidebar extension has to be installed first, and keeps
+                                        what you allowed it
+  dev --stop <id>                       Stop following that folder
   logs <id> [--follow] [--json]         A script extension's console (console.log and errors)
   builtin [<id> [on|off]] [--computer <name>] [--json]
                                         Read or turn on/off a computer's CLIProxyAPI and GBots
@@ -112,7 +114,8 @@ Commands:
                         version, the phase and progress of an install, and the auto switch
   check                 Ask the app to check for an update now and print the status
   install [--wait]      Download and install the update with the app's own updater, then
-                        restart Ghostex there; sessions and their agents keep running.
+                        restart Ghostex there; sessions and their agents keep running,
+                        but in native Windows running terminals and agents end.
                         --wait follows it through the restart and prints how it ended
   auto on|off           Keep this computer up to date: install updates on their own while
                         no agent there is working
@@ -649,6 +652,7 @@ Usage:
 Keys:
   Keys are the camelCase settings keys from the built-in catalog (ghostex guide
   settings). list prints every key with its current value; get explains one.
+  Settings commands only run on this computer and refuse `--computer <name>`.
 
 Values:
   boolean   true or false (also on/off, yes/no)
@@ -1000,6 +1004,8 @@ pub fn feedback_usage() -> String {
   ghostex feedback send --title <text> --body <text> --github-user <name>
   ghostex feedback comment --issue <number> --body-file <file> [--github-user <name>] [--image <file>]... [--attach <file>]... [--token <key>] [--dry-run] [--json]
   ghostex feedback brief --github-user <name> [--image <file>]... [--json]
+  ghostex feedback waiting [--json]
+  ghostex feedback cancel <id> [--json]
 
 Files a Ghostex bug or feedback issue on the Ghostex GitHub through the Ghostex feedback relay,
 the same way Send Bug / Feedback does. The issue starts with "Reported by @<name>" so GitHub
@@ -1008,6 +1014,11 @@ up to five PNG, JPEG or WebP screenshots of 5 MB each with --image, and up to th
 2 MB each with --attach: .txt, .log, .md, .jsonl, .json or .zip (zip anything else); the issue
 links them under Attachments. Everything you attach is public, like the issue. --dry-run prints
 the exact request (images and files shown by size) without posting it.
+
+When a report or follow-up can't go out now (the day's reports are full, no connection), Ghostex
+keeps it and sends it by itself, also after a restart, and send says when. That is a success: don't
+send it again and don't set a timer. waiting lists what is kept and the links of what went out;
+cancel takes one back and prints its text.
 
 comment posts a follow-up on an issue you sent earlier (more detail, a new log, an answer to a
 question on the issue) as a comment there, with the same --image and --attach. It works on
@@ -1078,7 +1089,7 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--look-only] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
   ghostex needs-you suggest "<what is wrong, one line>" --priority <P0|P1|P2|P3> --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
   ghostex needs-you suggest S<n> --same <ref> | --belongs <ref> | --new ["<what is different now>"]
@@ -1136,13 +1147,17 @@ goes to the coordinator's Inbox, named by the thread.
 --review "<what to check>": the user should look at this one, not only read it. It waits under Review
 in the Inbox, above Finished, with your words on its card; say in one or two sentences what to look
 at and where. A Live page that asks nothing, a report with pictures and work whose pull request
-is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
-a message and means go ahead: merge what was waiting. Leave it out for plain news.
-A yes you wait for before a merge is never a status: ask it with needs-you add "Merge <the thing>?"
---answer "Merge it" --answer "Not yet", and its row says Merge?.
+is not merged go there by themselves, so leave the flag out for those. The user marks it Seen, which
+is no yes to anything. Leave it out for plain news.
+A pull request the user may merge asks by itself: once it is ready (open, no draft, no
+failing checks, no changes asked for), the status or finished item that links it becomes a ping
+"Merge?" with Merge and Not yet, and the answer reaches you as a message. So link it and don't ask a second time. --look-only: this
+one asks for no merge, because someone else merges it or it isn't time yet. Any other yes you wait
+for is a question too, never a status: needs-you add "Merge <the thing>?" --answer "Merge it"
+--answer "Not yet", and its row says Merge?.
 suggest: something you came across that is worth fixing but is not your task. It goes quietly under
 Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
-presses Queue it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
+presses Handle it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
 tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
 slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
 something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.

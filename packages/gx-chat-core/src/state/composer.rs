@@ -105,6 +105,8 @@ pub struct ComposerState {
     /// (`crate::questions::box_answers`).
     pub in_box: crate::state::Stamped<crate::questions::box_answers::InBox>,
     pub in_box_text: String,
+    /// Presses on messages gxserver has not answered for yet.
+    pub queue_early: crate::composer::queue_early::QueueEarly,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
     /// Unsend on a message the agent queued, until its text lands in the composer.
@@ -310,6 +312,8 @@ pub struct Submission {
     /// It waited out its Unsend first, which already told the host the chat box is empty
     /// (`composer/unsend.rs`).
     pub unsend: Option<crate::composer::unsend::Ticket>,
+    /// Queued directly as paused (Stash, Q3826): never held by the send gate or converted to Send.
+    pub start_paused: bool,
 }
 
 /// A send waiting to go again after a failure time can fix.
