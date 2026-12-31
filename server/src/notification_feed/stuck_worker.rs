@@ -74,17 +74,19 @@ pub(crate) fn tell_of_stuck_workers(state: &AppState, coordinator: &SessionKey) 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let workers = crate::coordinators::stuck_workers_to_tell(&repository, coordinator);
-    if workers.is_empty()
-        || !crate::coordinators::note_stuck_workers_told(&db, coordinator, &workers)
-    {
+    if workers.is_empty() {
         return;
     }
     let Ok((title, subtitle)) = session_row_heading(&repository, &coordinator.0, &session) else {
         return;
     };
     for worker in workers {
+        // The row and that the user was told of it are stored together, or neither is.
+        let Ok(transaction) = db.unchecked_transaction() else {
+            return;
+        };
         let Ok(row) = insert_row_superseding_nothing(
-            &db,
+            &transaction,
             NewNotificationFeedRow {
                 project_id: coordinator.0.clone(),
                 session_id: coordinator.1.clone(),
@@ -101,6 +103,11 @@ pub(crate) fn tell_of_stuck_workers(state: &AppState, coordinator: &SessionKey) 
         ) else {
             continue;
         };
+        if !crate::coordinators::note_stuck_worker_told(&transaction, coordinator, &worker)
+            || transaction.commit().is_err()
+        {
+            continue;
+        }
         crate::push::announce_feed_row_as(
             state,
             &repository,

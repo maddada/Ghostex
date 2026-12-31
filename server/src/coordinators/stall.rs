@@ -444,6 +444,22 @@ pub fn watched_as_thread(project_id: &str, session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Since when a coordinator's thread is stuck by its supervisor's watch. A session Ghostex's restarts
+/// gave up on (`QuietOwner::Heal`) is not one: that has told the user itself.
+pub(super) fn thread_stuck_since(project_id: &str, session_id: &str) -> Option<i64> {
+    let key = (project_id.to_string(), session_id.to_string());
+    let maps = quiet_maps().lock().ok()?;
+    let quiet_of = |owner| {
+        maps.get(&owner)
+            .and_then(|map| map.get(&key))
+            .filter(|quiet| quiet.stuck)
+    };
+    if quiet_of(QuietOwner::Heal).is_some() {
+        return None;
+    }
+    quiet_of(QuietOwner::Threads).map(|quiet| quiet.quiet_since)
+}
+
 pub(super) fn any_session_stuck() -> bool {
     quiet_maps().lock().is_ok_and(|maps| {
         maps.values()

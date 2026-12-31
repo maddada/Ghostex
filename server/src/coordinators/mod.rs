@@ -206,7 +206,7 @@ pub use relay::*;
 pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
-pub(crate) use remote_stall::{note_remote_stuck, remote_stuck_since};
+pub(crate) use remote_stall::{forget_unwatched_remote_stuck, note_remote_stuck};
 #[cfg(test)]
 pub(crate) use remote_threads::cached_remote_threads_presentation_by_coordinator;
 pub use remote_threads::*;

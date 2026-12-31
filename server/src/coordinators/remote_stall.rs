@@ -41,6 +41,21 @@ pub(crate) fn note_remote_stuck(key: &RemoteThreadKey, since: Option<i64>) -> bo
     }
 }
 
+/// Forgets the stuck threads that `watched` leaves out: nobody looks at them any more (resolved, or
+/// their coordinator is closed). Returns them.
+pub(crate) fn forget_unwatched_remote_stuck(
+    watched: impl Fn(&RemoteThreadKey) -> bool,
+) -> Vec<RemoteThreadKey> {
+    let mut stuck = stuck_threads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let gone: Vec<RemoteThreadKey> = stuck.keys().filter(|key| !watched(key)).cloned().collect();
+    for key in &gone {
+        stuck.remove(key);
+    }
+    gone
+}
+
 pub(super) fn any_remote_stuck() -> bool {
     !stuck_threads()
         .lock()

@@ -501,16 +501,32 @@ async fn a_coordinators_own_ask_rings_exactly_once() {
     }
 }
 
-fn stuck(shop: &Shop, stuck: bool) {
+/// Two rounds of quiet, so the coordinator heard of it one round ago.
+fn quiet_since() -> i64 {
+    chrono::Utc::now().timestamp_millis() - 2 * crate::coordinators::quiet_round_ms()
+}
+
+fn mark(shop: &Shop, owner: crate::coordinators::QuietOwner, stuck: bool) {
     crate::coordinators::set_session_quiet_for_test(
-        crate::coordinators::QuietOwner::Threads,
+        owner,
         (shop.project.clone(), shop.worker.clone()),
         stuck.then(|| crate::coordinators::SessionQuiet {
             last_output_at: None,
-            quiet_since: chrono::Utc::now().timestamp_millis(),
+            quiet_since: quiet_since(),
             stalled: true,
             stuck: true,
         }),
+    );
+}
+
+fn stuck(shop: &Shop, stuck: bool) {
+    mark(shop, crate::coordinators::QuietOwner::Threads, stuck);
+}
+
+fn tell(shop: &Shop) {
+    crate::notification_feed::tell_of_stuck_workers(
+        &shop.state,
+        &(shop.project.clone(), shop.coordinator.clone()),
     );
 }
 
@@ -519,8 +535,7 @@ fn stuck(shop: &Shop, stuck: bool) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_that_stays_stuck_alerts_once() {
     let shop = Shop::new();
-    let coordinator = (shop.project.clone(), shop.coordinator.clone());
-    let tell = || crate::notification_feed::tell_of_stuck_workers(&shop.state, &coordinator);
+    let tell = || tell(&shop);
     shop.activity(&shop.worker, "working");
     assert!(!shop.turn(REPORT));
     tell();
@@ -563,22 +578,44 @@ async fn a_worker_that_stays_stuck_alerts_once() {
     stuck(&shop, false);
 }
 
-/// The coordinator asked the user since the worker stopped moving: that was the alert.
+/// The coordinator asked the user about the worker after it heard: that was the alert. A question
+/// from before it knew is about something else.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stuck_worker_the_coordinator_asked_about_adds_no_alert() {
+async fn only_a_question_about_the_stuck_worker_replaces_its_alert() {
+    for (asked, alerts) in [("now", 1), ("before it knew", 2)] {
+        let shop = Shop::new();
+        shop.item("moving", json!([]));
+        shop.activity(&shop.worker, "working");
+        shop.ask(&shop.coordinator, "ask").await;
+        if asked != "now" {
+            let round = chrono::Duration::milliseconds(crate::coordinators::quiet_round_ms());
+            let at = (chrono::Utc::now() - round * 3 / 2).to_rfc3339();
+            shop.sql(
+                "UPDATE coordinator_work_items SET asksJson = json_set(asksJson, '$[0].askedAt', ?1)",
+                [at],
+            );
+        }
+        stuck(&shop, true);
+        assert!(!shop.turn(REPORT));
+        tell(&shop);
+        assert_eq!(rows(&shop, "needsInput").1, alerts, "{asked}");
+        stuck(&shop, false);
+    }
+}
+
+/// Ghostex's restarts gave up on the worker: that has alerted by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_could_not_restart_adds_no_second_alert() {
+    use crate::coordinators::QuietOwner;
     let shop = Shop::new();
-    shop.item("moving", json!([]));
     shop.activity(&shop.worker, "working");
+    mark(&shop, QuietOwner::Heal, true);
     stuck(&shop, true);
-    std::thread::sleep(Duration::from_millis(5));
-    shop.ask(&shop.coordinator, "ask").await;
     assert!(!shop.turn(REPORT));
-    crate::notification_feed::tell_of_stuck_workers(
-        &shop.state,
-        &(shop.project.clone(), shop.coordinator.clone()),
-    );
-    assert_eq!(rows(&shop, "needsInput").1, 1);
+    tell(&shop);
+    assert_eq!(rows(&shop, "needsInput"), (0, 0));
     stuck(&shop, false);
+    mark(&shop, QuietOwner::Heal, false);
 }
 
 /// A stuck worker on another computer neither silences the user's answers nor is done, and alerts
@@ -595,18 +632,34 @@ async fn a_stuck_worker_on_another_computer_counts_as_stuck() {
     crate::coordinators::note_remote_threads_written();
     assert!(!shop.turn(MINE));
     let key = (server, "P9".to_string(), "G9".to_string());
-    crate::coordinators::note_remote_stuck(&key, Some(chrono::Utc::now().timestamp_millis()));
+    crate::coordinators::note_remote_stuck(&key, Some(quiet_since()));
     assert!(!shop.turn(REPORT));
     assert!(shop.turn(MINE));
     shop.activity(&shop.coordinator, "working");
     shop.chat(REPORT, 0);
     assert!(!shop.turn_ends());
-    for _ in 0..2 {
-        crate::notification_feed::tell_of_stuck_workers(
-            &shop.state,
-            &(shop.project.clone(), shop.coordinator.clone()),
-        );
+    // Out of reach, or waiting, it is not known to be stuck; what it was doing is not done either.
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let reads = |state: &str| {
+        crate::coordinators::record_remote_thread_progress(&db, &key, true, state).expect("seen")
+    };
+    for state in ["unreachable", "waiting"] {
+        reads(state);
+        tell(&shop);
+        assert_eq!(rows(&shop, "needsInput"), (0, 0), "{state}");
+        assert!(!shop.turn(REPORT), "{state}");
     }
+    reads("working");
+    tell(&shop);
+    tell(&shop);
     assert_eq!(rows(&shop, "needsInput"), (1, 1));
-    assert!(crate::coordinators::note_remote_stuck(&key, None));
+    // Resolved, nobody looks at it any more: the next look forgets it and reads its row.
+    shop.sql(
+        "UPDATE coordinator_remote_threads SET resolvedAt = '2026-12-31T00:00:00.000Z'",
+        [],
+    );
+    crate::coordinators::note_remote_threads_written();
+    crate::server::coordinator_remote_runtime::open_remote_threads_by_computer(&shop.state);
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
+    assert!(!crate::coordinators::note_remote_stuck(&key, None));
 }
