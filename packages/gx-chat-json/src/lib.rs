@@ -26,11 +26,13 @@ use ghostex_gx_chat_core::ChatCore;
 use serde_json::{json, Value};
 
 mod context_json;
+mod document_changes;
 mod effect_json;
 mod event_json;
 
 #[cfg(target_arch = "wasm32")]
 pub use context_json::seed_entropy;
+use document_changes::SentDocument;
 
 /// One chat session's brain.
 pub struct JsonChatCore {
@@ -39,6 +41,8 @@ pub struct JsonChatCore {
 
 struct Inner {
     core: ChatCore,
+    /// The document as [`JsonChatCore::frame_changes_at`] last sent it.
+    sent: Option<SentDocument>,
     /// Set when a call panicked; every later call is refused.
     panicked: bool,
 }
@@ -48,6 +52,7 @@ impl JsonChatCore {
         Self {
             inner: Mutex::new(Inner {
                 core: ChatCore::new(),
+                sent: None,
                 panicked: false,
             }),
         }
@@ -73,6 +78,42 @@ impl JsonChatCore {
         })
     }
 
+    /// [`Self::frame_at`] for a host that keeps the document it was sent and applies the frames in the order they were
+    /// made: only the first one has a whole `snapshot`. Later ones name in `documentPatch` what changed in it since
+    /// (`document_changes.rs`), and in its `base` the revision of the frame that last brought the document or a change.
+    /// A host that has another one there lost a frame and needs [`Self::forget_sent`] or a new core.
+    ///
+    /// It goes by what was sent and takes no `last_revision`: the phone asks for the next frame before it has the
+    /// answer to the last one.
+    pub fn frame_changes_at(&self, now_ms: f64) -> String {
+        self.run_inner(|inner| {
+            let failed = |e: serde_json::Error| error("serialize", &e.to_string());
+            let looked = inner.sent.as_ref().map_or(u64::MAX, |sent| sent.looked);
+            let mut frame = inner.core.frame_at(looked, now_ms);
+            let snapshot = frame.snapshot.take();
+            let rest = serde_json::to_string(&frame).map_err(failed)?;
+            let Some(document) = snapshot else {
+                return Ok(rest);
+            };
+            let json = serde_json::to_string(&document).map_err(failed)?;
+            let part = match &mut inner.sent {
+                Some(sent) if sent.json == json => {
+                    sent.looked = frame.revision;
+                    return Ok(rest);
+                }
+                Some(sent) => format!("\"documentPatch\":{}", sent.patch_to(&json)),
+                None => format!("\"snapshot\":{json}"),
+            };
+            inner.sent = Some(SentDocument {
+                revision: frame.revision,
+                looked: frame.revision,
+                json,
+            });
+            // The frame always has fields of its own (`revision`), so the part goes in front of them.
+            Ok(format!("{{{part},{}", &rest[1..]))
+        })
+    }
+
     /// Milliseconds until the earliest armed deadline, or `None` (also after a panic).
     pub fn next_wake_ms(&self) -> Option<u64> {
         self.read(|core| core.next_wake_ms()).flatten()
@@ -85,8 +126,9 @@ impl JsonChatCore {
 
     /// Makes the next frame ship every channel whole. Returns `{}` or a JSON error.
     pub fn forget_sent(&self) -> String {
-        self.run(|core| {
-            core.forget_sent();
+        self.run_inner(|inner| {
+            inner.core.forget_sent();
+            inner.sent = None;
             Ok("{}".to_string())
         })
     }
@@ -121,6 +163,10 @@ impl Default for JsonChatCore {
 impl JsonChatCore {
     /// Runs a string-answering call under the panic guard.
     fn run(&self, call: impl FnOnce(&mut ChatCore) -> Result<String, String>) -> String {
+        self.run_inner(|inner| call(&mut inner.core))
+    }
+
+    fn run_inner(&self, call: impl FnOnce(&mut Inner) -> Result<String, String>) -> String {
         let mut inner = self
             .inner
             .lock()
@@ -128,7 +174,7 @@ impl JsonChatCore {
         if inner.panicked {
             return error("panic", "This chat core panicked earlier and was disabled.");
         }
-        let outcome = catch_unwind(AssertUnwindSafe(|| call(&mut inner.core)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| call(&mut inner)));
         match outcome {
             Ok(Ok(json)) | Ok(Err(json)) => json,
             Err(payload) => {

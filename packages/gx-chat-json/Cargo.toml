@@ -14,7 +14,7 @@ path = "src/lib.rs"
 [dependencies]
 ghostex-gx-chat-core = { path = "../gx-chat-core" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 
 # wasm32-unknown-unknown has no OS random source; the wasm build seeds its own stream instead.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

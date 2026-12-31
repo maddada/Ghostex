@@ -138,6 +138,14 @@ pub extern "C" fn gx_core_frame_at(handle: u32, last_revision: f64, now_ms: f64)
     }))
 }
 
+/// [`gx_core_frame_at`] with only what changed in the document since the last call, for a host that keeps it.
+#[no_mangle]
+pub extern "C" fn gx_core_frame_changes_at(handle: u32, now_ms: f64) -> *const u8 {
+    finish(with_core(handle, DISPOSED.to_string(), |core| {
+        core.frame_changes_at(now_ms)
+    }))
+}
+
 /// # Safety
 /// Both ranges must come from [`gx_alloc`].
 #[no_mangle]
