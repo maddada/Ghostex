@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::remote_conn::app_update::{
-    remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
+    UpdateQuestion, remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
 };
 use crate::prelude::*;
 use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
@@ -199,6 +199,13 @@ impl GhostexGpuiApp {
                     json!(text(status, "platform").as_deref() == Some("windows")),
                 );
                 item.insert("state".into(), json!(state));
+                item.insert(
+                    "question".into(),
+                    json!(update.question.map(|question| match question {
+                        UpdateQuestion::Open => "open",
+                        UpdateQuestion::Declined => "declined",
+                    })),
+                );
                 item.insert("canUpdate".into(), json!(supported && available && !busy));
                 item.insert("canAuto".into(), json!(supported));
                 item.insert("auto".into(), json!(status["autoUpdate"] == true));

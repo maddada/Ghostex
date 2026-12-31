@@ -36,7 +36,16 @@ pub(crate) struct RemoteAppUpdate {
     pub(crate) busy: bool,
     /// An install is being followed through the restart.
     pub(crate) following: bool,
+    /// Its question before an update that ends what runs there (app_update_question.rs), since the update was last asked for.
+    pub(crate) question: Option<UpdateQuestion>,
     refreshed_at: Option<Instant>,
+}
+
+/// Where the question before a computer's update stands. An answered yes leaves none: the update runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateQuestion {
+    Open,
+    Declined,
 }
 
 /// What follows a request that was answered.
@@ -59,6 +68,10 @@ fn with_updates<T>(f: impl FnOnce(&mut HashMap<String, RemoteAppUpdate>) -> T) -
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(&mut updates)
+}
+
+pub(super) fn set_update_question(machine_id: &str, question: Option<UpdateQuestion>) {
+    with_updates(|updates| updates.entry(machine_id.to_string()).or_default().question = question);
 }
 
 pub(crate) fn remote_app_update(machine_id: &str) -> Option<RemoteAppUpdate> {

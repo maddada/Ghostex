@@ -800,10 +800,9 @@ impl GhostexGpuiApp {
         if modal.kind == GpuiAppModalKind::MainComputer {
             self.main_card_covered();
         }
-        // Another dialog in its place is a Cancel for every computer that waits to be asked about.
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::RemoteUpdateConfirm {
-            self.remote_update_questions.clear();
+            self.decline_remote_update_questions(cx);
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::Downgrade {

@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ghostex_gx_core::CloseConfirmation;
 use serde_json::{Value, json};
 
-use super::app_update::{AfterRequest, remote_app_update, remote_machine_name};
+use super::app_update::{
+    AfterRequest, UpdateQuestion, remote_app_update, remote_machine_name, set_update_question,
+};
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::update_available_modal::EndingSessions;
@@ -61,6 +63,7 @@ impl GhostexGpuiApp {
         said: EndingSessions,
         cx: &mut gpui::Context<Self>,
     ) {
+        set_update_question(&machine_id, None);
         let keeps_sessions = remote_app_update(&machine_id)
             .and_then(|update| update.status)
             .is_some_and(|status| {
@@ -113,6 +116,7 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        set_update_question(&machine_id, Some(UpdateQuestion::Open));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         self.remote_update_questions
             .push_back(RemoteUpdateQuestion {
@@ -121,6 +125,7 @@ impl GhostexGpuiApp {
                 ends,
             });
         self.show_remote_update_question(cx);
+        self.publish_updates(cx);
     }
 
     /// Asks about the first waiting computer, unless a question is open: Update all can have several, one after the other. Whether one is open is read from the dialog itself, so a dialog that went away in any other way never holds up the next.
@@ -162,17 +167,38 @@ impl GhostexGpuiApp {
             );
             if self.native_app_modal_kind() != Some(GpuiAppModalKind::RemoteUpdateConfirm) {
                 // It could not open: that computer isn't updated without asking.
-                self.remote_update_questions.pop_front();
+                self.decline_first_remote_update_question();
             }
         }
     }
 
-    /// The open question was answered or closed: the next computer's.
-    pub(crate) fn remote_update_question_closed(&mut self, cx: &mut gpui::Context<Self>) {
-        self.remote_update_questions.pop_front();
+    /// The first waiting computer isn't updated: Settings > Updates says so instead of "Updating…". A yes takes that back when it starts the update.
+    fn decline_first_remote_update_question(&mut self) {
+        if let Some(question) = self.remote_update_questions.pop_front() {
+            set_update_question(&question.machine_id, Some(UpdateQuestion::Declined));
+        }
+    }
+
+    /// Another dialog took the open question's place: a Cancel for every computer that waits.
+    pub(crate) fn decline_remote_update_questions(&mut self, cx: &mut gpui::Context<Self>) {
+        while !self.remote_update_questions.is_empty() {
+            self.decline_first_remote_update_question();
+        }
         let app = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = app.update(cx, |app, cx| app.show_remote_update_question(cx));
+            let _ = app.update(cx, |app, cx| app.publish_updates(cx));
+        });
+    }
+
+    /// The open question was answered or closed: the next computer's.
+    pub(crate) fn remote_update_question_closed(&mut self, cx: &mut gpui::Context<Self>) {
+        self.decline_first_remote_update_question();
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.show_remote_update_question(cx);
+                app.publish_updates(cx);
+            });
         });
     }
 }
