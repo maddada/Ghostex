@@ -669,6 +669,98 @@ func TestTunnelThatStillBringsDataIsNotDead(t *testing.T) {
 	}
 }
 
+func TestSilenceEndsNoConnection(t *testing.T) {
+	l := newLab(t, 936)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "silence"))
+	defer c.Close()
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "silence")
+	l.link.hold(true)
+	t.Cleanup(func() { l.link.hold(false) })
+
+	// Longer than one check with its repair.
+	f.forgetAnswer()
+	short := NewDial("silence")
+	short.AddAddress(l.address)
+	short.patience = 5 * time.Second
+	start := time.Now()
+	if _, err := short.Start(labEchoPort); !errors.Is(err, errSilent) {
+		t.Fatalf("a dial into silence ended with %v", err)
+	}
+	if took := time.Since(start); took < short.patience || took > short.patience+time.Second {
+		t.Fatalf("it ended after %v", took)
+	}
+
+	beside := make(chan error, 1)
+	go func() {
+		_, err := StartForward("silence", l.address, labEchoPort)
+		beside <- err
+	}()
+	time.Sleep(4 * time.Second)
+	l.link.hold(false)
+	back := time.Now()
+	echo(t, c, 10*time.Second)
+	t.Logf("the open connection answered %v after the network was back", elapsed(back))
+	if err := <-beside; err != nil {
+		t.Fatalf("the dial beside it: %v", err)
+	}
+	t.Logf("the dial beside it got through %v after the network was back", elapsed(back))
+	if currentForward(t, "silence") != f {
+		t.Fatal("the tunnel was replaced")
+	}
+}
+
+// lostSession is a tunnel whose path answers while its session is lost for good.
+type lostSession struct {
+	tunnel
+	lost atomic.Bool
+}
+
+func (s *lostSession) SessionPing(ctx context.Context) error {
+	if !s.lost.Load() {
+		return s.tunnel.SessionPing(ctx)
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (s *lostSession) RenewSession() {
+	if !s.lost.Load() {
+		s.tunnel.RenewSession()
+	}
+}
+
+func TestLostSessionGetsANewTunnel(t *testing.T) {
+	var first *lostSession
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		s := &lostSession{tunnel: before(id, token, k)}
+		if first == nil {
+			first = s
+		}
+		return s
+	}
+	t.Cleanup(func() { newTunnel = before })
+	l := newLab(t, 937)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "lost"))
+	defer c.Close()
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "lost")
+	first.lost.Store(true)
+	time.Sleep(200 * time.Millisecond)
+	f.forgetAnswer()
+	start := time.Now()
+	echo(t, dialEcho(t, mustStart(t, l, "lost")), 10*time.Second)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	if currentForward(t, "lost") == f {
+		t.Fatal("the tunnel with the lost session stayed")
+	}
+}
+
 func TestKnownRelayGoesBeforeItsHostname(t *testing.T) {
 	address := addressOn("relay.test", 0)
 	keepRelay("relay.test", relayIPs{})
