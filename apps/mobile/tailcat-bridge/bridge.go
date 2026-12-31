@@ -79,7 +79,7 @@ type tunnel interface {
 	DialTCPPort(ctx context.Context, port uint16) (net.Conn, error)
 	Close() error
 	SessionPing(ctx context.Context) error
-	SessionUp() bool
+	SessionSince(start time.Time) bool
 	Relink() bool
 	RenewSession()
 	SetOnline(online bool)

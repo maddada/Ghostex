@@ -6,7 +6,8 @@
 //! message was sent right after the chat was opened (15.2 connection work, over loopback). So a
 //! send has the follower look at the size of this one file a few times, soon at first and then
 //! less and less often, and a file that grew is read at once. Without a send nothing is looked at
-//! more often than before.
+//! more often than before. Where the system tells of the change itself (`FollowerFileState::grew`)
+//! that comes first; the looks are for everywhere else.
 //! SEE-ALSO: run.rs (`only_rows`), session_chat_queue_runtime/send.rs.
 
 use std::path::Path;

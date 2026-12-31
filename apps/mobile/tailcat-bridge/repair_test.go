@@ -40,9 +40,15 @@ func TestEngineFieldsAreThere(t *testing.T) {
 	if err := client.SessionPing(ctx); err != nil {
 		t.Fatalf("session ping: %v", err)
 	}
+	// The computer drops a request that comes within 20 ms of the one before (renewSession).
+	time.Sleep(50 * time.Millisecond)
+	before := time.Now()
 	client.RenewSession()
 	if err := client.SessionPing(ctx); err != nil {
 		t.Fatalf("session ping after renewing the session: %v", err)
+	}
+	if !client.SessionSince(before) {
+		t.Fatal("the session ping was answered in the old session")
 	}
 }
 
@@ -379,10 +385,55 @@ func TestSessionBeginsWithTheHello(t *testing.T) {
 	mustStart(t, l, "session")
 	StopForward("session")
 	port := mustStart(t, l, "session")
-	if !currentForward(t, "session").client.SessionUp() {
+	if !currentForward(t, "session").client.SessionSince(time.Time{}) {
 		t.Fatal("the hello was answered and the session has not begun")
 	}
 	echo(t, dialEcho(t, port), 10*time.Second)
+}
+
+// hastyTunnel asks for two sessions at once when it is told to, as a relay link that stalled delivers them.
+type hastyTunnel struct {
+	tunnel
+	hasty atomic.Bool
+	asked atomic.Int32
+}
+
+func (h *hastyTunnel) RenewSession() {
+	h.asked.Add(1)
+	if h.hasty.Swap(false) {
+		h.tunnel.RenewSession()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		defer cancel()
+		_ = h.tunnel.SessionPing(ctx)
+	}
+	h.tunnel.RenewSession()
+}
+
+func TestLostSessionRequestIsRepeatedSoon(t *testing.T) {
+	var h *hastyTunnel
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		h = &hastyTunnel{tunnel: before(id, token, k)}
+		return h
+	}
+	t.Cleanup(func() { newTunnel = before })
+	l := newLab(t, 933)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "hasty"))
+	defer c.Close()
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "hasty")
+	time.Sleep(50 * time.Millisecond)
+	h.asked.Store(0)
+	h.hasty.Store(true)
+	start := time.Now()
+	f.renewSession()
+	echo(t, c, 10*time.Second)
+	// WireGuard alone asks again after 5 s.
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	t.Logf("a session after %v, asked for %d times", elapsed(start), h.asked.Load())
 }
 
 func TestPacketsStaySmall(t *testing.T) {

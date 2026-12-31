@@ -175,6 +175,8 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 	again := time.NewTicker(pingEvery)
 	defer again.Stop()
 	var renew <-chan time.Time
+	var renewed time.Time
+	var renewWait time.Duration
 	pathAnswered, sessionless := false, false
 	for {
 		select {
@@ -189,6 +191,7 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 				// A session that only ran out needs one more round trip for its handshake; one that needs longer is lost.
 				rtt := time.Duration(res.LatencySeconds * float64(time.Second))
 				renew = time.After(rtt*5/4 + 100*time.Millisecond)
+				renewWait = sessionAgain(rtt)
 			}
 		case err := <-session:
 			if err != nil {
@@ -202,9 +205,14 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 			f.noteRoundTrip(time.Since(start))
 			return nil
 		case <-renew:
-			renew = nil
+			renew = time.After(renewWait)
+			renewWait *= 2
+			if !renewed.IsZero() && f.client.SessionSince(renewed) {
+				continue
+			}
 			log.Printf("tailcat[%s]: the path answers, the session does not; starting a new one", f.id)
 			f.client.RenewSession()
+			renewed = time.Now()
 			send()
 		case <-again.C:
 			send()

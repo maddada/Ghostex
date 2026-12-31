@@ -190,7 +190,8 @@ pub async fn run_session_chat_follower(
     // When the next full round is due.
     let mut round_due = tokio::time::Instant::now();
     loop {
-        // A round that a grown file started (`ExpectedRows`) reads its new rows and rests again.
+        // A round that a grown file started (`FollowerFileState::grew`, `ExpectedRows`) reads its
+        // new rows and rests again.
         let mut only_rows = false;
         if std::mem::take(&mut rest) {
             heartbeat.park();
@@ -199,6 +200,9 @@ pub async fn run_session_chat_follower(
                 _ = resnapshot.notified() => {
                     epoch = stream.begin_generation();
                     want_snapshot = true;
+                }
+                _ = file_state.grew() => {
+                    only_rows = true;
                 }
                 _ = stream.expected().file_grew(resolved.as_deref()) => {
                     only_rows = true;
@@ -558,6 +562,7 @@ pub async fn run_session_chat_follower(
                 &mut drain_state,
                 drain_want_snapshot,
             );
+            drain_state.watch(&drain_path, transcript_agent);
             (drain_state, outcome)
         };
         let drained = if drain_want_snapshot {
