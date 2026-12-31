@@ -10,7 +10,7 @@ use gpui::{App, Context, Hsla, ParentElement as _, Styled as _, div, px};
 use super::element::at;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::chrome_ink;
 use crate::app::native_sidebar::open_in_flow::OpenInFlow;
 
 impl GhostexGpuiApp {

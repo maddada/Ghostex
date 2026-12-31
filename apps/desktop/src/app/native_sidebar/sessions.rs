@@ -614,10 +614,11 @@ impl GhostexGpuiApp {
                 .when(selected, |row| row.child(super::decorations::multi_selected_outline(scale)))
                 // CDXC:Sidebar 2026-09-24 DECISION: User: the drop line between session cards is a straight line, not a top or bottom border that bends into the card's rounded corners; it is the same line project and collection rows use, drawn in the gap beside the card.
                 .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
-                .when(!highlighted && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
+                .when(!highlighted && !boxed && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
-                .when(boxed, |row| {
-                    let (rest, under) = [false, true].map(|over| super::open_in_flow::open_fill(appearance, over)).into();
+                .when(boxed && question_fill.is_none(), |row| {
+                    let rest = super::open_in_flow::open_fill(appearance, false);
+                    let under = super::open_in_flow::open_fill(appearance, true);
                     row.bg(rest).hover(move |row| row.bg(under)).text_color(chrome_color(0xd8d8d8, 0x292929)).child(super::open_in_flow::open_outline(appearance))
                 })
                 .when(open && look == super::open_in_flow::Look::Bar, |row| row.child(super::open_in_flow::open_bar(appearance, highlighted)))
