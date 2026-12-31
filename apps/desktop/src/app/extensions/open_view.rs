@@ -274,6 +274,7 @@ impl GhostexGpuiApp {
                 chat: gpui::WeakEntity::new_invalid(),
                 command,
                 label: Some(tr("Show").to_string()),
+                clock: Default::default(),
                 run: Some(Rc::new(move |cx| {
                     let open =
                         ExtensionViewOpen::clicked(Some(project.clone()), session_id.clone());

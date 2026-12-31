@@ -10,8 +10,8 @@
 //! default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
 //! should have this undo thing please", so the agent is stopped only when the wait is over. The
 //! default is 5 seconds since 2026-12-24 ("looks great make it 5s by default"), 3 before that.
-//! Since 2026-12-28 a new user starts with it off, and whoever has it on is asked once whether to
-//! keep it (packages/settings-catalog/src/unsend.rs).
+//! It is on for everybody, new or not, and after a few messages a card asks once whether to keep it
+//! (2026-12-30, packages/settings-catalog/src/unsend.rs).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
@@ -311,6 +311,11 @@ fn can_wait(state: &ChatState, action: &UserAction, attaching: bool) -> bool {
             .capabilities
             .can_queue
     {
+        return false;
+    }
+    // Stash puts the message straight into the queue paused; it never sends to the agent, so it
+    // does not wait out Unsend.
+    if action.kind == ActionKind::Queue && flag(action, "paused") {
         return false;
     }
     !images.is_empty()
@@ -734,10 +739,27 @@ pub fn send_now(
     context: &ChatContext,
     message: Option<&str>,
 ) -> Vec<Effect> {
-    // Paused while its picture was on its way, it is not paused any more. The ones before it stay so.
-    if let Some(at) = message.and_then(|message| position(state, message)) {
-        let id = state.composer.unsend.waiting[at].id.clone();
-        crate::composer::queue_early::resume_waiting(state, &id);
+    // Paused while its picture was on its way, it is not paused any more. A single row's press
+    // leaves earlier rows paused; SendWaitingNow (no name) sends everything that waits.
+    match message {
+        Some(message) => {
+            if let Some(at) = position(state, message) {
+                let id = state.composer.unsend.waiting[at].id.clone();
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
+        None => {
+            let ids: Vec<String> = state
+                .composer
+                .unsend
+                .waiting
+                .iter()
+                .map(|waiting| waiting.id.clone())
+                .collect();
+            for id in ids {
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
     }
     end_wait(state, context, message)
 }

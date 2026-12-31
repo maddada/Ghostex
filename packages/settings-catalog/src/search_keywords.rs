@@ -353,6 +353,16 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:Sidebar 2026-12-07 (#1353): what people call the two new-session buttons.
         "sidebarShowNewSessionButton" => &["new chat", "new thread", "hide new session", "plus"],
+        "sidebarProjectClickOpens" => &[
+            "first click",
+            "second click",
+            "expand",
+            "collapse",
+            "fold",
+            "unfold",
+            "chevron",
+            "project header",
+        ],
         "sidebarHeaderNewSessionAlwaysShown" => &[
             "new chat",
             "new thread",

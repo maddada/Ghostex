@@ -159,6 +159,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             }
             Vec::new()
         }
+        Event::WindowCovered { covered } => {
+            state.core.window_covered = *covered;
+            Vec::new()
+        }
         Event::Focus { focused } => {
             state.core.focused = Some(*focused);
             Vec::new()

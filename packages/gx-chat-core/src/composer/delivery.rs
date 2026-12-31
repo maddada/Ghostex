@@ -566,6 +566,7 @@ pub(crate) fn resend(
         past_held,
         resend: true,
         unsend: None,
+        start_paused: false,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);

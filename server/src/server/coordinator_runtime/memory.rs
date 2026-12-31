@@ -49,6 +49,9 @@ pub(in crate::server) struct SupervisorMemory {
     /// Each idle thread's clock, for its "idle though a background job waits" report
     /// (coordinators/idle_wait.rs).
     pub(super) idle_waits: HashMap<SessionKey, coordinators::IdleWatch>,
+    /// Each thread's stretch of work, for its "too much for one worker" report
+    /// (coordinators/long_task.rs).
+    pub(super) long_tasks: HashMap<SessionKey, coordinators::LongTaskWatch>,
     /// When each working thread's transcript was last read for the line it is on.
     pub(super) activity_read_at: HashMap<SessionKey, i64>,
     /// What each open thread's transcript last said about its newest turn.
@@ -111,7 +114,7 @@ pub(super) fn back_line(offline_since: i64, back_at: i64) -> String {
     )
 }
 
-pub(super) enum ReportKind {
+pub(in crate::server) enum ReportKind {
     /// Its turn ended; `cut_off` when it went to sleep (or its agent stopped) mid-turn instead.
     Finished {
         cut_off: bool,
@@ -135,23 +138,32 @@ pub(super) enum ReportKind {
     IdleWaiting {
         due: coordinators::IdleDue,
     },
+    /// Busy on one task for long with parts of it left (coordinators/long_task.rs).
+    LongTask {
+        due: coordinators::LongTaskDue,
+    },
     /// Its session stopped unexpectedly and was restarted, or could not be (session_self_heal.rs).
     SelfHeal {
         report: crate::session_self_heal::HealReport,
+    },
+    /// A worker that sits idle without a word (coordinators/worker_words.rs): its wait is over and it
+    /// is asked, or it was asked and did not answer.
+    WithoutAWord {
+        overdue: coordinators::Overdue,
     },
     /// Held in-between update(s) flushed because the thread stayed idle with no follow-up turn
     /// (GitHub #809, coordinators/held_reports.rs).
     HeldIdleFlush,
 }
 
-pub(super) struct PendingReport {
-    pub(super) thread: ThreadRecord,
-    pub(super) kind: ReportKind,
+pub(in crate::server) struct PendingReport {
+    pub(in crate::server) thread: ThreadRecord,
+    pub(in crate::server) kind: ReportKind,
     pub(super) sender: MessageSender,
     pub(super) session: Option<Value>,
 }
 
-pub(super) enum DeliveryItem {
+pub(in crate::server) enum DeliveryItem {
     Note(QueuedCoordinatorNote),
     Report { seq: u64, report: PendingReport },
 }
@@ -165,10 +177,10 @@ impl DeliveryItem {
     }
 }
 
-pub(super) struct Delivery {
+pub(in crate::server) struct Delivery {
     pub(super) coordinator: SessionKey,
     /// Reports and queued thread notes interleaved in true arrival order.
-    pub(super) items: Vec<DeliveryItem>,
+    pub(in crate::server) items: Vec<DeliveryItem>,
     /// The network is back: said first (`follow_network`).
     pub(super) back_line: Option<String>,
     /// Threads that resumed automatically after a usage-limit reset: said once per burst.
@@ -179,14 +191,16 @@ pub(super) struct Delivery {
 }
 
 #[derive(Default)]
-pub(super) struct TickOutput {
-    pub(super) deliveries: Vec<Delivery>,
+pub(in crate::server) struct TickOutput {
+    pub(in crate::server) deliveries: Vec<Delivery>,
     pub(super) compactions: Vec<CompactionStart>,
     pub(super) version_notes: Vec<coordinators::VersionNote>,
     pub(super) conversion_followups: Vec<coordinators::ConversionFollowup>,
     pub(super) active_sends: Vec<PendingActiveSend>,
     /// Inbox answers to workers' question cards (coordinators/worker_question_ping.rs).
     pub(super) question_answers: Vec<coordinators::QuestionAnswerDelivery>,
+    /// Coordinators whose workers a scout looks at now (scout.rs).
+    pub(super) looks: Vec<scout::Look>,
 }
 
 pub(in crate::server) fn now_ms() -> i64 {

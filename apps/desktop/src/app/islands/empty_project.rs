@@ -124,6 +124,11 @@ impl GhostexGpuiApp {
         let others = lanes.list().iter().filter(here).count() > 1;
         let in_view = lanes.current().map(|lane| lane.id);
         let empty = lanes.list().iter().filter(|lane| lane.is_empty());
+        let list = self.gx_store_flow_list();
+        let is_gbots = |strip: &str| {
+            let lane = list.as_ref().and_then(|list| list.lane(strip));
+            lane.is_some_and(|lane| lane.is_gbots())
+        };
         let empty = empty.map(|lane| {
             let strip = self.islands.lanes.flow(lane.id).unwrap_or_default();
             let chats = self.gx_store_flow_last_used(strip, RECENT).into_iter();
@@ -137,7 +142,8 @@ impl GhostexGpuiApp {
             });
             let project = EmptyProject {
                 chats: chats.collect(),
-                starts: strip != GHOSTEX_AI_STRIP,
+                // A GBot's chats start from its row.
+                starts: strip != GHOSTEX_AI_STRIP && !is_gbots(strip),
                 waits: in_view == Some(lane.id) && self.gx_store_flow_chat_comes(),
                 others,
             };

@@ -163,6 +163,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::StopSessionBackgroundTask => "stopSessionBackgroundTask",
         ChatRpcMethod::ReloadSessionConnectors => "reloadSessionConnectors",
         ChatRpcMethod::RestartSessionInMode => "restartSessionInMode",
+        ChatRpcMethod::StopAskingInChat => "stopAskingInChat",
         ChatRpcMethod::SetSessionClaudeChrome => "setSessionClaudeChrome",
         ChatRpcMethod::SetAutomaticCompaction => "setAutomaticCompaction",
         ChatRpcMethod::HoldSessionChatSend => "holdSessionChatSend",

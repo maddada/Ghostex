@@ -5,6 +5,8 @@ use std::fs;
 
 use sha2::{Digest, Sha256};
 
+use super::settings_sync_follow_main::{existing, Computer};
+use super::settings_sync_unsend::synced;
 use super::*;
 
 fn computer(temp: &tempfile::TempDir) -> Arc<AppState> {
@@ -135,4 +137,28 @@ async fn a_synced_account_change_keeps_new_sessions_on_the_hub() {
         Some(&pinned("cliproxy:hub1"))
     );
     assert_eq!(chosen.get(&Provider::Codex), None);
+}
+
+/// Work's Columns view had a setting until 15.1; computers on 15.0 still sync it.
+#[tokio::test]
+async fn a_setting_this_version_no_longer_has_stays_synced_and_is_never_written_here() {
+    const GONE: &str = "coordinator/setting/coordinatorBoardView";
+    const KNOWN: &str = "always/setting/chatUnsendSeconds";
+    let mut new = Computer::new("S1a", existing(json!({ "syncCoordinator": true }))).await;
+    let sent_at = chrono::Utc::now().timestamp_millis();
+    let entry = |key: &str, value: Value| {
+        json!({ "key": key, "value": value, "origin": "S9z",
+            "hlc": format!("{sent_at:013}-000000-S9z") })
+    };
+    let entries = json!([entry(GONE, json!("columns")), entry(KNOWN, json!(9))]);
+    exchange(&new.state, entries).await;
+    new.app_saves().await;
+    // Later rounds, with nothing new, don't bring it back either.
+    for _ in 0..2 {
+        assert_eq!(exchange(&new.state, json!([])).await[GONE], "columns");
+        new.app_saves().await;
+    }
+    assert_eq!(new.settings()["chatUnsendSeconds"], json!(9));
+    assert_eq!(new.settings().get("coordinatorBoardView"), None);
+    assert_eq!(synced(&new, GONE), Some(json!("columns")));
 }

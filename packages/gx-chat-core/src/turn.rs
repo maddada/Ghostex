@@ -42,7 +42,11 @@ pub(crate) fn dispatch(
     let mut effects = Vec::new();
     // A hidden chat held its redraw clocks and its accounts poll; the tick right after the
     // show fires whatever they owe, so the document this turn publishes is already current.
-    let shown_again = state.core.hidden && matches!(event, Event::Visibility { shown: true });
+    // A window uncovered again owes its git reads the same way, unless the chat is hidden.
+    let shown_again = (state.core.hidden && matches!(event, Event::Visibility { shown: true }))
+        || (!state.core.hidden
+            && state.core.window_covered
+            && matches!(event, Event::WindowCovered { covered: false }));
     for expanded in expand(event) {
         effects.extend(events::dispatch(state, &expanded, context));
     }

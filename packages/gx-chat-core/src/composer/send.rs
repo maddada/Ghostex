@@ -143,9 +143,39 @@ pub fn begin_named(
     caret: Option<usize>,
     named: Option<String>,
 ) -> Vec<Effect> {
+    begin_with_pause(
+        state,
+        context,
+        mode,
+        text,
+        version,
+        image_paths,
+        interrupt,
+        caret,
+        named,
+        false,
+    )
+}
+
+/// [`begin_named`], with `start_paused` for Stash (Q3826): queues the message already paused,
+/// even when the agent is idle.
+#[allow(clippy::too_many_arguments)]
+pub fn begin_with_pause(
+    state: &mut ChatState,
+    context: &ChatContext,
+    mode: SubmissionMode,
+    text: &str,
+    version: Option<crate::composer::queue::DraftVersion>,
+    image_paths: Vec<String>,
+    interrupt: bool,
+    caret: Option<usize>,
+    named: Option<String>,
+    start_paused: bool,
+) -> Vec<Effect> {
     // The answers an exported page gave, pasted into the chat box, go to gxserver's import, which
     // sends the agent the page's own answers message (`questions/page_import.rs`).
-    if mode != SubmissionMode::Compact
+    if !start_paused
+        && mode != SubmissionMode::Compact
         && image_paths.is_empty()
         && crate::questions::page_import::is_exported_answers(text)
     {
@@ -209,7 +239,7 @@ pub fn begin_named(
             .any(|slot| slot.hold.is_none());
     let mut answers = match mode {
         SubmissionMode::Compact => None,
-        _ if !image_paths.is_empty() || attaching_waits => None,
+        _ if start_paused || !image_paths.is_empty() || attaching_waits => None,
         _ => crate::questions::inline_answers::typed_answers(state, text),
     }
     .unwrap_or_default();
@@ -247,7 +277,8 @@ pub fn begin_named(
         }),
         (_, version) => version,
     };
-    // A side chat starts now whatever the main agent is doing: it is never queued behind it.
+    // A side chat starts now whatever the main agent is doing: it is never queued behind it, and
+    // Stash refuses it (`actions::submit_now`).
     let side_chat = crate::composer::side_chat::starts_side_chat(state, text);
     let mode = if side_chat && mode == SubmissionMode::Queue {
         SubmissionMode::Send
@@ -267,6 +298,11 @@ pub fn begin_named(
     let send_request_id = submission_send_request_id(state, context, mode, text, named);
     // The same message as before, whose first copy may have arrived.
     let tried = failed.is_some_and(|failed| Some(failed.send_request_id) == send_request_id);
+    if start_paused {
+        if let Some(id) = send_request_id.as_deref() {
+            crate::composer::queue_early::pause_waiting(state, id);
+        }
+    }
     let capabilities = crate::composer::document::queue(state).capabilities;
     let steps = match submission_steps(
         text,
@@ -352,6 +388,7 @@ pub fn begin_named(
         past_held: false,
         resend: false,
         unsend,
+        start_paused,
     };
     draw_at_enter(state, context, &mut submission);
     let mut effects = start_or_wait(state, context, submission);
@@ -802,13 +839,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             vec![effect]
         }
         SendPhase::QueueText => {
+            let start_paused = submission.start_paused;
             let send_request_id = submission.send_request_id.clone();
             let version = version.filter(|_| !submission.draft_unsaved);
             let mut params = json!({ "text": queued_text, "draftVersion": version });
             if !submission.image_paths.is_empty() {
                 params["imagePaths"] = json!(submission.image_paths);
             }
-            if hold_for_gate(state, context) {
+            if !start_paused && hold_for_gate(state, context) {
                 return Vec::new();
             }
             let request_id = state.core.allocate_request_id();
@@ -818,6 +856,8 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
                 crate::composer::queue_early::mark(state, Some(&id), &mut params);
+            } else if start_paused {
+                params["paused"] = json!(true);
             }
             crate::composer::unsend::name_copy(state, context, &mut params);
             vec![Effect::SendRpc {

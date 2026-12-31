@@ -5,7 +5,7 @@
 //! - `op: "menu"`: `agent`, `model`, `effort`, the view the client keeps (`tab`, `query`,
 //!   `legacyOpen`) and its starred models (`favorites`); answers `{ menu, custom, off, auto }`.
 //! - `op: "pick"`: the same, plus one of `key` (a row of the open tab, with `effort` when the
-//!   keyboard or the Reasoning list moved one), `trait: { id, value }` (Reasoning or Context
+//!   keyboard or the slider moved one), `trait: { id, value }` (Reasoning or Context
 //!   Window), `custom: true` (the Custom command row), `off: true` (the Off row) or `auto: true`
 //!   (Automatic); answers `{ pick, menu, custom, off, auto, label }`.
 //! - `op: "label"`: `agent`, `model`, `effort`; answers how the pick reads on the row's button,
@@ -385,7 +385,12 @@ async fn run_test_background_model(
         let _ = pipe.write_all(prompt.as_bytes()).await;
         drop(pipe);
     }
-    let output = match tokio::time::timeout(TEST_MODEL_TIMEOUT, process.wait_with_output()).await {
+    let output = match tokio::time::timeout(
+        TEST_MODEL_TIMEOUT,
+        crate::platform::child_output::wait_with_output(process),
+    )
+    .await
+    {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             return Ok(json!({

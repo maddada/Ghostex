@@ -151,6 +151,7 @@ pub fn submit(
             past_held: false,
             resend: false,
             unsend: None,
+            start_paused: false,
         },
     )
 }

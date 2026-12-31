@@ -21,6 +21,15 @@ pub(crate) const QUEUE_ICON: &str = "titlebar/playlist-add.svg";
 /// Comment + queue, beside it (gx-chat-core `extras::suggestion_queue::comment`).
 pub(crate) const COMMENT_ICON: &str = "titlebar/message-plus.svg";
 pub(crate) const DISMISS_ICON: &str = "titlebar/x.svg";
+/// The icon of an answer that queues a suggestion, with the user's comment or without.
+pub(crate) fn queue_answer_icon(answer: &Value) -> Option<&'static str> {
+    if answer["comment"].is_object() {
+        Some(COMMENT_ICON)
+    } else {
+        (answer["queues"] == true).then_some(QUEUE_ICON)
+    }
+}
+
 /// The least room a title keeps beside its row's buttons.
 const LEAST_TITLE: f32 = 160.0;
 /// The most a card keeps free for longer suggestions after it: about four lines.
@@ -32,7 +41,7 @@ impl NativeChatView {
     /// row's card has both.
     ///
     /// CDXC:Coordinators 2026-12-26 DECISION:
-    /// User, shown Queue it as a word on a row: "i dont want queue it as a word button it should be icon button always pls and dismiss also should be there". Queue it is an icon with its name in the tooltip wherever a suggestion has it (rows here and in the Inbox of all projects, the card, both Catch ups) and every row has Dismiss beside it, both under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs, which supersedes "without hovering"). The phone does the same (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx, src/screens/InboxScreen.tsx).
+    /// User, shown Queue it as a word on a row: "i dont want queue it as a word button it should be icon button always pls and dismiss also should be there". Queue it is an icon with its name in the tooltip wherever a suggestion has it (rows here and in the Inbox of all projects, and the card; both Catch ups say its words, CDXC:Inbox 2026-12-30 in gx-chat-core extras/suggestion_queue.rs) and every row has Dismiss beside it, both under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs, which supersedes "without hovering"). The phone does the same (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx, src/screens/InboxScreen.tsx).
     pub(super) fn row_suggestion_buttons(
         &self,
         row: &Value,

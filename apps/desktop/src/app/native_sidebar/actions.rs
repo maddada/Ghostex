@@ -69,6 +69,10 @@ impl GhostexGpuiApp {
             // 2026-11-21 on `toggle_gpui_titlebar_notifications_popup_at`).
             let anchor = self.native_sidebar.more_button_bounds.get();
             self.toggle_gpui_titlebar_notifications_popup_at(anchor, window, cx);
+        } else if action.command["action"] == ghostex_gx_core::NEW_SPACE_ACTION
+            || (action.command["type"] == "editSpace" && action.command["spaceId"].is_null())
+        {
+            self.open_new_space(window, cx);
         } else if action.command["type"] == "removeActiveProjects" {
             // The Active projects star's menu (active_projects.rs).
             self.remove_native_active_projects(cx);
@@ -185,11 +189,6 @@ impl GhostexGpuiApp {
         // Back with its project (gx_store/chat_places.rs).
         if command["type"] == "placeSession" {
             self.gx_store_place_session(&command, cx);
-            return;
-        }
-        // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
-        if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
-            self.bring_back_native_sidebar_fork(&command["message"], cx);
             return;
         }
         // Mark Unread on a session row or multi-selection (Q5425): sets the unseen attention dot

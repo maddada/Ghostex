@@ -146,9 +146,12 @@ pub fn document_with(
     into.model_hold_card =
         crate::menus::picker::hold_card::model_hold_card(state, inputs.menu.as_ref());
 
-    into.fork_branches =
-        match fork_branches_projection(&pickers.fork_branches.branches, context.now_ms) {
-            Value::Null => Tri::Null,
-            value => Tri::Value(value),
-        };
+    into.fork_branches = match fork_branches_projection(
+        &pickers.fork_branches.branches,
+        crate::extras::side_chats::is_side_chat(state.session.side_chat_of.as_ref()),
+        context.now_ms,
+    ) {
+        Value::Null => Tri::Null,
+        value => Tri::Value(value),
+    };
 }

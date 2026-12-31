@@ -1,10 +1,11 @@
 //! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
-//! Dismiss, and Seen or Next, with a page's own two buttons at its end (page_bar.rs). And the last
-//! thing done with its Undo, at the bottom of the list.
+//! Dismiss, and Seen or Next, with Seen or Merge for a page for review at its end (page_bar.rs). And
+//! the last thing done with its Undo, at the bottom of the list.
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
-//! User, of a Live page in Catch up: "maximise the height of the embedded live pages ... we can do something about one below", then on the page "Catch up: more height for the page" picked "Submit joins the row" and writing a reply "in the row" (Q3483, Q3484). So there is one slim row under every item, the page's Ask for changes and Submit stand at its right end, and the reply box takes the row's place and grows up from it.
+//! User, of a Live page in Catch up: "maximise the height of the embedded live pages ... we can do something about one below", then on the page "Catch up: more height for the page" picked writing a reply "in the row" (Q3484). So there is one slim row under every item, and the reply box takes the row's place and grows up from it. "Submit joins the row", picked there too (Q3483), was superseded on 2026-12-30: the page's own Send stands in the page's bottom right corner, right above this row (server/src/visual_pages/kit/send_bar.js).
 
+use ghostex_gx_chat_core::extras::suggestion_queue::in_card_order;
 use ghostex_gx_core::{InboxMark, InboxRun, InboxRunPhase, InboxRunStep, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
@@ -27,14 +28,14 @@ use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at};
-use crate::app::native_inbox::rows::text;
+use crate::app::native_inbox::rows::{review_press, text};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
 use crate::app::window::toast::{
-    StandingUndo, TOAST_CARD_HEIGHT, standing_toast, standing_toast_corner,
+    StandingUndo, TOAST_CARD_HEIGHT, UndoClock, standing_toast, standing_toast_corner,
 };
 
 const REPLY_ROWS: usize = 7;
@@ -46,8 +47,7 @@ const BAR_FOOT: f32 = 6.0;
 pub(super) const BAR_BUTTON: f32 = 30.0;
 /// The bar with the line over it.
 pub(super) const BAR_HEIGHT: f32 = BAR_TOP + BAR_BUTTON + BAR_FOOT + 1.0;
-/// Seats narrower than this can't be read beside a page's own buttons, which then float over the
-/// page.
+/// Seats narrower than this can't be read beside Seen or Merge, which then stands over the row.
 const SEAT_LEAST: f32 = 56.0;
 /// The last thing done's distance from the page's bottom.
 pub(super) const NOTICE_FOOT: f32 = 14.0;
@@ -87,19 +87,13 @@ fn run_bar(lined: bool, p: &ModalPalette) -> gpui::Div {
         })
 }
 
-/// The five seats in the middle of what `own` leaves them, which stands at the row's end.
-fn run_seats(own: Option<AnyElement>, keeps_room: bool) -> (gpui::Div, gpui::Div) {
-    let seats = h_flex()
+/// The five seats in the middle of the row.
+fn run_seats() -> gpui::Div {
+    h_flex()
         .flex_1()
         .min_w_0()
         .justify_center()
-        .gap(at(SEATS_GAP));
-    let own = h_flex()
-        .flex_shrink_0()
-        .justify_end()
-        .when(keeps_room, |room| room.w(at(OWN_ROOM)))
-        .children(own);
-    (seats, own)
+        .gap(at(SEATS_GAP))
 }
 
 /// One of the bar's five places, as wide on every item.
@@ -194,8 +188,7 @@ impl RunSeat {
 
 /// Seen, on what is only there to be seen: a finished item, or a page that asks nothing.
 pub(super) fn run_seen(row: &Value) -> Option<Value> {
-    let approves = row["review"]["approve"]["command"].is_object();
-    if row["finished"] == true && !approves {
+    if row["finished"] == true && review_press(row).is_none() {
         return Some(row["read"].clone());
     }
     let dismiss = &row["dismiss"];
@@ -219,37 +212,26 @@ fn dismisses(row: &Value, answer: &Value) -> bool {
     text(row, "kind") == "suggestion" && answer["command"]["type"] == "markAllInboxRead"
 }
 
-/// The numbered answers above the bar: Approve for what is for review, and an item's own without
+/// The numbered answers above the bar: Seen or Merge for what is for review, and an item's own without
 /// what the bar has.
 pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
-    let approve = &row["review"]["approve"];
-    if approve["command"].is_object() {
+    if let Some((word, command)) = review_press(row) {
         return vec![json!({
-            "label": crate::app::native_inbox::rows::approve_word(approve),
-            "command": approve["command"],
-            "approves": true,
+            "label": word,
+            "command": command,
+            "approves": word == "Merge",
+            "sees": word == "Seen",
         })];
     }
-    let comment = &row["comment"];
-    (row["answers"].as_array().into_iter().flatten())
+    let answers = (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !dismisses(row, answer))
         .cloned()
-        // After Queue it: a press opens the box for the words that go with it.
-        .chain(
-            comment["command"]
-                .is_object()
-                .then(|| json!({ "label": comment["label"], "comments": true })),
-        )
-        .collect()
-}
-
-/// The icon of an answer that queues a suggestion, with the user's comment or without.
-pub(super) fn queue_icon(answer: &Value) -> Option<&'static str> {
-    if answer["comments"] == true {
-        Some(crate::app::native_chat::COMMENT_ICON)
-    } else {
-        (answer["queues"] == true).then_some(crate::app::native_chat::QUEUE_ICON)
-    }
+        .collect();
+    // A press opens the box for the words that go with it.
+    let comment = &row["comment"];
+    let comment = (comment["command"].is_object())
+        .then(|| json!({ "label": comment["label"], "comment": comment }));
+    in_card_order(answers, comment)
 }
 
 impl InboxPage {
@@ -294,6 +276,7 @@ impl InboxPage {
                 key: Some(key_of("catchUpUndo"))
                     .filter(|key| !key.is_empty())
                     .map(|key| key_cap(&key, p).into_any_element()),
+                clock: self.undo_clock(run, cx),
                 press: Box::new(move |window, cx| press(&(), window, cx)),
             }
         });
@@ -315,6 +298,10 @@ impl InboxPage {
         })
     }
 
+    fn undo_clock(&self, run: &InboxRun, cx: &gpui::App) -> Option<UndoClock> {
+        self.app.upgrade()?.read(cx).inbox_run_undo_clock(run, cx)
+    }
+
     /// Whether the page's top row says the newest thing done.
     pub(super) fn has_low_notice(&self, run: &InboxRun) -> bool {
         run.last_done().is_some() && self.run_notice_place(run) == NoticePlace::Top
@@ -333,6 +320,7 @@ impl InboxPage {
         let what = masked_string(ghostex_i18n::tr_sent(&done.what).to_string());
         let undo = run.undoable().is_some().then(|| {
             RunButton::new("Undo")
+                .clock(self.undo_clock(run, cx))
                 .key(key_of("catchUpUndo"))
                 .look(Look::Quiet)
                 .draw("inbox-run-undo", p)
@@ -400,7 +388,7 @@ impl InboxPage {
             )
             .child(
                 RunButton::new(match reply.write {
-                    InboxWrite::Comment => suggestion_types::COMMENT_AND_QUEUE,
+                    InboxWrite::Comment => suggestion_types::REPLY,
                     _ => "Send",
                 })
                 .key("\u{21b5}")
@@ -562,16 +550,23 @@ impl InboxPage {
             )
         };
         let own = (row["page"].is_object())
-            .then(|| self.page_buttons(&on, &row, gone, p, cx))
+            .then(|| self.row_approve(&on, &row, gone, p, cx))
             .flatten();
-        let (seats, own) = run_seats(own, self.row_takes_page_buttons());
-        let seats = seats
+        // The seats keep this end free on every item (`run_seat_sizes`).
+        let own = own.map(|own| {
+            div()
+                .absolute()
+                .right(at(BAR_EDGE))
+                .top(at(BAR_TOP))
+                .child(own)
+        });
+        let seats = run_seats()
             .child(later)
             .child(snooze_seat)
             .child(reply_seat)
             .child(fourth)
             .child(next);
-        bar.child(seats).child(own).into_any_element()
+        bar.relative().child(seats).children(own).into_any_element()
     }
 
     /// The bar of the last card: Done where Seen and Next were, and nothing in the other seats.
@@ -583,8 +578,7 @@ impl InboxPage {
     ) -> AnyElement {
         let sizes = self.run_seat_sizes();
         let empty = || div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0));
-        let (seats, own) = run_seats(None, self.row_takes_page_buttons());
-        let seats = seats.children((0..4).map(|_| empty())).child(
+        let seats = run_seats().children((0..4).map(|_| empty())).child(
             RunSeat::new("Done", sizes)
                 .last()
                 .key(key)
@@ -600,7 +594,7 @@ impl InboxPage {
                     }),
                 ),
         );
-        run_bar(true, p).child(seats).child(own).into_any_element()
+        run_bar(true, p).child(seats).into_any_element()
     }
 
     /// The bar's room for its buttons.
@@ -612,15 +606,15 @@ impl InboxPage {
         self.page_width() - list - 2.0 * BAR_EDGE
     }
 
-    /// Whether the bar has room for a page's own two buttons beside the seats.
-    pub(super) fn row_takes_page_buttons(&self) -> bool {
-        seat_sizes(self.run_bar_width() - OWN_ROOM).seat >= SEAT_LEAST
+    /// Whether the bar has room for Seen or Merge beside the seats.
+    pub(super) fn row_takes_approve(&self) -> bool {
+        seat_sizes(self.run_bar_width() - 2.0 * OWN_ROOM).seat >= SEAT_LEAST
     }
 
     pub(super) fn run_seat_sizes(&self) -> SeatSizes {
         let room = self.run_bar_width();
-        seat_sizes(match self.row_takes_page_buttons() {
-            true => room - OWN_ROOM,
+        seat_sizes(match self.row_takes_approve() {
+            true => room - 2.0 * OWN_ROOM,
             false => room,
         })
     }

@@ -579,6 +579,7 @@ impl GhostexGpuiApp {
                     chat: WeakEntity::new_invalid(),
                     command: json!({ "heyGhostexMove": message.request_id }),
                     label: Some("Move".to_string()),
+                    clock: Default::default(),
                     run: Some(Rc::new(move |cx| {
                         let _ = app.update(cx, |app, cx| {
                             app.move_hey_ghostex(message.clone(), cx);

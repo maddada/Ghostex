@@ -10,8 +10,8 @@ use ghostex_gx_core::unified_sidebar::{
     UnifiedSpaceScope,
 };
 use ghostex_gx_core::{
-    Core, Event, Intent, MachineId, MachineTabInput, SideStateUpdate, SidebarInputs,
-    SidebarViewModel, ACTIVE_SPACE_ID, MACHINE_STATE_CONNECTED,
+    Core, Event, Intent, MachineId, MachineTabInput, OpenedLast, ProjectKey, SessionKey,
+    SideStateUpdate, SidebarInputs, SidebarViewModel, ACTIVE_SPACE_ID, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -74,11 +74,13 @@ fn lead(extra: Value) -> Value {
 fn frame(server_id: &str, projects: &[(&str, &str)], chats: &[Value]) -> String {
     let rows = projects.iter().map(|(id, path)| {
         // Two clones of one repository.
-        let origin =
-            matches!(*id, "release" | "mine").then_some("https://github.com/me/release.git");
+        let origin = matches!(*id, "release" | "mine" | "worker-release")
+            .then_some("https://github.com/me/release.git");
         json!({
             "projectId": id,
             "isHome": *id == "home",
+            // A folder only an agent's worker made a project.
+            "addedByAgent": id.starts_with("worker-"),
             "gitRemoteOriginUrl": origin,
             "title": id,
             "path": path,
@@ -423,4 +425,114 @@ fn an_agents_folder_counts_once_the_user_wrote_in_it() {
     assert_eq!(alone(&projects, &[terminal.clone(), agents]), ["site"]);
     let wrote = chat("release", "C", json!({ "lastUserMessageAt": AN_HOUR_AGO }));
     assert_eq!(alone(&projects, &[terminal, wrote]), ["release", "site"]);
+}
+
+/// Every project the full list draws, each with its chats.
+fn all_projects(core: &Core, change: impl Fn(&mut SidebarInputs)) -> Vec<(String, Vec<String>)> {
+    let mut inputs = inputs();
+    inputs.settings.sidebar_spaces_enabled = false;
+    change(&mut inputs);
+    let view = SidebarViewModel::build_from_scratch(core, &inputs, NOW_MS);
+    let groups = view.groups.iter().map(|group| {
+        let rows = group.core.sessions.iter();
+        let mut chats: Vec<String> = rows.map(|chat| chat.row.alias.clone()).collect();
+        chats.sort();
+        (group.core.title.clone(), chats)
+    });
+    groups.collect()
+}
+
+/// The user's yes to Q3762 (`is_empty_worker_folder` in sidebar_view/assemble.rs).
+#[test]
+fn a_folder_only_a_worker_made_a_project_is_not_in_the_full_list() {
+    let projects = [
+        ("shop", "/home/me/shop"),
+        ("worker-clock", "/home/me/clock"),
+    ];
+    let shop = |chats: &[&str]| {
+        let chats = chats.iter().map(|chat| (*chat).to_string()).collect();
+        ("shop".to_string(), chats)
+    };
+    let clock = |chat: &str| {
+        let chats = Vec::from_iter((!chat.is_empty()).then(|| chat.to_string()));
+        ("worker-clock".to_string(), chats)
+    };
+    let list = |chats: &[Value]| all_projects(&core((&projects, chats), (&[], &[])), |_| {});
+
+    // The worker is under its coordinator, and stays there once it is done.
+    let working = thread("worker-clock", "build", json!({ "activity": "working" }));
+    let list_of_working = list(&[lead(json!({})), working]);
+    assert_eq!(list_of_working, [shop(&["build", "lead"])]);
+    assert_eq!(list(&[lead(json!({}))]), [shop(&["lead"])]);
+
+    // A chat of its own, and a worker whose coordinator is gone, need the project.
+    let own = chat("worker-clock", "mine", json!({}));
+    assert_eq!(
+        list(&[lead(json!({})), own]),
+        [shop(&["lead"]), clock("mine")]
+    );
+    let left = thread("worker-clock", "build", json!({}));
+    assert_eq!(list(&[left]), [shop(&[]), clock("build")]);
+
+    // Neither row counts or brings it back but Show hidden.
+    let alone = core((&projects, &[lead(json!({}))]), (&[], &[]));
+    let all = |inputs: &mut SidebarInputs| {
+        inputs.settings.hide_projects_without_sessions = true;
+        inputs.ui.show_all_projects = true;
+    };
+    assert_eq!(all_projects(&alone, all), [shop(&["lead"])]);
+    let hidden = |inputs: &mut SidebarInputs| inputs.ui.show_hidden = true;
+    assert_eq!(all_projects(&alone, hidden), [shop(&["lead"]), clock("")]);
+}
+
+/// In Flow an open chat keeps its project in the list, but a worker is drawn under its coordinator.
+#[test]
+fn opening_a_worker_in_flow_does_not_bring_its_folder_back() {
+    let projects = [
+        ("shop", "/home/me/shop"),
+        ("worker-clock", "/home/me/clock"),
+    ];
+    let core = core(
+        (
+            &projects,
+            &[
+                lead(json!({})),
+                thread("worker-clock", "build", json!({ "activity": "working" })),
+            ],
+        ),
+        (&[], &[]),
+    );
+    let opened = |inputs: &mut SidebarInputs| {
+        let worker = SessionKey {
+            machine: MachineId::Local,
+            project_id: "worker-clock".to_string(),
+            session_id: "build".to_string(),
+        };
+        let shop = ProjectKey {
+            machine: MachineId::Local,
+            project_id: "shop".to_string(),
+        };
+        inputs.ui.opened_last = OpenedLast::Flow {
+            session: Some(worker),
+            group: Some(shop.to_sidebar_group_id()),
+        };
+    };
+    let names: Vec<String> = all_projects(&core, opened)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["shop"]);
+}
+
+#[test]
+fn the_users_own_copy_of_a_workers_folder_keeps_the_project() {
+    let mine = [("mine", "/Users/me/release")];
+    let workers = [("worker-release", "/home/me/release")];
+    let count = |there: &[(&str, &str)]| {
+        let core = core((&workers, &[]), (there, &[]));
+        all_projects(&core, |_| {}).len()
+    };
+    assert_eq!(count(&mine), 1);
+    assert_eq!(count(&workers), 0);
+    assert_eq!(count(&[]), 0);
 }

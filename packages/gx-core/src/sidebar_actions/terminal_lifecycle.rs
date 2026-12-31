@@ -8,14 +8,16 @@ use serde_json::Value;
 use crate::core::Core;
 use crate::keys::SessionKey;
 
-use super::lifecycle::replacement_focus_for_transition;
+use super::close::cascade_close_sessions;
+use super::lifecycle::replacement_focus_excluding;
 
 /// The row that takes the focus when a tab's Close or Sleep did not name its own replacement:
-/// the next running row of the project, in the list's order, and only when the closing row is
-/// the focused one (`resolveLocalProjectListTransitionFocusTarget`).
+/// the next running row of the project, in the list's order, and only when the closing row (or
+/// one of its cascade-closing descendants) is the focused one.
 pub fn terminal_lifecycle_fallback_focus(core: &Core, session: &SessionKey) -> Option<SessionKey> {
     let focused = core.focus().focused_session.clone();
-    replacement_focus_for_transition(core, session, focused.as_ref())
+    let cascade = cascade_close_sessions(core, session);
+    replacement_focus_excluding(core, session, focused.as_ref(), &cascade)
 }
 
 /// Whether a `/api/transitionSession` answer lets the tab show the transition.

@@ -69,7 +69,7 @@ they ask for one.
    ghostex coordinator setup threads simple --agent codex   # which model new threads use
    ghostex agents default claude --model opus --effort high # what its new chats start on
    ghostex agents hide <agent>                # hide an agent nobody uses
-   ghostex projects close --unused-for 30d    # tidy the sidebar (chats stay)
+   ghostex projects close <project>|--unused-for 30d [--dry-run] # tidy the sidebar (chats stay; also reopen)
    ghostex spaces                             # Spaces: create, rename, delete, add, remove
    ghostex notifications clear --before today # clear what is finished
    ghostex open-page usage                    # an Open button for a page of the app

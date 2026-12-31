@@ -12,6 +12,7 @@
 use serde_json::{Value, json};
 
 use super::model::NativeSidebarSpace;
+use super::space_tabs::TAB_WIDTH;
 
 /// How narrow a tile gets before one of them moves into the menu, before the zoom: its 16pt icon
 /// and 2pt on either side.
@@ -81,6 +82,64 @@ impl SpaceRowTiles {
             } else {
                 return (self, width.max(0.0));
             }
+        }
+    }
+}
+
+/// The room a tab's icon takes in front of its name, and the room after the name, before the zoom.
+pub(super) const NAME_START: f32 = 25.0;
+const NAME_END: f32 = 7.0;
+/// What a tab needs beside its name to show all of it.
+pub(super) const NAME_ROOM: f32 = NAME_START + NAME_END;
+/// The widest a tab with a name gets, and the narrowest one whose name is still worth cutting.
+const NAMED_TAB_MAX: f32 = 140.0;
+const NAMED_TAB_MIN: f32 = 60.0;
+
+/// Which Spaces show their name beside their icon. People who started with Spaces in the sidebar
+/// see names (space_start/); everyone else sees icons, as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum TabNames {
+    #[default]
+    None,
+    /// Every one, each `width` wide.
+    All { width: f32 },
+    /// Only the picked one, at `index`, where all of them don't fit.
+    Picked { index: usize, width: f32 },
+}
+
+impl TabNames {
+    /// The names that fit in `room`, where the Spaces stand with their gaps. `names` is how wide
+    /// each name is, `picked` the Space the user is in.
+    pub(super) fn fit(names: &[f32], picked: Option<usize>, room: f32) -> Self {
+        let need = |name: f32| (name + NAME_ROOM).clamp(TAB_WIDTH, NAMED_TAB_MAX);
+        let widest = names.iter().map(|name| need(*name)).fold(0.0, f32::max);
+        let count = names.len() as f32;
+        if names.is_empty() {
+            return Self::None;
+        }
+        if count * (widest + GAP) - GAP <= room {
+            return Self::All { width: widest };
+        }
+        let Some(index) = picked.filter(|index| *index < names.len()) else {
+            return Self::None;
+        };
+        let left = room - (count - 1.0) * (TAB_WIDTH + GAP);
+        let width = need(names[index]).min(left);
+        if width < NAMED_TAB_MIN.min(need(names[index])) {
+            return Self::None;
+        }
+        Self::Picked { index, width }
+    }
+
+    /// How wide the tab at `index` is with its name, `None` when it shows its icon alone.
+    pub(super) fn width(self, index: usize) -> Option<f32> {
+        match self {
+            Self::None => None,
+            Self::All { width } => Some(width),
+            Self::Picked {
+                index: picked,
+                width,
+            } => (index == picked).then_some(width),
         }
     }
 }
@@ -158,6 +217,38 @@ mod tests {
             "attentionCount": 0}),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_tabs_show_every_name_or_only_the_picked_one() {
+        // Two short names beside each other, both as wide as the wider one.
+        assert_eq!(
+            TabNames::fit(&[30.0, 40.0], Some(0), 150.0),
+            TabNames::All { width: 72.0 }
+        );
+        // Too narrow for both: the Space the user is in keeps its name.
+        let narrow = TabNames::fit(&[30.0, 40.0], Some(1), 120.0);
+        assert_eq!(
+            narrow,
+            TabNames::Picked {
+                index: 1,
+                width: 72.0
+            }
+        );
+        assert_eq!(narrow.width(0), None);
+        assert_eq!(narrow.width(1), Some(72.0));
+        // In Home or Other, no Space of the user's is picked.
+        assert_eq!(TabNames::fit(&[30.0, 40.0], None, 120.0), TabNames::None);
+        // A long name is cut, but never to a stub.
+        assert_eq!(
+            TabNames::fit(&[300.0], Some(0), 100.0),
+            TabNames::Picked {
+                index: 0,
+                width: 100.0
+            }
+        );
+        assert_eq!(TabNames::fit(&[300.0], Some(0), 40.0), TabNames::None);
+        assert_eq!(TabNames::fit(&[], None, 100.0), TabNames::None);
     }
 
     #[test]

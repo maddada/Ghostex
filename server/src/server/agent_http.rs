@@ -392,6 +392,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                         );
                         super::never_stop::card_stored(state, project_id, session_id);
                     }
+                    crate::stop_asking::activity_changed(state, project_id, session_id);
                     crate::autopilot::signal_turn_ended(project_id, session_id);
                     crate::accounts::queued_switch::turn_ended(project_id, session_id);
                 }

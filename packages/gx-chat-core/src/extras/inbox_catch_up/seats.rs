@@ -2,7 +2,7 @@
 //! button that goes on stands where it stood on the card before.
 //!
 //! CDXC:Coordinators 2026-12-26 DECISION:
-//! User: "seen button here moves around so i can't just tap in the same spot always", and of six ways picked "Five fixed seats": Later, Snooze, Reply, Open or Dismiss, and last Seen or Next, each in a place of its own. What a card doesn't have is dimmed, not gone. A press in the last seat never approves or answers: on a question, a page to review, a suggestion or an approval it says Next and leaves the item waiting, and Approve stands with the numbered answers above the bar. The same goes for → (Seen).
+//! User: "seen button here moves around so i can't just tap in the same spot always", and of six ways picked "Five fixed seats": Later, Snooze, Reply, Open or Dismiss, and last Seen or Next, each in a place of its own. What a card doesn't have is dimmed, not gone. A press in the last seat never approves or answers: on a question, a page to review, a suggestion or an approval it says Next and leaves the item waiting, and Approve (Seen since 2026-12-30, on what is only to look at) stands with the numbered answers above the bar. The same goes for → (Seen).
 //! SEE-ALSO: apps/desktop native_chat/inbox_catch_up/seats.rs (their sizes) and native_inbox/run/bar.rs (the full Inbox's), the phone's src/chat/native/cards/InboxCatchUp.tsx and src/screens/inbox/RunFoot.tsx.
 
 use serde_json::{json, Value};

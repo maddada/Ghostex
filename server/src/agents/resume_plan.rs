@@ -773,7 +773,7 @@ fn resume_input_for(
             agent_session_path,
             runtime_settings
                 .get(CLAUDE_CONVERSATIONS_SET_ASIDE_AT)
-                .and_then(Value::as_f64),
+                .and_then(claude_identity::set_aside_seconds),
         )
     } else {
         (agent_session_id, agent_session_path)

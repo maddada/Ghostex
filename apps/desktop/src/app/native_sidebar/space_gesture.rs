@@ -79,6 +79,12 @@ impl SpaceGesture {
         self.list_blocks.extend_from_slice(blocks);
     }
 
+    /// Ends a Space switch's slide where the list is not drawn to finish it.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn end_transition(&mut self) {
+        self.transition = None;
+    }
+
     pub(crate) fn is_mouse_dragging(&self) -> bool {
         self.mouse_drag.is_some()
     }

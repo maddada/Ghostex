@@ -242,6 +242,9 @@ pub struct SessionChatQueueSnapshot {
     pub agent_restarted_at: Vec<i64>,
     /// How this chat's secret requests ended, oldest first (secret_requests/lines.rs).
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
+    /// What the chat's threads sent to its Inbox, oldest first (inbox_deliveries.rs).
+    pub inbox_deliveries: std::sync::Arc<Vec<ghostex_gx_protocol::InboxDelivery>>,
+    pub inbox_deliveries_digest: u64,
     pub retired_async_question_ids: Vec<String>,
     /// The question forms and pages put off "For later" (`session_chat_open_questions::read_later_ids`).
     pub later_question_ids: Vec<String>,
@@ -306,6 +309,7 @@ impl SessionChatQueueSnapshot {
             json!(self.agent_restarted_at),
         );
         target.insert("secretLines".to_string(), json!(self.secret_lines));
+        target.insert("inboxDeliveries".to_string(), json!(*self.inbox_deliveries));
         target.insert(
             "laterQuestionIds".to_string(),
             json!(self.later_question_ids),
@@ -330,6 +334,9 @@ impl SessionChatQueueSnapshot {
         // never writes it, and its chats keep plain quotes (CDXC:SessionChat 2026-11-28 WHY on
         // gx-chat-core `quote_draft_text`).
         target.insert("quotePills".to_string(), json!(true));
+        // This gxserver honours `paused: true` on `queueSessionChatPrompt` (Stash, Q3826) and
+        // preserves queued `imagePaths` when removed with `edit: true`. Older gxservers omit it.
+        target.insert("queuePaused".to_string(), json!(true));
         target.insert(
             "switchToNativeQueued".to_string(),
             json!(self.switch_to_native_queued),
@@ -434,6 +441,7 @@ impl SessionChatQueueSnapshot {
         revision.push_str(&serde_json::to_string(&self.forked_at).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.agent_restarted_at).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.secret_lines).unwrap_or_default());
+        revision.push_str(&format!("d{}", self.inbox_deliveries_digest));
         revision
             .push_str(&serde_json::to_string(&self.retired_async_question_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.later_question_ids).unwrap_or_default());
@@ -917,13 +925,21 @@ pub fn handle_session_chat_queue_endpoint(
             } else {
                 None
             };
+            let is_edit = params.get("edit").and_then(Value::as_bool) == Some(true);
             let transaction =
                 rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
                     .map_err(sql_error)?;
-            let prompt = match entry {
+            let mut prompt = match entry {
                 Some(entry) => entry,
                 None => remove_prompt(&transaction, &project_id, &session_id, &prompt_id)?,
             };
+            if is_edit && !prompt.image_paths.is_empty() {
+                prompt.image_paths = crate::session_chat_queue_attachments::keep_for_edit(
+                    paths,
+                    &prompt_id,
+                    &prompt.image_paths,
+                )?;
+            }
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
             crate::session_chat_queue_attachments::remove(paths, &prompt_id);
@@ -2150,6 +2166,8 @@ pub(crate) fn read_snapshot(
                 .and_then(crate::session_chat_open_questions::forked_at),
             agent_restarted_at: stored.agent_restarted_at.clone(),
             secret_lines: stored.secret_lines.clone(),
+            inbox_deliveries: stored.inbox_deliveries.clone(),
+            inbox_deliveries_digest: stored.inbox_deliveries_digest,
             later_question_ids: lists.later,
             later_question_until: lists.until,
             unavailable_modes: session

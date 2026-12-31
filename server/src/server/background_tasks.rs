@@ -870,9 +870,13 @@ pub(crate) fn run_session_git_status_refresh_once(
 
     // The cwd set is already limited to what may be probed, so the gate is open for it.
     let changed: HashSet<String> =
-        session_git_status::refresh_session_git_status_cache_with_targets(&targets, true)
-            .into_iter()
-            .collect();
+        session_git_status::refresh_session_git_status_cache_with_targets(
+            &targets,
+            true,
+            sidebar_v2_selected,
+        )
+        .into_iter()
+        .collect();
     if changed.is_empty() {
         return Ok(());
     }

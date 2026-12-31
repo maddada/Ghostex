@@ -803,29 +803,6 @@ pub fn pin_autopilot_on_saved_rail_pins(
     true
 }
 
-/// Pins GBots on the rail's saved pins (`sidebarRailPins`), once: right after Ask Ghostex AI, else
-/// at the end of the top group. Returns whether it changed anything.
-///
-/// CDXC:GBots 2026-12-10 DECISION:
-/// User (Q1210 "Own space on the rail"): GBots leave Ghostex AI for a GBots button on the rail that fills the sidebar with the bots only, so everyone gets the button once (the desktop runs this behind its own marker file, `migrate_sidebar_rail_gbots_once`); unpinning it afterwards sticks. The button shows only while GBots are on.
-pub fn pin_gbots_on_saved_rail_pins(
-    settings: &mut serde_json::Map<String, serde_json::Value>,
-) -> bool {
-    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
-        return false;
-    };
-    if pins.iter().any(|pin| pin.as_str() == Some("gbots")) {
-        return false;
-    }
-    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
-    let at = after("mainHub")
-        .map(|index| index + 1)
-        .or_else(|| after("slot:bottom"))
-        .unwrap_or(pins.len());
-    pins.insert(at, serde_json::Value::String("gbots".to_string()));
-    true
-}
-
 /// Pins Remote screen on the rail's saved pins (`sidebarRailPins`), once: right after All
 /// Automations, else after Ask Ghostex AI, else at the end of the top group. Returns whether it
 /// changed anything. The button is CDXC:RemoteScreen 2026-12-14 in gx-core `sidebar_rail.rs`;

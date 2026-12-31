@@ -242,7 +242,11 @@ pub(crate) async fn run_process_command_with_timeout(
         }
     }
 
-    let result = timeout(limit, child.wait_with_output()).await;
+    let result = timeout(
+        limit,
+        crate::platform::child_output::wait_with_output(child),
+    )
+    .await;
     let output = match result {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {

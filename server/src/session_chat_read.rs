@@ -39,6 +39,8 @@ pub(crate) struct SessionChatReadResolution {
     /// Agent-hook activity: true while the agent is working on a turn.
     working: bool,
     stored_prompt: Option<String>,
+    /// What an approval card says about the level that asked (stop_asking/).
+    approval_why: Option<Box<crate::stop_asking::ApprovalWhy>>,
     transcript_path: Option<std::path::PathBuf>,
     /*
     CDXC:SessionChat 2026-08-21: the Ghostex prompt queue and the
@@ -111,6 +113,40 @@ pub(crate) fn session_transcript(
     Some((agent, resolution.transcript_path?))
 }
 
+/// Warms cold coordinator panels once after a gxserver start (single mutex check once built) and
+/// notifies any newly built coordinators (except `skip_republish`, e.g. a sleeping snapshot about
+/// to publish itself) so the first chat read or sleeping snapshot after a restart carries
+/// `coordinatorThreads` before the supervisor's first tick runs.
+pub(crate) fn ensure_coordinator_panels_built_except(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    skip_republish: Option<(&str, &str)>,
+) {
+    for (project_id, session_id) in
+        crate::coordinators::build_missing_coordinator_panels(db, repository)
+    {
+        if skip_republish != Some((project_id.as_str(), session_id.as_str())) {
+            crate::server::republish_session_chat(state, &project_id, &session_id);
+        }
+        let _ = crate::server::presentation_delta::schedule_presentation_session_delta(
+            state,
+            db,
+            repository,
+            &project_id,
+            &session_id,
+        );
+    }
+}
+
+pub(crate) fn ensure_coordinator_panels_built(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+) {
+    ensure_coordinator_panels_built_except(state, db, repository, None);
+}
+
 pub(crate) fn resolve_session_chat_read_state(
     state: &AppState,
     project_id: &str,
@@ -128,6 +164,7 @@ pub(crate) fn resolve_session_chat_read_state(
             code: "notFound",
             message: "The session no longer exists.".to_string(),
         })?;
+    ensure_coordinator_panels_built(state, &db, &repository);
     crate::session_chat_resources::ensure_indexed(state, &db, project_id, session_id);
     let agent = session_chat_display_agent_for_session(&session);
     /*
@@ -152,6 +189,10 @@ pub(crate) fn resolve_session_chat_read_state(
     let lifecycle_running = is_session_chat_followable_session(&session);
     let working = session_chat_hook_working(&session);
     let stored_prompt = crate::agents::session_chat_prompt_setting(&session);
+    let approval_why = stored_prompt
+        .as_deref()
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+        .and_then(|prompt| crate::stop_asking::why_of(&state.paths, &session, &prompt));
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
         &db, project_id, session_id,
     )
@@ -266,6 +307,10 @@ pub(crate) fn resolve_session_chat_read_state(
     }
     agent_session_id.hash(&mut hasher);
     stored_prompt.hash(&mut hasher);
+    // Hashed only when set, so a chat without one keeps its fingerprint.
+    if let Some(why) = &approval_why {
+        why.hash(&mut hasher);
+    }
     lifecycle_running.hash(&mut hasher);
     // Long-pollers must wake on a working↔idle flip: it is the only way an
     // SSH-only client learns the spinner started.
@@ -332,6 +377,17 @@ pub(crate) fn resolve_session_chat_read_state(
     crate::session_snoozed_waits::snoozed_waits_identity(project_id, session_id).hash(&mut hasher);
     // A Needs you to-do opening or closing too (session_needs_you/).
     crate::session_needs_you::needs_you_identity(project_id, session_id).hash(&mut hasher);
+    // Coordinator panel (`coordinatorThreads`, including work-item asks, threads and relayed
+    // cards) and ordinary session work items (`sessionWork`), plus the per-session Inbox mutation
+    // version — all in-memory O(1) digests so SSH long-polling phones wake immediately on any
+    // waiting question or answer even while the coordinator sleeps (GitHub #3525).
+    crate::coordinators::panel_fingerprint_digest(&(
+        project_id.to_string(),
+        session_id.to_string(),
+    ))
+    .hash(&mut hasher);
+    crate::coordinators::session_work_fingerprint_digest(project_id, session_id).hash(&mut hasher);
+    queue.inbox_version.hash(&mut hasher);
     // Autopilot's line on the waiting card and its "Autopilot did" rows (autopilot/card.rs).
     crate::autopilot::card::identity(project_id, session_id).hash(&mut hasher);
     /*
@@ -455,6 +511,7 @@ pub(crate) fn resolve_session_chat_read_state(
         lifecycle_running,
         working,
         stored_prompt,
+        approval_why,
         transcript_path,
         queue,
         available_agents,
@@ -733,6 +790,7 @@ pub(crate) async fn handle_read_session_chat_http(
         lifecycle_running,
         mut working,
         stored_prompt,
+        approval_why,
         transcript_path,
         queue,
         available_agents,
@@ -967,6 +1025,11 @@ pub(crate) async fn handle_read_session_chat_http(
     {
         result.insert("compactBeforeSendingChoice".to_string(), json!(choice));
     }
+    // What the Mode list and an approval card say about deletes before Skip permissions.
+    result.insert(
+        "deletesChecked".to_string(),
+        json!(crate::acp::delete_check::delete_check_active()),
+    );
     // Terminal -> Native switch capability and per-agent state (`Q4768`–`Q4772`): additive fields
     // ignored by older clients (11.2.1+ phones), and absent on older remote servers so clients
     // hide the offer quietly there.
@@ -1366,7 +1429,8 @@ pub(crate) async fn handle_read_session_chat_http(
     }
     let stored_prompt = stored_prompt
         .as_deref()
-        .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+        .map(|prompt| prompt.with_why(approval_why));
 
     let Some(transcript_agent) =
         crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())

@@ -58,7 +58,14 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         print!("{HELP}");
         return Ok(());
     }
-    let parsed = parse_args(&args[1..]);
+    let sub = args[0].as_str();
+    let rest = &args[1..];
+    if !matches!(sub, "status" | "guide" | "send") {
+        super::computers::refuse_other_computer(rest, &format!("ghostex chief {sub}"))?;
+    } else {
+        super::computers::explicit_computer_arg(rest)?;
+    }
+    let parsed = parse_args(rest);
     let flags = target_flags(&parsed.flags);
     let json_output = parsed.flags.truthy("json");
     match args[0].as_str() {
@@ -98,7 +105,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             if dry_run {
                 println!(
-                    "Pinned Chief handoff dry run: {} -> agent {} (role:chief, open items: {}, threads: {})",
+                    "Ghostex AI handoff dry run: {} -> agent {} (role:chief, open items: {}, threads: {})",
                     result.pointer("/current/globalRef").and_then(Value::as_str).unwrap_or("-"),
                     result["targetAgentId"].as_str().unwrap_or("-"),
                     result.pointer("/counts/openWorkItems").and_then(Value::as_u64).unwrap_or(0),
@@ -106,7 +113,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 );
             } else {
                 println!(
-                    "Pinned Chief handed off: {} -> {} (role:chief)",
+                    "Ghostex AI handed off: {} -> {} (role:chief)",
                     result
                         .pointer("/previous/globalRef")
                         .and_then(Value::as_str)

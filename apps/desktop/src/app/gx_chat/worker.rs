@@ -290,6 +290,7 @@ impl ChatHostHandle {
                     last_revision: 0,
                     paused: false,
                     focused: false,
+                    window_covered: false,
                     holds_unrecorded_send: holds_unrecorded_send.clone(),
                     oversized: oversized.clone(),
                     taken_sends: taken_sends.clone(),
@@ -387,6 +388,20 @@ impl ChatHostHandle {
                     key: self.key.clone(),
                     sink: self.id,
                     focused,
+                },
+            );
+        }
+    }
+
+    /// Tells the chat core whether the window this view is drawn in is minimized or fully covered.
+    pub(crate) fn set_window_covered(&self, covered: bool) {
+        if let Some(commands) = COMMANDS.get() {
+            commands.push(
+                Lane::App,
+                HostCommand::WindowCovered {
+                    key: self.key.clone(),
+                    sink: self.id,
+                    covered,
                 },
             );
         }

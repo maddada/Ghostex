@@ -518,6 +518,7 @@ pub(crate) fn rows(
         .collect();
     let mut now = Vec::new();
     let mut later = Vec::new();
+    let mut refresh_errors: HashMap<String, String> = HashMap::new();
     for (account, started_epoch) in active {
         match reading(&account.id) {
             None if wait != Wait::Never => now.push((account, started_epoch)),
@@ -526,6 +527,22 @@ pub(crate) fn rows(
                     && may_read_again(account.provider, &cached, user_asked) =>
             {
                 now.push((account, started_epoch))
+            }
+            Some(cached) if wait == Wait::Always => {
+                if account.provider == UsageProvider::Antigravity {
+                    let message = if user_asked {
+                        let wait_secs = antigravity::AT_MOST_EVERY
+                            .saturating_sub(cached.fetched_at.elapsed())
+                            .as_secs()
+                            .max(1);
+                        format!(
+                            "Antigravity was just read. Wait {wait_secs}s before refreshing again."
+                        )
+                    } else {
+                        "Antigravity is read on its hourly schedule for agent requests; use Refresh in Ghostex to read it sooner.".to_string()
+                    };
+                    refresh_errors.insert(account.id.clone(), message);
+                }
             }
             Some(cached)
                 if cached.fetched_at.elapsed() < fresh_for(account.provider)
@@ -598,6 +615,7 @@ pub(crate) fn rows(
                 "usageErrorDetail": cached.as_ref().and_then(|c| c.error_detail.clone()),
                 "usageUpdatedAt": cached.as_ref().and_then(|c| c.updated_at.clone()),
                 "usageStale": cached.as_ref().is_some_and(|c| c.status != "ready" && !c.usage.is_empty()),
+                "refreshError": refresh_errors.get(&account.id).cloned(),
                 // The owner's paired phone may sign this Antigravity in (Q230, accounts_http.rs);
                 // a phone that doesn't see this keeps "Sign in again in Ghostex on <computer>".
                 "signInFromPhone": account.provider == UsageProvider::Antigravity,
@@ -774,13 +792,59 @@ pub(crate) fn handle(
                     None => return Err(DomainStateError::not_found("Account not found.")),
                 }
             };
-            let user_asked = params.get(USER_ASKED).and_then(Value::as_bool) == Some(true);
-            let again = reading(&account.id)
-                .is_none_or(|cached| may_read_again(account.provider, &cached, user_asked));
-            if again && !account.user_disabled && !retire::is_retired(account.provider) {
-                refresh(paths, &account, started_epoch);
+            if account.user_disabled {
+                return Ok(Handled::Answer(json!({
+                    "ok": false,
+                    "source": "usage",
+                    "message": "This account is turned off in Settings > Accounts.",
+                })));
             }
-            let message = reading(&account.id).and_then(|cached| cached.error);
+            if retire::is_retired(account.provider) {
+                return Ok(Handled::Answer(json!({
+                    "ok": false,
+                    "source": "usage",
+                    "message": retire::RETIRED,
+                })));
+            }
+            let user_asked = params.get(USER_ASKED).and_then(Value::as_bool) == Some(true);
+            let existing = reading(&account.id);
+            let again = existing
+                .as_ref()
+                .is_none_or(|cached| may_read_again(account.provider, cached, user_asked));
+            if !again {
+                let message = if account.provider == UsageProvider::Antigravity {
+                    if user_asked {
+                        let wait_secs = existing
+                            .as_ref()
+                            .map(|cached| {
+                                antigravity::AT_MOST_EVERY
+                                    .saturating_sub(cached.fetched_at.elapsed())
+                                    .as_secs()
+                                    .max(1)
+                            })
+                            .unwrap_or(60);
+                        format!(
+                            "Antigravity was just read. Wait {wait_secs}s before refreshing again."
+                        )
+                    } else {
+                        "Antigravity is read on its hourly schedule for agent requests; use Refresh in Ghostex to read it sooner."
+                            .to_string()
+                    }
+                } else {
+                    "This account was just read. Try again in a moment.".to_string()
+                };
+                return Ok(Handled::Answer(json!({
+                    "ok": false,
+                    "source": "usage",
+                    "message": message,
+                })));
+            }
+            refresh(paths, &account, started_epoch);
+            let current = reading(&account.id);
+            let message = match current {
+                Some(cached) => cached.error,
+                None => Some("Could not read this account's usage right now.".to_string()),
+            };
             return Ok(Handled::Answer(json!({
                 "ok": message.is_none(),
                 "source": "usage",

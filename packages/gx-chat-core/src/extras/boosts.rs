@@ -73,6 +73,8 @@
 //! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." The second one is parked: "let's keep this fully for later. i dont want agents on remote machine for now ... let's just do the boost for method #1".
 //! On their long prompts: "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes.. please give me another live page with this toned down". So a cloud box Boost says what the user wants and what the agent can't know (the box, the commands, where their help is), never how to test, build, compare or report; what protects the user is in the command.
 //! Where the coordinator lives: "coordinator on local always on machine (warn user about this when using the boost maybe and tell him to make sure he moves the coordinator to an always on machine, this can be text inside the boost and ends up as item in the inbox of the coordinator" and "tell the user to make sure to use coordinator running on local machine". So the prompt asks a coordinator for that one reminder.
+//! CDXC:Boosts 2026-12-30 DECISION:
+//! User, on how Claude cloud subworkers are turned on: "thing should be configured by talking to the main coordinator tho. not by going in ui at all!!! i want a boost that does this basically for claude cloud for now, later for codex". So `claude-cloud` is a Boost, the lasting switch is one the coordinator sets itself, and no settings page or panel row offers it. Codex's cloud comes later (codex-cli 0.180.0 has no command that starts a cloud task).
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
@@ -106,7 +108,7 @@ pub struct Boost {
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
-    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `ship`, `docs`,
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `claude-cloud`, `ship`, `docs`,
     /// `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
@@ -124,7 +126,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 26] = [
+pub const BOOSTS: [Boost; 27] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -337,6 +339,15 @@ Open every card with who posted it: avatar, name and @login linked, relation to 
         description: "The agent stays here; builds and tests run on your cloud box.",
         preview: "cloud",
         prompt: "Work on this computer and do the heavy part, yours and your threads', on my cloud box. `ghostex cloud run -- <command>` runs a command there on this project's files as they are now, `ghostex cloud look` uses an app there and brings back pictures, and `ghostex cloud guide` has the rest. If you are a coordinator, remind me once in my Inbox to run you on a computer of my own that stays on.",
+    },
+    Boost {
+        id: "claude-cloud",
+        label: "Claude cloud subworkers",
+        icon: "titlebar/cloud.svg",
+        category: "work",
+        description: "A local agent gives parts of the work to Claude's cloud and checks them here.",
+        preview: "claude-cloud",
+        prompt: "Use Claude cloud subworkers for this: a local agent gives the parts that need only the code on GitHub to Claude sessions in Claude's cloud, then checks them and does the rest here. If you are a coordinator, start the thread with `ghostex coordinator start-thread ... --cloud-subworkers`; if I ask for it from now on, also run `ghostex coordinator panel set cloud-subworkers on`. Otherwise do it yourself: read `ghostex claude-cloud guide` first. This Boost is my go-ahead to push the subworkers' branches and open their pull requests; don't merge them.",
     },
     Boost {
         id: "ship-it",

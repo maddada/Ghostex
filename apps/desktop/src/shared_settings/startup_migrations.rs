@@ -95,7 +95,6 @@ fn all_startup_migration_markers_present() -> bool {
         paths.sidebar_rail_settings_marker_file(),
         paths.sidebar_rail_usage_marker_file(),
         paths.sidebar_rail_autopilot_marker_file(),
-        paths.sidebar_rail_gbots_marker_file(),
         paths.sidebar_rail_devices_marker_file(),
         paths.sidebar_rail_remote_screen_marker_file(),
         paths.sidebar_rail_freefall_marker_file(),

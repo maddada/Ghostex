@@ -370,8 +370,15 @@ pub(crate) fn session_row(
         },
         None => tooltip,
     };
-    // An agent's terminal names the chat that opened it, on the card's last line.
-    let tooltip = match opened_by_title(session, &key.machine, context.store) {
+    let opened_by_chief = session
+        .gbots_chat
+        .as_ref()
+        .is_some_and(|chat| chat.opened_by == "chief");
+    // An agent's terminal names the chat that opened it, on the card's last line, and a GBot's
+    // chat says when Ghostex AI opened it.
+    let opener = opened_by_title(session, &key.machine, context.store)
+        .or_else(|| opened_by_chief.then(|| super::chief::CHIEF_TITLE.to_string()));
+    let tooltip = match opener {
         Some(title) => format!("{tooltip}\nOpened by {title}"),
         None => tooltip,
     };
@@ -460,10 +467,13 @@ pub(crate) fn session_row(
         is_autopilot_supervisor: false,
         muted: false,
         named_by_computer: false,
-        opened_by_chief: session
+        is_gbots_chat: session.gbots_chat.is_some(),
+        opened_by_chief,
+        // A computer that names no opener predates the others: the user opened it.
+        gbots_opened_by_user: session
             .gbots_chat
             .as_ref()
-            .is_some_and(|chat| chat.opened_by == "chief"),
+            .is_some_and(|chat| matches!(chat.opened_by.as_str(), "" | "user")),
         gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
         gbots_last_message: session
             .gbots_chat
@@ -552,29 +562,7 @@ pub(crate) fn session_row(
             .filter(|last| !last.text.is_empty())
             .map(|last| (last.text.clone(), last.at)),
         started_by_coordinator: session.started_by_coordinator,
-        coordinator_parent: match (
-            session.coordinator_project_id.as_deref(),
-            session.coordinator_session_id.as_deref(),
-        ) {
-            (Some(project_id), Some(session_id)) => Some(SessionKey {
-                machine: key.machine.clone(),
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-            }),
-            // A lead link nests the session under its lead the same way (CDXC:LeadLinks
-            // 2026-11-20 in server/src/agents/lead_links/mod.rs).
-            _ => match (
-                session.lead_project_id.as_deref(),
-                session.lead_session_id.as_deref(),
-            ) {
-                (Some(project_id), Some(session_id)) => Some(SessionKey {
-                    machine: key.machine.clone(),
-                    project_id: project_id.to_string(),
-                    session_id: session_id.to_string(),
-                }),
-                _ => None,
-            },
-        },
+        coordinator_parent: resolve_coordinator_parent(context.store, &key, session),
         is_lead: session.is_lead,
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
@@ -617,14 +605,75 @@ pub(crate) fn session_row(
             .filter(|_| show_links)
             .map(super::links::SessionLinks::from_presentation)
             .filter(|links| !links.is_empty()),
-        forked_from_session_id: session
-            .forked_from_session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string),
         key: Some(key),
     }
+}
+
+/// Resolves the row's nesting parent (`coordinator_parent`).
+///
+/// When a worker is optimistically hidden (closing right now) while its parent coordinator stays
+/// visible, a subworker folded under that worker immediately resolves its parent to the visible
+/// coordinator so it never flashes to the top level of the sidebar during the round trip before
+/// gxserver's atomic `move_subworker` delta arrives. gxserver moves it only to the worker's own
+/// coordinator, never to one that stands in for it.
+fn resolve_coordinator_parent(
+    store: &PresentationStore,
+    key: &SessionKey,
+    session: &PresentationSession,
+) -> Option<SessionKey> {
+    if let (Some(project_id), Some(session_id)) = (
+        session.coordinator_project_id.as_deref(),
+        session.coordinator_session_id.as_deref(),
+    ) {
+        return Some(SessionKey {
+            machine: key.machine.clone(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+        });
+    }
+    // A lead link (or subworker link) nests the session under its lead/opener the same way
+    // (CDXC:LeadLinks 2026-11-20 in server/src/agents/lead_links/mod.rs).
+    let (project_id, session_id) = (
+        session.lead_project_id.as_deref()?,
+        session.lead_session_id.as_deref()?,
+    );
+    let lead = SessionKey {
+        machine: key.machine.clone(),
+        project_id: project_id.to_string(),
+        session_id: session_id.to_string(),
+    };
+    if session.is_subworker {
+        if let Some(entry) = store.machine(&key.machine) {
+            if entry.is_session_hidden(&lead.project_id, &lead.session_id) {
+                if let Some(opener_row) = entry
+                    .loaded()
+                    .and_then(|loaded| loaded.server_session(&lead.project_id, &lead.session_id))
+                    .filter(|opener| !opener.coordinator_stands_in)
+                {
+                    if let (Some(cp), Some(cs)) = (
+                        opener_row.coordinator_project_id.as_deref(),
+                        opener_row.coordinator_session_id.as_deref(),
+                    ) {
+                        if !entry.is_session_hidden(cp, cs)
+                            && entry
+                                .loaded()
+                                .and_then(|loaded| loaded.server_session(cp, cs))
+                                .is_some_and(|coord| {
+                                    coord.lifecycle_state != LifecycleState::Stopped
+                                })
+                        {
+                            return Some(SessionKey {
+                                machine: key.machine.clone(),
+                                project_id: cp.to_string(),
+                                session_id: cs.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(lead)
 }
 
 #[cfg(test)]

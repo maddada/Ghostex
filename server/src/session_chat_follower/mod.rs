@@ -33,6 +33,7 @@ mod expected;
 mod frames;
 mod registry;
 mod run;
+mod sleeping;
 mod successor;
 
 pub(crate) use drain::*;
@@ -40,4 +41,5 @@ pub(crate) use expected::*;
 pub use frames::*;
 pub(crate) use registry::*;
 pub use run::*;
+pub(crate) use sleeping::*;
 pub(crate) use successor::*;

@@ -247,7 +247,7 @@ impl CefSurface {
                 if self.site_prompts.owns_focus(window) {
                     cx.defer_in(window, |surface, window, cx| {
                         surface.focus_handle.focus(window, cx);
-                        surface.browser.focus();
+                        surface.focus();
                     });
                 }
             }
@@ -259,7 +259,7 @@ impl CefSurface {
         if self.site_prompts.presented != Some(front_id) {
             self.site_prompts.presented = Some(front_id);
             let page_has_keyboard = window.is_window_active()
-                && (self.focus_handle.is_focused(window) || self.browser.owns_native_focus());
+                && (self.focus_handle.is_focused(window) || self.has_keyboard());
             if page_has_keyboard && !self.site_prompts.holds_focus {
                 self.site_prompts.holds_focus = true;
                 let row_focus = self.site_prompts.row_focus.clone();

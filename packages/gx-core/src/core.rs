@@ -439,7 +439,7 @@ impl Core {
         };
         // The same two follow-ups a frame gets, so a seeded machine cannot leave focus or the tab
         // generation behind, and its effects reach the host rather than being dropped here.
-        self.settle_after_change(&mut output);
+        self.settle_after_change(&mut output, 0);
         output
     }
 
@@ -562,7 +562,7 @@ impl Core {
                 output.changes.cloud_boxes_changed = self.cloud_boxes.replace_all(boxes);
             }
         }
-        self.settle_after_change(&mut output);
+        self.settle_after_change(&mut output, now_ms);
         crate::attention::acknowledge_threads_of_focused_coordinator(
             &self.attention,
             &self.presentation,
@@ -584,7 +584,7 @@ impl Core {
     /// focus if anything changed, and advance the tab generation if a tab list did. One function
     /// rather than two copies, because a seed that skipped either would leave focus naming a row
     /// nobody holds and a tab strip drawing a list that moved.
-    fn settle_after_change(&mut self, output: &mut Output) {
+    fn settle_after_change(&mut self, output: &mut Output, now_ms: u64) {
         let changes = &output.changes;
         if !(changes.sessions_changed.is_empty()
             && changes.sessions_removed.is_empty()
@@ -595,6 +595,8 @@ impl Core {
         {
             self.presentation
                 .settle_main_coordinators(&mut output.changes);
+            self.presentation
+                .settle_waiting_rows(&mut output.changes, now_ms);
         }
         if let Some(pending) = self.pending_focus.as_ref() {
             let still_pending = self

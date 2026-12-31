@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::links::{classify_link_href, file_position_from_href, LinkTarget};
-use crate::composer::queue::{is_queue_row_busy, move_queue_row};
+use crate::composer::queue::{is_queue_row_busy, move_queue_row, queue_drop_place, queue_row_kind};
 use crate::composer::queue_press::{self, QueueMutation, QueuePress};
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
 use crate::composer::references::{insert_path_references, remove_reference};
@@ -774,7 +774,32 @@ pub(super) fn submit_now(
         }
     }
     let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
+    let start_paused =
+        action.kind == ActionKind::Queue && action.param("paused") == Some(&Value::Bool(true));
+    if start_paused && !state.session.queue_paused {
+        state
+            .core
+            .fail("Update Ghostex on this computer to stash messages.", None);
+        return vec![crate::composer::send::submission_failed(
+            SubmissionMode::Queue,
+            text_param(action),
+        )];
+    }
+    // A side chat message never reaches the main agent, and Resume or Send now on a stashed one
+    // would take it there, so its words stay in the chat box. A picture still on its way may stand
+    // before them, and the send reads the message without it.
+    let (words, _) = crate::composer::upload_tokens::strip_upload_tokens(text_param(action));
+    if start_paused && crate::composer::side_chat::starts_side_chat(state, &words) {
+        return vec![
+            Effect::Toast {
+                level: "warning".to_string(),
+                message: SIDE_CHAT_NOT_STASHED.to_string(),
+            },
+            crate::composer::send::submission_failed(SubmissionMode::Queue, text_param(action)),
+        ];
+    }
     let mode = match action.kind {
+        ActionKind::Queue if start_paused => SubmissionMode::Queue,
         ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
             SubmissionMode::Queue
         }
@@ -793,7 +818,7 @@ pub(super) fn submit_now(
         }
         _ => SubmissionMode::Send,
     };
-    let effects = crate::composer::send::begin_named(
+    let effects = crate::composer::send::begin_with_pause(
         state,
         context,
         mode,
@@ -806,6 +831,7 @@ pub(super) fn submit_now(
             .and_then(Value::as_u64)
             .map(|caret| caret as usize),
         named,
+        start_paused,
     );
     // The first message has left the box: the worktree tray goes now, not when the agent
     // gets it (CDXC:Worktrees 2026-11-02 in menus/draft_worktree.rs). A send refused on
@@ -1209,6 +1235,8 @@ fn insert_attachments(action: &UserAction) -> Vec<Effect> {
     }]
 }
 
+const SIDE_CHAT_NOT_STASHED: &str = "Side chats can't be stashed. Send the message instead.";
+
 /// The chat box takes the text back, but the row's pictures are the queue's own copies.
 pub(super) const PICTURES_NOT_EDITED: &str =
     "A message with pictures cannot be edited while it waits. Delete it and send it again.";
@@ -1289,17 +1317,19 @@ fn remove_queue(state: &mut ChatState, context: &ChatContext, action: &UserActio
         {
             return Vec::new();
         }
-        // The composer takes the text back, but the row's pictures are the queue's own copies,
-        // which the removal deletes.
-        let carries_images = state.session.queue_prompts.as_deref().is_some_and(|queue| {
-            queue.iter().any(|row| {
-                row.get("id").and_then(Value::as_str) == Some(prompt_id)
-                    && row
-                        .get("imagePaths")
-                        .and_then(Value::as_array)
-                        .is_some_and(|paths| !paths.is_empty())
-            })
-        });
+        // On an older gxserver that deletes queued image copies on remove, Editing a row carrying
+        // `imagePaths` would lose the pictures. Newer gxservers (`queue_paused`) copy them into
+        // `i/returned/<promptId>` and return their paths so `queue_edit::advance` restores them.
+        let carries_images = !state.session.queue_paused
+            && state.session.queue_prompts.as_deref().is_some_and(|queue| {
+                queue.iter().any(|row| {
+                    row.get("id").and_then(Value::as_str) == Some(prompt_id)
+                        && row
+                            .get("imagePaths")
+                            .and_then(Value::as_array)
+                            .is_some_and(|paths| !paths.is_empty())
+                })
+            });
         if carries_images {
             state.core.fail(PICTURES_NOT_EDITED, None);
             return Vec::new();
@@ -1397,6 +1427,13 @@ fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         return Vec::new();
     };
     if is_queue_row_busy(&prompts[from].state) {
+        return Vec::new();
+    }
+    let kinds: Vec<_> = (prompts.iter())
+        .map(|prompt| queue_row_kind(&prompt.id, prompt.paused.value() == Some(&true)))
+        .collect();
+    let to = queue_drop_place(&kinds, from, to);
+    if to == from {
         return Vec::new();
     }
     let order: Vec<String> = move_queue_row(&prompts, from as isize, to as isize)

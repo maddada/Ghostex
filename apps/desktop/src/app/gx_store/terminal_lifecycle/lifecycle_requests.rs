@@ -16,8 +16,9 @@ use std::time::Duration;
 use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
     Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey, SessionPatch,
-    close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
-    provider_transition_committed, session_is_restorable_on_close,
+    cascade_close_sessions, close_keeps_claude_cloud_row, close_source,
+    closed_sessions_from_response, failed_sessions_from_response, kept_open_sessions_from_response,
+    open_remote_session_terminal, provider_transition_committed, session_is_restorable_on_close,
     terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
@@ -138,15 +139,22 @@ impl GhostexGpuiApp {
         if !keeps_row {
             self.gx_store_untrack_untouched_draft(&session);
         }
+        let cascade_sessions = if !keeps_row {
+            cascade_close_sessions(&self.gx_store.core, &session)
+        } else {
+            Vec::new()
+        };
+        let cross_machine_cascade: Vec<SessionKey> = cascade_sessions
+            .iter()
+            .filter(|key| key.machine != session.machine)
+            .cloned()
+            .collect();
         if keeps_row {
             self.gx_store_patch_tab_lifecycle(&session, LifecycleState::Sleeping, cx);
         } else {
-            self.gx_store_tab_lifecycle_intent(
-                Intent::HideSession {
-                    session: session.clone(),
-                },
-                cx,
-            );
+            let mut to_hide = cascade_sessions.clone();
+            to_hide.push(session.clone());
+            self.gx_store_hide_sessions_atomically(&to_hide, cx);
         }
         if let Some(replacement) = replacement {
             self.gx_store_focus_replacement_session(&replacement, cx);
@@ -160,17 +168,37 @@ impl GhostexGpuiApp {
         });
         cx.spawn(async move |this, cx| {
             let result = close_local_session(params).await;
-            if result.is_ok() {
-                close_went_through(&session);
-            }
-            if result.is_ok() && restorable {
-                let _ = this.update(cx, |this, _| {
-                    this.gx_store_record_closed_session(session);
-                });
-            } else if let Err(error) = result {
-                let _ = this.update(cx, |this, cx| {
-                    this.gx_store_take_back_close(&session, keeps_row, true, &error, cx);
-                });
+            match result {
+                Ok(response) => {
+                    close_went_through(&session);
+                    let mut kept = kept_open_sessions_from_response(&session.machine, &response);
+                    for (failed_key, _) in
+                        failed_sessions_from_response(&session.machine, &response)
+                    {
+                        if !kept.contains(&failed_key) {
+                            kept.push(failed_key);
+                        }
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        if restorable {
+                            this.gx_store_record_closed_session(session);
+                        }
+                        if !kept.is_empty() {
+                            this.gx_store_unhide_sessions_atomically(&kept, cx);
+                        }
+                        if !cross_machine_cascade.is_empty() {
+                            this.gx_store_schedule_remote_cascade_unhide(cross_machine_cascade, cx);
+                        }
+                    });
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if !cascade_sessions.is_empty() {
+                            this.gx_store_unhide_sessions_atomically(&cascade_sessions, cx);
+                        }
+                        this.gx_store_take_back_close(&session, keeps_row, true, &error, cx);
+                    });
+                }
             }
         })
         .detach();
@@ -287,15 +315,27 @@ impl GhostexGpuiApp {
                     .then(|| terminal_lifecycle_fallback_focus(&self.gx_store.core, &closed_key))
                     .flatten()
             });
+            let cascade_sessions = if !keeps_row {
+                cascade_close_sessions(&self.gx_store.core, &closed_key)
+            } else {
+                Vec::new()
+            };
+            let same_machine_cascade: Vec<SessionKey> = cascade_sessions
+                .iter()
+                .filter(|key| key.machine == closed_key.machine)
+                .cloned()
+                .collect();
+            let cross_machine_cascade: Vec<SessionKey> = cascade_sessions
+                .iter()
+                .filter(|key| key.machine != closed_key.machine)
+                .cloned()
+                .collect();
             if keeps_row {
                 self.gx_store_patch_tab_lifecycle(&closed_key, LifecycleState::Sleeping, cx);
             } else {
-                self.gx_store_tab_lifecycle_intent(
-                    Intent::HideSession {
-                        session: closed_key.clone(),
-                    },
-                    cx,
-                );
+                let mut to_hide = cascade_sessions.clone();
+                to_hide.push(closed_key.clone());
+                self.gx_store_hide_sessions_atomically(&to_hide, cx);
             }
             // CDXC:RemoteMachines 2026-08-08 WHY: a remote direct close focuses its surviving terminal through the same native open as a remote session click; a presentation-only focus update selected the row but never moved keyboard ownership.
             if let Some(replacement) = replacement {
@@ -312,17 +352,60 @@ impl GhostexGpuiApp {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                if result.is_ok() {
-                    close_went_through(&closed_key);
-                }
-                if result.is_ok() && restorable {
-                    let _ = this.update(cx, |this, _| {
-                        this.gx_store_record_closed_session(closed_key);
-                    });
-                } else if let Err(error) = result {
-                    let _ = this.update(cx, |this, cx| {
-                        this.gx_store_take_back_close(&closed_key, keeps_row, reached, &error, cx);
-                    });
+                match result {
+                    Ok(response) => {
+                        close_went_through(&closed_key);
+                        let mut kept =
+                            kept_open_sessions_from_response(&closed_key.machine, &response);
+                        for (failed_key, _) in
+                            failed_sessions_from_response(&closed_key.machine, &response)
+                        {
+                            if !kept.contains(&failed_key) {
+                                kept.push(failed_key);
+                            }
+                        }
+                        let mut safety_unhide = cross_machine_cascade;
+                        if let Some(closed) =
+                            closed_sessions_from_response(&closed_key.machine, &response)
+                        {
+                            for key in &same_machine_cascade {
+                                if !closed.contains(key) && !kept.contains(key) {
+                                    kept.push(key.clone());
+                                }
+                            }
+                        } else {
+                            for key in same_machine_cascade {
+                                if !safety_unhide.contains(&key) {
+                                    safety_unhide.push(key);
+                                }
+                            }
+                        }
+                        let _ = this.update(cx, |this, cx| {
+                            if restorable {
+                                this.gx_store_record_closed_session(closed_key);
+                            }
+                            if !kept.is_empty() {
+                                this.gx_store_unhide_sessions_atomically(&kept, cx);
+                            }
+                            if !safety_unhide.is_empty() {
+                                this.gx_store_schedule_remote_cascade_unhide(safety_unhide, cx);
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if !cascade_sessions.is_empty() {
+                                this.gx_store_unhide_sessions_atomically(&cascade_sessions, cx);
+                            }
+                            this.gx_store_take_back_close(
+                                &closed_key,
+                                keeps_row,
+                                reached,
+                                &error,
+                                cx,
+                            );
+                        });
+                    }
                 }
             })
             .detach();
