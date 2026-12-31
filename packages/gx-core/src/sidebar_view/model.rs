@@ -68,6 +68,8 @@ pub(super) struct GroupKey {
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
     coordinators_showing_older: Vec<usize>,
+    /// The kept order of its coordinators' workers, by position (`worker_order.rs`).
+    worker_orders: Vec<(usize, Arc<super::worker_order::CrewOrder>)>,
     /// Its session of `OpenedLast::Flow`, by position; `None` outside Flow.
     opened_thread: Option<Option<usize>>,
     /// The threads of the group's coordinators, which may sit in other groups, by position.
@@ -361,6 +363,16 @@ impl SidebarViewModel {
                 )
             })
             .collect()
+    }
+
+    /// The order this build drew each unfolded coordinator's workers in, which the host puts in
+    /// `SidebarUiState::worker_order` so the next builds keep it.
+    pub fn worker_order(&self) -> super::worker_order::WorkerOrder {
+        let mut order = super::worker_order::WorkerOrder::default();
+        for build in self.cached_groups() {
+            order.extend(&build.worker_order);
+        }
+        order
     }
 
     /// The built group with this id and the inputs it was built from, for a drop preview
@@ -1865,6 +1877,16 @@ pub(super) fn group_key(
                         .contains(&row.row.sidebar_session_id)
             })
             .map(|(index, _)| index)
+            .collect(),
+        worker_orders: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.row.is_coordinator)
+            .filter_map(|(index, row)| {
+                let kept = &inputs.ui.worker_order;
+                Some((index, Arc::clone(kept.get(&row.row.sidebar_session_id)?)))
+            })
             .collect(),
         opened_thread: match &inputs.ui.opened_last {
             OpenedLast::OnScreen => None,

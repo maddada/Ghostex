@@ -6,12 +6,13 @@
 //! SEE-ALSO: sidebar_view/threads.rs `nest_threads` (the Project sidebar's tree, the two-hour rule), apps/mobile/app/src/contract/unified/tree.ts (the phone's port), apps/desktop/src/app/native_sidebar/unified/threads.rs (the drawing), apps/mobile/app/src/components/sessions/unified/ (the phone's).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::keys::SessionKey;
 use crate::sidebar_view::{
-    is_finished_thread, is_recent_thread, offer_in_banner, recent_thread_deadline_ms,
-    session_is_snoozed, CoordinatorBadge, FoldedStatus, KeptTally, OpenedLast, RowNesting,
-    SessionRow, ThreadTally,
+    crew_order, is_finished_thread, is_recent_thread, offer_in_banner, recent_thread_deadline_ms,
+    session_is_snoozed, CoordinatorBadge, CrewOrder, FoldedStatus, KeptTally, OpenedLast,
+    RowNesting, SessionRow, ThreadTally, WorkerFacts, WorkerOrder,
 };
 
 use super::build::{came_back_ms, machine_key, UnifiedFilter, UnifiedRow, UnifiedSettings};
@@ -29,6 +30,9 @@ pub struct UnifiedFolds {
     pub reveal: Option<String>,
     /// Its thread is listed like a busy one too.
     pub opened_last: OpenedLast,
+    /// The order the last build left each unfolded coordinator's threads in, by
+    /// [`unified_coordinator_key`], handed back by the host (`UnifiedSidebarView::worker_order`).
+    pub worker_order: WorkerOrder,
 }
 
 /// The name a coordinator's fold and older-threads state are saved under: its computer, project
@@ -90,6 +94,8 @@ pub struct UnifiedCrew {
     pub auto_cleaned: u16,
     pub auto_cleaned_undo: u16,
     pub kept: KeptTally,
+    /// The order its threads are drawn in, while it is unfolded.
+    pub order: Option<Arc<CrewOrder>>,
 }
 
 impl UnifiedCrew {
@@ -242,7 +248,7 @@ pub(super) fn nest_unified_rows(
         let facts = gather(top, filter, folds, now_ms);
         // A card kept only for what is under it shows the way to the match.
         let narrowed = narrowing || !top.matched;
-        lay_out(top, folds, narrowing, narrowed, facts.matched);
+        lay_out(top, folds, narrowing, narrowed, facts.matched, now_ms);
         mark_active(top, false);
         mark_active_below(top);
         lift(top);
@@ -328,6 +334,7 @@ fn lay_out(
     query: bool,
     narrowing: bool,
     subtree_matched: bool,
+    now_ms: u64,
 ) {
     row.subtree_matched = subtree_matched;
     if row.threads.is_empty() {
@@ -341,7 +348,6 @@ fn lay_out(
     let older_shown = folds.older_shown.contains(&key);
     // This row narrows to its matches only when the search or filter did not match it itself.
     let narrowed = narrowing && !row.matched;
-    let listed = row.threads.iter().filter(|child| child.shown).count();
     let total = row.threads.len();
     let match_below = row.threads.iter().any(|child| child.subtree_matched);
     // A text search opens a folded row whose threads match, even one it matched itself (a
@@ -354,6 +360,9 @@ fn lay_out(
         unfolded || forced
     };
     let lead_parent = !row.session.row.is_coordinator;
+    let order = (open && !narrowed && !forced && !lead_parent)
+        .then(|| sort_threads(row, folds, &key, older_shown, now_ms));
+    let listed = row.threads.iter().filter(|child| child.shown).count();
     let mut tally = ThreadTally::default();
     let bump = |count: &mut u16| *count = count.saturating_add(1);
     let (mut finished, mut cleanup_offers, mut auto_cleaned, mut auto_cleaned_undo) =
@@ -440,11 +449,71 @@ fn lay_out(
         auto_cleaned,
         auto_cleaned_undo,
         kept,
+        order,
     });
     for child in &mut row.threads {
         let matched = child.subtree_matched;
-        lay_out(child, folds, query, narrowing, matched);
+        lay_out(child, folds, query, narrowing, matched, now_ms);
     }
+}
+
+/// Puts an unfolded coordinator's threads in their order and marks the listed ones `shown`
+/// (sidebar_view/worker_order.rs).
+fn sort_threads(
+    row: &mut UnifiedRow,
+    folds: &UnifiedFolds,
+    key: &str,
+    older_shown: bool,
+    now_ms: u64,
+) -> Arc<CrewOrder> {
+    let threads: Vec<(&str, WorkerFacts)> = row
+        .threads
+        .iter()
+        .map(|child| {
+            let id = child.session.row.sidebar_session_id.as_str();
+            (id, thread_facts(child, folds, now_ms))
+        })
+        .collect();
+    let order = crew_order(folds.worker_order.get(key), &threads, now_ms);
+    for child in &mut row.threads {
+        child.shown = order.lists(&child.session.row.sidebar_session_id);
+    }
+    row.threads.sort_by_key(|child| {
+        let place = order.place(&child.session.row.sidebar_session_id);
+        (!older_shown && !child.shown, place)
+    });
+    order
+}
+
+/// A thread's facts with those of the ones under it, which move with it.
+fn thread_facts(row: &UnifiedRow, folds: &UnifiedFolds, now_ms: u64) -> WorkerFacts {
+    let session = &row.session;
+    let opened = folds.opened_last.lists(session)
+        || folds.reveal.as_deref() == Some(session.row.sidebar_session_id.as_str());
+    let mut facts = WorkerFacts::of(&session.row, opened, now_ms);
+    for child in &row.threads {
+        facts.add(thread_facts(child, folds, now_ms));
+    }
+    facts
+}
+
+/// Every order in use in these trees, for the host to hand back.
+pub(super) fn orders_of(tops: &[UnifiedRow]) -> WorkerOrder {
+    let mut used = WorkerOrder::default();
+    let mut stack: Vec<&UnifiedRow> = tops.iter().collect();
+    while let Some(row) = stack.pop() {
+        if let Some((crew, order)) = (row.crew.as_ref())
+            .filter(|crew| crew.open)
+            .and_then(|crew| Some((crew, crew.order.as_ref()?)))
+        {
+            used.keep(crew.key.clone(), Arc::clone(order));
+        }
+        // What stands under a folded one is not drawn.
+        if row.crew.as_ref().is_some_and(|crew| crew.open) {
+            stack.extend(row.threads.iter());
+        }
+    }
+    used
 }
 
 /// What a row with threads draws in place of its own dot (`RowNesting::team_status`), from every

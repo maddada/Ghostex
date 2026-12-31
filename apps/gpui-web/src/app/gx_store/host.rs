@@ -37,6 +37,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) sidebar_list: super::sidebar_list::SidebarList,
     /// The Unified sidebar's per-machine lists, as on the desktop (`unified_sidebar.rs`).
     pub(crate) unified_sidebar: super::unified_sidebar::UnifiedSidebarHost,
+    /// The minute tick over the unfolded coordinators runs (worker_resort.rs).
+    pub(super) worker_resort_runs: bool,
     /// The drafts each sidebar last drew, as on the desktop (`draft_arrivals.rs`).
     pub(crate) draft_arrivals: super::draft_arrivals::DraftArrivalsHost,
     pub(crate) menu_host: MenuHost,
@@ -574,6 +576,7 @@ impl GhostexGpuiApp {
         self.new_thread_picker_agents = hud["agents"].as_array().cloned();
         self.install_native_sidebar_snapshot(Arc::new(snapshot), cx);
         let changes = std::mem::take(&mut self.gx_store.sidebar_list.last_changes);
+        self.gx_store_book_worker_resort(cx);
         self.gx_store_unified_sidebar_changed(&changes, cx);
         self.gx_store_open_arrived_drafts(cx);
         self.web_open_linked_session(cx);
