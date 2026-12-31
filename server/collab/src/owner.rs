@@ -245,7 +245,7 @@ async fn handle_op(run: &mut Run<'_>, params: &Map<String, Value>) -> Result<Val
                                     use chrono::Timelike as _;
                                     let at = at.with_timezone(&chrono::Local);
                                     ghostex_i18n::clock::write(
-                                        call.hour24,
+                                        run.call.hour24,
                                         Default::default(),
                                         at.hour(),
                                         at.minute(),
