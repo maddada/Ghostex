@@ -1503,6 +1503,9 @@ pub fn settle_request(
                 .and_then(|submission| submission.send_request_id.clone());
             crate::session::computer::unwanted(state, old.as_deref());
             let id = (context.random_ids[0] != 0).then(|| context.random_id(0));
+            if let (Some(old), Some(id)) = (old.as_deref(), id.as_deref()) {
+                crate::composer::queue_early::rename(state, old, id);
+            }
             if let Some(submission) = state.composer.submitting.as_mut() {
                 submission.request = None;
                 submission.send_request_id = id;

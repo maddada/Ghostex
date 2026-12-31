@@ -162,6 +162,15 @@ fn remember(state: &mut ChatState, name: &str, press: Press) {
     state.core.request_publish();
 }
 
+/// The message `name` goes under the id `to` from now on, and what was pressed on it with it.
+pub(crate) fn rename(state: &mut ChatState, name: &str, to: &str) {
+    let presses = &mut state.composer.queue_early.presses;
+    if let Some(early) = presses.iter_mut().find(|early| early.name == name) {
+        early.name = to.to_string();
+        early.told = false;
+    }
+}
+
 /// Pause on a message that still waits out its Unsend (`unsend.rs`), which leaves for the queue.
 pub(crate) fn pause_waiting(state: &mut ChatState, name: &str) {
     remember(state, name, Press::Paused(true));
