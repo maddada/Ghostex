@@ -544,6 +544,9 @@ impl CefBrowser {
             if windowless {
                 host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
                 view.frame_rate().note_load_activity(&browser);
+                if view.frame_rate().external_begin_frame() {
+                    note_page_asked_for_frames(browser.identifier());
+                }
             } else {
                 #[cfg(target_os = "macos")]
                 {
@@ -725,7 +728,7 @@ impl CefBrowser {
         let started_at = Instant::now();
         platform::set_native_view_frame(
             native_view,
-            x as f64,
+            x as f64 + agent_wake_offset(browser.identifier()),
             y as f64,
             width as f64,
             height as f64,
@@ -995,6 +998,11 @@ impl CefBrowser {
         );
         if !visible {
             self.blur();
+        }
+        // An agent has the page awake out of sight (agent_page_wake.rs): its view goes back to its
+        // place first, and the next paint places it anew.
+        if end_agent_page_wake(self.identifier()) {
+            *self.last_bounds.borrow_mut() = None;
         }
 
         let browser = self.browser.borrow();
