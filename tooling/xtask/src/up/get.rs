@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::bail;
-use crate::util::{self, output, root, Res};
+use crate::util::{output, root, Res};
 
 const BRANCH: &str = "main";
 const NEWEST: &str = "refs/remotes/origin/main";
