@@ -43,6 +43,8 @@ pub struct Step {
 pub struct Connection {
     pub phone: String,
     pub run: String,
+    /// The app's version, and which build of the test app it was.
+    pub app: String,
     /// On this computer's clock.
     pub at: i64,
     pub trigger: String,
@@ -60,6 +62,7 @@ pub struct Usual {
     pub step: String,
     pub route: String,
     pub network: String,
+    pub app: String,
     pub count: usize,
     pub failed: usize,
     pub median_ms: f64,
@@ -223,6 +226,7 @@ fn connections(
             found.push(Connection {
                 phone: run.phone.clone(),
                 run: id.to_string(),
+                app: app_name(&run.context),
                 at: (record["at"].as_f64().unwrap_or_default() + offset) as i64,
                 trigger: name.to_string(),
                 network: network.clone(),
@@ -323,6 +327,17 @@ fn reached(steps: &[Step], from: f64) -> Option<(f64, String)> {
     })
 }
 
+/// "10.3.0 a3b23a189". The first test apps gave no build label.
+fn app_name(run: &Value) -> String {
+    let named = [&run["app"], &run["label"]].into_iter();
+    let words: Vec<&str> = named.filter_map(Value::as_str).collect();
+    if words.is_empty() {
+        "unknown".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
 fn network_name(attrs: &Map<String, Value>) -> String {
     let kind = attrs
         .get("kind")
@@ -342,11 +357,17 @@ fn at_share(values: &[f64], share: f64) -> f64 {
 }
 
 fn usual(connections: &[Connection]) -> Vec<Usual> {
-    let mut times: BTreeMap<(String, String, String), (Vec<f64>, usize)> = BTreeMap::new();
+    // Two builds of the app are never one number.
+    let mut times: BTreeMap<[String; 4], (Vec<f64>, usize)> = BTreeMap::new();
     for one in connections {
         let mut add = |step: String, ms: f64, failed: bool| {
             let held = times
-                .entry((step, one.route.clone(), one.network.clone()))
+                .entry([
+                    step,
+                    one.route.clone(),
+                    one.network.clone(),
+                    one.app.clone(),
+                ])
                 .or_default();
             if failed {
                 held.1 += 1;
@@ -369,7 +390,7 @@ fn usual(connections: &[Connection]) -> Vec<Usual> {
     }
     let mut usual: Vec<Usual> = times
         .into_iter()
-        .map(|((step, route, network), (mut ms, failed))| {
+        .map(|([step, route, network, app], (mut ms, failed))| {
             ms.sort_by(f64::total_cmp);
             let share = |share| {
                 if ms.is_empty() {
@@ -382,6 +403,7 @@ fn usual(connections: &[Connection]) -> Vec<Usual> {
                 step,
                 route,
                 network,
+                app,
                 count: ms.len(),
                 failed,
                 median_ms: share(0.5),
@@ -403,7 +425,7 @@ fn drops(connections: &[Connection]) -> Vec<Value> {
                 .map(move |step| {
                     let back = reached(&one.steps, step.start_ms);
                     json!({
-                        "at": one.at + step.start_ms as i64, "phone": one.phone,
+                        "at": one.at + step.start_ms as i64, "phone": one.phone, "app": one.app,
                         "network": one.network, "route": one.route,
                         "attrs": step.attrs, "backMs": back.as_ref().map(|(at, _)| at - step.start_ms),
                         "back": back.map(|(_, goal)| goal),
@@ -487,6 +509,37 @@ mod tests {
         assert_eq!(triggers, ["app.start", "chat.open"]);
         assert_eq!(report.connections[1].route, "tailscale");
         assert_eq!(report.connections[1].ready_ms, Some(90.0));
+    }
+
+    /// A newer test app goes over the older one with the same version number.
+    #[test]
+    fn two_builds_of_one_version_are_told_apart() {
+        let run = |id: &str, about: Value, ms: f64| {
+            let mut records = vec![event(1, "app.start", 0.0, json!({}))];
+            records.extend(step(2, 1, "ssh.auth", 10.0, ms, json!({})));
+            let mut run = about;
+            run["id"] = Value::from(id);
+            json!({ "at": 1, "device": "p", "run": run, "records": records })
+        };
+        let entries = [
+            run("a", json!({ "app": "10.3.0", "label": "a3b23a189" }), 900.0),
+            run("b", json!({ "app": "10.3.0", "label": "3fc7eaf" }), 200.0),
+            run("c", json!({ "app": "10.3.0" }), 500.0),
+        ];
+        let report = report(&entries, None, None);
+        let usual: Vec<_> = report
+            .usual
+            .iter()
+            .map(|one| (one.app.as_str(), one.count, one.median_ms))
+            .collect();
+        assert_eq!(
+            usual,
+            [
+                ("10.3.0 a3b23a189", 1, 900.0),
+                ("10.3.0", 1, 500.0),
+                ("10.3.0 3fc7eaf", 1, 200.0)
+            ]
+        );
     }
 
     /// The person waits since they came back, also when the phone gives up the old connection on the
