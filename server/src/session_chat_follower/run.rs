@@ -186,7 +186,26 @@ pub async fn run_session_chat_follower(
         .await;
     }
 
+    let mut rest = false;
+    // When the next full round is due.
+    let mut round_due = tokio::time::Instant::now();
     loop {
+        // A round that a grown file started (`ExpectedRows`) reads its new rows and rests again.
+        let mut only_rows = false;
+        if std::mem::take(&mut rest) {
+            heartbeat.park();
+            tokio::select! {
+                _ = tokio::time::sleep_until(round_due) => {}
+                _ = resnapshot.notified() => {
+                    epoch = stream.begin_generation();
+                    want_snapshot = true;
+                }
+                _ = stream.expected().file_grew(resolved.as_deref()) => {
+                    only_rows = true;
+                }
+            }
+            heartbeat.unpark();
+        }
         heartbeat.stamp();
         if want_snapshot {
             let live =
@@ -871,6 +890,13 @@ pub async fn run_session_chat_follower(
             published_state_valid = true;
         }
 
+        // The rows are out. The screen, the identity and the clocks below, which count rounds as
+        // seconds, belong to the full round.
+        if only_rows && !became_ready {
+            rest = true;
+            continue;
+        }
+
         /*
         CDXC:AgentScreenDetection 2026-08-01:
         Model/effort probe: a newly launched agent can paint its footer just
@@ -1247,15 +1273,8 @@ pub async fn run_session_chat_follower(
             }
         }
 
-        heartbeat.park();
-        tokio::select! {
-            _ = tokio::time::sleep(config.tuning.reconcile_interval) => {}
-            _ = resnapshot.notified() => {
-                epoch = stream.begin_generation();
-                want_snapshot = true;
-            }
-        }
-        heartbeat.unpark();
+        rest = true;
+        round_due = tokio::time::Instant::now() + config.tuning.reconcile_interval;
     }
 }
 

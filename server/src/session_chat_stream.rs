@@ -34,6 +34,8 @@ pub struct SessionChatStream {
     emit_order: std::sync::Mutex<()>,
     /// The generation's latest frames, for a client that resumes ([`SessionChatStream::resume`]).
     recent: std::sync::Mutex<RecentFrames>,
+    /// What the follower expects of the conversation file after a send.
+    expected: crate::session_chat_follower::ExpectedRows,
 }
 
 /// CDXC:SessionChat 2026-11-12 DECISION:
@@ -68,7 +70,12 @@ impl SessionChatStream {
             seq: AtomicI64::new(0),
             emit_order: std::sync::Mutex::new(()),
             recent: std::sync::Mutex::new(RecentFrames::default()),
+            expected: crate::session_chat_follower::ExpectedRows::new(),
         }
+    }
+
+    pub(crate) fn expected(&self) -> &crate::session_chat_follower::ExpectedRows {
+        &self.expected
     }
 
     fn lock_recent(&self) -> std::sync::MutexGuard<'_, RecentFrames> {
