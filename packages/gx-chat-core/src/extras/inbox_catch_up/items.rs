@@ -151,7 +151,7 @@ fn dismiss_of(row: &Value) -> Value {
         return Value::Null;
     }
     let label = match text(row, "dismissLabel") {
-        "" => "Dismiss",
+        "" => "Discard",
         label => label,
     };
     json!({ "label": label, "command": row["dismiss"] })

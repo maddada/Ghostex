@@ -277,13 +277,13 @@ pub(super) fn item_menu(
                 "icon": "moon",
                 "children": snooze_rows(row, |command| run("snoozed", "Snoozed", command)),
             })),
-            "seen" if merges => item(label, "x", run("notNeeded", "Dismissed", &row["read"])),
+            "seen" if merges => item(label, "x", run("notNeeded", "Discarded", &row["read"])),
             "seen" => item("Seen", "check", run("read", "Seen", &row["read"])),
             // Catch up's bar has it.
             "dismiss" if place == MenuPlace::CatchUp && row["link"].is_null() => None,
             "dismiss" => {
                 let dismiss = &row["dismiss"]["command"];
-                item(label, "x", run("notNeeded", "Dismissed", dismiss))
+                item(label, "x", run("notNeeded", "Discarded", dismiss))
             }
             "copyCommand" => item(label, "copy", copy(text(row, "command"))),
             "showInChat" | "openChat" => item(label, "message-share", chat.clone()),
@@ -820,6 +820,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            "skip" => self.inbox_run_later(&InboxStepId(text(command, "key").to_string()), cx),
             op @ ("reply" | "askForChanges") => {
                 let write = if op == "reply" {
                     InboxWrite::Reply

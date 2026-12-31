@@ -76,7 +76,7 @@ impl InboxSweep {
     /// Its row in a ⋯: the words and the icon.
     pub(crate) fn menu_row(self) -> (&'static str, &'static str) {
         match self {
-            Self::DismissPings => ("Dismiss all pings", "x"),
+            Self::DismissPings => ("Discard all pings", "x"),
             Self::MergePings => (MERGE_ALL, "git-merge"),
             Self::SeeReview => ("Mark all in Review as seen", "checks"),
             Self::ClearFinished => ("Clear all finished", "circle-check"),
@@ -135,15 +135,15 @@ impl InboxSweep {
     fn words(self, count: usize) -> String {
         let one = count == 1;
         match self {
-            Self::DismissPings if one => "1 ping dismissed".to_string(),
-            Self::DismissPings => format!("{count} pings dismissed"),
+            Self::DismissPings if one => "1 ping discarded".to_string(),
+            Self::DismissPings => format!("{count} pings discarded"),
             Self::MergePings => merging_label(count),
             Self::SeeReview => format!("{count} marked seen"),
             Self::ClearFinished => format!("{count} finished cleared"),
             Self::QueueSuggestions if one => "1 suggestion queued".to_string(),
             Self::QueueSuggestions => format!("{count} suggestions queued"),
-            Self::DismissSuggestions if one => "1 suggestion dismissed".to_string(),
-            Self::DismissSuggestions => format!("{count} suggestions dismissed"),
+            Self::DismissSuggestions if one => "1 suggestion discarded".to_string(),
+            Self::DismissSuggestions => format!("{count} suggestions discarded"),
             Self::RemoveAnswers if one => "1 answer removed".to_string(),
             Self::RemoveAnswers => format!("{count} answers removed"),
         }
@@ -154,7 +154,7 @@ impl InboxSweep {
         let were = if count == 1 { "was" } else { "were" };
         let of = |one: &str, many: &str| if count == 1 { one } else { many }.to_string();
         match self {
-            Self::DismissPings => format!("{count} {} {were} not dismissed", of("ping", "pings")),
+            Self::DismissPings => format!("{count} {} {were} not discarded", of("ping", "pings")),
             Self::MergePings => format!("{count} {were} not merged"),
             Self::SeeReview => format!("{count} {were} not marked seen"),
             Self::ClearFinished => format!("{count} finished could not be cleared"),
@@ -163,7 +163,7 @@ impl InboxSweep {
                 of("suggestion", "suggestions")
             ),
             Self::DismissSuggestions => format!(
-                "{count} {} {were} not dismissed",
+                "{count} {} {were} not discarded",
                 of("suggestion", "suggestions")
             ),
             Self::RemoveAnswers => {

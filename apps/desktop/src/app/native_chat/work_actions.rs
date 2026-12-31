@@ -1219,7 +1219,7 @@ impl NativeChatView {
         let (dismiss_icon, dismiss_label): (&'static str, &'static str) = match clear_label {
             Some("All seen") => ("titlebar/check.svg", "All seen"),
             Some(_) => ("titlebar/check.svg", "Seen"),
-            None => ("titlebar/x.svg", "Dismiss"),
+            None => ("titlebar/x.svg", "Discard"),
         };
         for (field, icon, label) in [
             ("open", "titlebar/external-link.svg", "Open"),

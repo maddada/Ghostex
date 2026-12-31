@@ -220,7 +220,7 @@ pub(super) fn ask(
         "snooze": if gone { Value::Null } else { settling(key, "snoozed", super::super::row_snooze::choices(row)) },
         "dismiss": if row["dismiss"].is_object() && !gone {
             json!({
-                "label": row["dismissLabel"].as_str().filter(|label| !label.is_empty()).unwrap_or("Dismiss"),
+                "label": row["dismissLabel"].as_str().filter(|label| !label.is_empty()).unwrap_or("Discard"),
                 "command": { "type": "inboxCatchUp", "op": "settle", "key": key, "how": "dismissed", "command": row["dismiss"] },
             })
         } else {

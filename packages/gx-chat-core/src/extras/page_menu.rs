@@ -89,7 +89,7 @@ impl PageAction {
             Self::TakeBack => "Take back answer",
             Self::PutBack => "Put answer back",
             Self::Snooze => "Snooze",
-            Self::Dismiss => "Dismiss",
+            Self::Dismiss => "Discard",
             Self::AskForChanges => "Ask for changes\u{2026}",
             Self::CopyReference => "Copy reference",
             Self::ShareLink => "Share link\u{2026}",

@@ -969,7 +969,7 @@ fn settled_words(card: &Value) -> (&'static str, String, String) {
         ),
         "dismissed" => (
             "muted",
-            "Dismissed".to_string(),
+            "Discarded".to_string(),
             "Nothing was answered: the thread still waits, and its own chat still asks."
                 .to_string(),
         ),
@@ -1171,7 +1171,7 @@ fn settle_dismiss(
     local.dismissed.remove(&key);
     state.core.request_publish();
     let message = match message.trim() {
-        "" => "Could not dismiss it. Try again.".to_string(),
+        "" => "Could not discard it. Try again.".to_string(),
         message => message.to_string(),
     };
     Some(vec![Effect::Toast {

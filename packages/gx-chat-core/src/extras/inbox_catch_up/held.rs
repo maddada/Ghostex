@@ -176,7 +176,7 @@ fn said(state: &ChatState, action: &UserAction, how: &str) -> String {
     };
     match how {
         "snoozed" => "Snoozed".to_string(),
-        "dismissed" => "Dismissed".to_string(),
+        "dismissed" => "Discarded".to_string(),
         _ => match action.kind {
             ActionKind::RequestPageChanges => "Asked for changes".to_string(),
             ActionKind::InboxStatuses if field("answer") == Some("do") => {

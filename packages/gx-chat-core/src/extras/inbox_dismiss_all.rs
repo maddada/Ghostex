@@ -156,8 +156,8 @@ impl PressCount {
     /// "5 pings dismissed".
     pub fn label(&self) -> String {
         match self.dismissed {
-            1 => "1 ping dismissed".to_string(),
-            n => format!("{n} pings dismissed"),
+            1 => "1 ping discarded".to_string(),
+            n => format!("{n} pings discarded"),
         }
     }
 
@@ -184,7 +184,7 @@ impl PressCount {
             ));
         }
         if self.others > 0 {
-            lines.push(format!("{} can't be dismissed.", self.others));
+            lines.push(format!("{} can't be discarded.", self.others));
         }
         lines.join(" ")
     }
@@ -194,7 +194,7 @@ impl PressCount {
 pub(super) fn action(rows: &[Value]) -> Value {
     if each(rows).any(|row| row["settled"] != true && stays(row).is_none()) {
         json!({
-            "label": "Dismiss all",
+            "label": "Discard all",
             "hint": super::inbox_hints::PINGS_DISMISS,
             "command": { "type": "inboxPings", "op": "dismissAll" },
         })

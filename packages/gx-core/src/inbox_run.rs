@@ -1387,7 +1387,7 @@ impl InboxRun {
             (tally.approved, "approved"),
             (tally.read, "seen"),
             (tally.snoozed, "snoozed"),
-            (tally.not_needed, "dismissed"),
+            (tally.not_needed, "discarded"),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)

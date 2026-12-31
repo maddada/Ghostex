@@ -509,7 +509,7 @@ fn seen_row(note: &Value, answer: &str, at: i64, now_ms: i64) -> Value {
         "askKind": "todo",
         // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
         "settledWord": match (answer.is_empty(), kind) {
-            (true, "suggestion") => "Dismissed",
+            (true, "suggestion") => "Discarded",
             (true, _) => "Seen",
             _ => "Answered",
         },

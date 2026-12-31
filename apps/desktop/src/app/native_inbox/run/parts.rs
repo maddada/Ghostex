@@ -58,6 +58,8 @@ pub(super) enum Look {
 #[derive(Clone)]
 pub(super) struct RunButton {
     pub(super) icon: Option<&'static str>,
+    /// The picture stands in the word's place, which only a screen reader says.
+    wordless: bool,
     pub(super) label: SharedString,
     pub(super) key: String,
     pub(super) menu: bool,
@@ -72,6 +74,7 @@ impl RunButton {
     pub(super) fn new(label: impl Into<SharedString>) -> Self {
         Self {
             icon: None,
+            wordless: false,
             label: label.into(),
             key: String::new(),
             menu: false,
@@ -84,6 +87,13 @@ impl RunButton {
 
     pub(super) fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub(super) fn only(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self.wordless = true;
+        self.key = String::new();
         self
     }
 
@@ -162,9 +172,14 @@ impl RunButton {
             .whitespace_nowrap()
             .text_color(hsla(ink))
             .when_some(self.icon, |button, icon| {
-                button.child(icon_at(icon, 14.0, p.muted))
+                button.child(match self.wordless {
+                    true => icon_at(icon, 16.0, p.foreground),
+                    false => icon_at(icon, 14.0, p.muted),
+                })
             })
-            .child(div().min_w_0().truncate().child(self.label))
+            .when(!self.wordless, |button| {
+                button.child(div().min_w_0().truncate().child(self.label))
+            })
             .when(!self.key.is_empty(), |button| {
                 button.child(key_cap(&self.key, p))
             })

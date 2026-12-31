@@ -90,7 +90,7 @@ impl NativeChatView {
                 },
             )
         } else if dismissed {
-            (AskTone::Quiet, "Dismissed without answering".to_string())
+            (AskTone::Quiet, "Discarded without answering".to_string())
         } else {
             (
                 AskTone::Quiet,
@@ -225,7 +225,7 @@ impl NativeChatView {
         if answer_line.is_empty() {
             if answer["dismissed"] == true {
                 answer_line.push(answer_aside(
-                    "Dismissed without answering".to_string(),
+                    "Discarded without answering".to_string(),
                     true,
                     p,
                 ));
