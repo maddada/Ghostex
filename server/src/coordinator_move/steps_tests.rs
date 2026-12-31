@@ -1307,7 +1307,10 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
     // so it starts there asking as it did.
     let edits = "/opt/team/start-claude --permission-mode acceptEdits";
     let fine = there(edits, &asked);
-    assert_eq!((&fine["refused"], &fine["approval"]), (&Value::Null, &asked));
+    assert_eq!(
+        (&fine["refused"], &fine["approval"]),
+        (&Value::Null, &asked)
+    );
     // One that did as much already does nothing more there.
     let same = json!({ "chat": "ask", "command": AcpApprovalLevel::AutoEdits });
     assert_eq!(there(edits, &same)["refused"], Value::Null);
