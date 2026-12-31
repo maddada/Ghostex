@@ -35,6 +35,9 @@ const CHECK_AFTER_MS: f64 = 10_000.0;
 /// A wait that is over by this much ended while the app was asleep: its timer fires on time.
 const SLEPT_MS: f64 = 5_000.0;
 
+/// How many ids of cancelled holds are remembered: answers are late by seconds, not by messages.
+const TAKEN_OFF_KEPT: usize = 20;
+
 /// What the host knows about the computer the session runs on ([`Event::ComputerChanged`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -147,6 +150,9 @@ pub struct ComputerState {
     unsure_holds: Vec<UnsureHold>,
     /// Returned messages already put back in the box, so a second read does not do it twice.
     returned_seen: Vec<String>,
+    /// The held ids a cancel took off, the last [`TAKEN_OFF_KEPT`]. The other computer never uses
+    /// one again, so an answer that still names one is older than the cancel.
+    taken_off: Vec<String>,
     local_counter: u64,
 }
 
@@ -439,6 +445,11 @@ pub(crate) fn hold(
     past_held: bool,
 ) -> Vec<Effect> {
     let computer = &mut state.session.computer;
+    // Taken back once under this id and sent again: from here on it is wanted.
+    let mut unsure = computer.unsure_holds.iter_mut();
+    if let Some(note) = unsure.find(|note| Some(&note.id) == unsent.send_request_id.as_ref()) {
+        note.revoked = false;
+    }
     computer.local_counter += 1;
     let local_id = format!("{HELD_PREFIX}local-{}", computer.local_counter);
     computer.held.push(HeldMessage {
@@ -548,10 +559,15 @@ fn on_its_way(state: &ChatState, id: &str) -> bool {
         .any(|used| used.as_deref() == Some(id))
 }
 
-/// Whether a message goes under this id again: then it is no longer one that was taken back.
-fn goes_under(state: &ChatState, id: &str) -> bool {
-    let mut rows = state.composer.unsent.iter();
-    on_its_way(state, id) || rows.any(|row| row.send_request_id.as_deref() == Some(id))
+/// Whether a message goes under this id again, or waits on hold under it: then it is no longer one
+/// that was taken back.
+pub(crate) fn goes_under(state: &ChatState, id: &str) -> bool {
+    let rows = state.composer.unsent.iter();
+    let held = state.session.computer.held.iter();
+    on_its_way(state, id)
+        || (rows.map(|row| &row.send_request_id))
+            .chain(held.map(|held| &held.send_request_id))
+            .any(|used| used.as_deref() == Some(id))
 }
 
 /// Cancel on a held message (the queue's Remove for a [`HELD_PREFIX`] id): it is taken off hold
@@ -766,6 +782,11 @@ fn settle_call(
         return match (outcome, still_shown) {
             (RpcOutcome::Ok { result }, Some(index)) => {
                 if let Some(held) = held_of(&result["held"]) {
+                    // The same message from before, which its cancel took off meanwhile.
+                    if computer.taken_off.contains(&held.id) {
+                        computer.held.remove(index);
+                        return self::hold(state, context, hold.unsent, hold.past_held);
+                    }
                     computer.held[index] = held;
                 }
                 arm_poll(state, context);
@@ -841,6 +862,19 @@ fn settle_call(
     }
     if let Some(at) = (computer.cancels.iter()).position(|cancel| cancel.request == request_id) {
         let cancel = computer.cancels.remove(at);
+        let taken_off = matches!(outcome, RpcOutcome::Ok { result } if result["cancelled"] == true);
+        if taken_off {
+            computer.taken_off.push(cancel.held_id.clone());
+            let over = computer.taken_off.len().saturating_sub(TAKEN_OFF_KEPT);
+            computer.taken_off.drain(..over);
+            // Sent again meanwhile, and that hold got the copy this cancel took off.
+            let again = (computer.held.iter()).position(|held| held.id == cancel.held_id);
+            if let Some(at) = again {
+                let held = computer.held.remove(at);
+                changed_rows(state);
+                return vec![restore(state, held.text, held.send_request_id)];
+            }
+        }
         match outcome {
             // Without a text another device of the user took the words first.
             RpcOutcome::Ok { result } if cancel.returned.is_some() => {
@@ -856,7 +890,9 @@ fn settle_call(
                     || code.as_deref() == Some("heldSendInProgress") =>
             {
                 state.core.claim_refusal();
-                doubt_hold(state, context, cancel.send_request_id.as_deref(), true);
+                let id = cancel.send_request_id.as_deref();
+                let wanted = id.is_some_and(|id| goes_under(state, id));
+                doubt_hold(state, context, id, !wanted);
                 // If it did come off there, these are the only words left of it.
                 if let Some(text) = cancel.returned {
                     return vec![restore(state, text, cancel.send_request_id)];
@@ -896,14 +932,25 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
         let Some(message) = held_of(row) else {
             continue;
         };
-        let mut cancels = state.session.computer.cancels.iter();
-        if cancels.any(|cancel| cancel.held_id == message.id) {
+        let computer = &state.session.computer;
+        if computer.taken_off.contains(&message.id) {
+            continue;
+        }
+        let mut cancels = computer.cancels.iter();
+        // Shown all the same when it was sent again: the other computer keeps one id for both.
+        if cancels.any(|cancel| cancel.held_id == message.id)
+            && !computer.held.iter().any(|held| held.id == message.id)
+        {
             continue;
         }
         match row["returned"].as_str() {
             Some(reason) => {
-                if state.session.computer.returned_seen.contains(&message.id) {
-                    // Its words are in the chat box; only the cancel got lost.
+                let id = message.send_request_id.as_deref();
+                let mut unsure = state.session.computer.unsure_holds.iter();
+                let revoked = unsure.any(|hold| hold.revoked && Some(hold.id.as_str()) == id)
+                    && !id.is_some_and(|id| goes_under(state, id));
+                if revoked || state.session.computer.returned_seen.contains(&message.id) {
+                    // Its words are in the chat box or were removed; only the cancel got lost.
                     there.extend(message.send_request_id.clone());
                     effects.push(cancel_call(
                         state,

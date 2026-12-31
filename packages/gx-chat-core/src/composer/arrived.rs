@@ -2,7 +2,9 @@
 //! the message is a row that says "Not sent" (`composer/delivery.rs`), but a call with it had left
 //! and the agent may have it. The computer is asked by the message's `sendRequestId` as soon as it
 //! can be reached: one that did arrive is a sent message again, without anyone pressing anything,
-//! and Edit and Remove ask first, so neither pretends to have stopped it.
+//! and Edit and Remove ask first, so neither pretends to have stopped it. Their question (`takeBack`)
+//! also has the computer refuse every copy that comes later; when nobody answers in time, it is
+//! asked again behind their back.
 //!
 //! The question is the one an earlier run's messages get (`op: "check"` of
 //! `holdSessionChatAnswer`, server/src/server/held_answers.rs).
@@ -54,6 +56,10 @@ struct Ask {
     over: bool,
     /// The computer said once that it does not have the message.
     denied: bool,
+    /// The question that is out takes the message back as well.
+    takes_back: bool,
+    /// Its row is gone, and the computer has not heard yet that the message was taken back.
+    gone: bool,
 }
 
 /// This file's part of the chat state.
@@ -138,6 +144,8 @@ fn position(state: &mut ChatState, id: &str) -> usize {
             wish: None,
             over: false,
             denied: false,
+            takes_back: false,
+            gone: false,
         });
         asks.len() - 1
     })
@@ -149,10 +157,20 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         return Vec::new();
     }
     let unsent = state.composer.unsent.iter();
-    let owed: Vec<String> = unsent
+    let mut owed: Vec<String> = unsent
         .filter(|unsent| unsent.uncertain)
         .filter_map(|unsent| unsent.send_request_id.clone())
         .collect();
+    let gone = state.composer.arrivals.asks.iter().filter(|ask| ask.gone);
+    let gone: Vec<String> = gone.map(|ask| ask.id.clone()).collect();
+    for id in gone {
+        // Sent again from the chat box, it is wanted.
+        if computer::goes_under(state, &id) {
+            forget(state, Some(&id));
+        } else {
+            owed.push(id);
+        }
+    }
     let mut effects = Vec::new();
     for id in owed {
         let at = position(state, &id);
@@ -161,15 +179,17 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             continue;
         }
         let request_id = state.core.allocate_request_id();
-        state.composer.arrivals.asks[at].request = Some(request_id);
+        let mut params = json!({ "op": "check", "holdId": hold_id(&id), "sendRequestId": id });
+        let ask = &mut state.composer.arrivals.asks[at];
+        ask.request = Some(request_id);
+        ask.takes_back = ask.gone || ask.wish.is_some();
+        if ask.takes_back {
+            params["takeBack"] = json!(true);
+        }
         effects.push(Effect::SendRpc {
             request_id,
             method: ChatRpcMethod::HoldSessionChatAnswer,
-            params: Box::new(json!({
-                "op": "check",
-                "holdId": hold_id(&id),
-                "sendRequestId": id,
-            })),
+            params: Box::new(params),
         });
     }
     effects
@@ -180,6 +200,8 @@ pub(super) const MAY_HAVE_IT: &str = "The agent may already have this message.";
 /// What the computer said about a message it is not known to have.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
+    /// It does not have it, and refuses it from now on.
+    TakenBack,
     /// It does not have it.
     No,
     /// It can't tell: Ghostex there was restarted while the message was typed.
@@ -195,19 +217,38 @@ fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Eff
     else {
         return Vec::new();
     };
+    let ask = state.composer.arrivals.asks.iter();
+    let ask = ask.filter(|ask| ask.id == id && !ask.over).cloned().next();
     let mut effects = match wish {
         Wish::Edit => delivery::give_to_box(state, &prompt_id),
         Wish::Remove => delivery::drop_unsent(state, &prompt_id),
     };
     match answer {
+        Answer::TakenBack => another_id(state, id),
         Answer::No => {}
         Answer::Unknown => effects.push(toast(MAY_HAVE_IT.to_string())),
-        Answer::None => effects.push(toast(format!(
-            "Couldn't ask {}. The agent may already have this message.",
-            computer::name(state)
-        ))),
+        Answer::None => {
+            // Still owed to the computer, which hears it once it can be asked.
+            state.composer.arrivals.asks.extend(ask.map(|ask| Ask {
+                wish: None,
+                gone: true,
+                ..ask
+            }));
+            effects.push(toast(format!(
+                "Couldn't ask {}. The agent may already have this message.",
+                computer::name(state)
+            )));
+        }
     }
     effects
+}
+
+/// The computer takes nothing more under this id: the words in the chat box go as a new message.
+fn another_id(state: &mut ChatState, id: &str) {
+    let failed = &mut state.composer.failed_send;
+    if (failed.as_ref()).is_some_and(|failed| failed.send_request_id == id) {
+        *failed = None;
+    }
 }
 
 fn toast(message: String) -> Effect {
@@ -261,6 +302,23 @@ fn answered(
     ask.request = None;
     let id = ask.id.clone();
     let wish = ask.wish;
+    let taken_back = matches!(outcome, RpcOutcome::Ok { result } if result["takenBack"] == true);
+    if ask.gone && (ask.takes_back || matches!(outcome, RpcOutcome::Err { .. })) {
+        let again = match outcome {
+            RpcOutcome::Ok { result } if result["waiting"] == true => Some(TYPING_MS),
+            RpcOutcome::Err { code, .. } if unanswered(code.as_deref()) => Some(ASK_AGAIN_MS),
+            _ => None,
+        };
+        if let Some(ms) = again {
+            ask.again_at_ms = context.now_ms + ms;
+        } else {
+            forget(state, Some(&id));
+            if taken_back {
+                another_id(state, &id);
+            }
+        }
+        return Vec::new();
+    }
     match outcome {
         RpcOutcome::Ok { result } if result["sent"] == true => {
             let mut effects = arrived(state, context, &id);
@@ -281,6 +339,11 @@ fn answered(
             }
             Vec::new()
         }
+        // Asked before the press, so the message is not taken back yet (`ask_due` does it now).
+        RpcOutcome::Ok { .. } if (wish.is_some() || ask.gone) && !ask.takes_back => {
+            ask.again_at_ms = 0.0;
+            Vec::new()
+        }
         // The row stays one that may have arrived: Edit and Remove ask anew.
         RpcOutcome::Ok { result } => {
             ask.again_at_ms = if ask.denied {
@@ -289,7 +352,9 @@ fn answered(
                 context.now_ms + ASK_ONCE_MORE_MS
             };
             ask.denied = true;
-            let answer = if result["unknown"] == true {
+            let answer = if taken_back {
+                Answer::TakenBack
+            } else if result["unknown"] == true {
                 Answer::Unknown
             } else {
                 Answer::No
