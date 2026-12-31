@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,6 +85,7 @@ func TestOfflineStopsDiallingTheRelay(t *testing.T) {
 	usePhoneKey(t)
 	c := dialEcho(t, mustStart(t, l, "airplane"))
 	echo(t, c, 10*time.Second)
+	heedNetworkDown(t, currentForward(t, "airplane").client.(clientTunnel))
 	NetworkChanged(false)
 	l.link.cut()
 	time.Sleep(300 * time.Millisecond)
@@ -94,6 +96,51 @@ func TestOfflineStopsDiallingTheRelay(t *testing.T) {
 	}
 	NetworkChanged(true)
 	echo(t, c, 10*time.Second)
+}
+
+// heedNetworkDown makes the library go by SetNetworkUp, as on a phone; in a test it takes the network for up. The
+// library's goroutines read the field meanwhile, and its tests set it only on a connection of their own.
+//
+//go:norace
+func heedNetworkDown(t *testing.T, client clientTunnel) {
+	heed := field[bool](reflect.ValueOf(client.system().MagicSock.Get()), "checkNetworkUpDuringTests")
+	if heed == nil {
+		t.Fatal("magicsock.Conn no longer has checkNetworkUpDuringTests")
+	}
+	*heed = true
+}
+
+func TestConnectionOverALinkThatJustDiedIsAnswered(t *testing.T) {
+	l := newLab(t, 934)
+	usePhoneKey(t)
+	port := mustStart(t, l, "just")
+	echo(t, dialEcho(t, port), 10*time.Second)
+	before := currentForward(t, "just")
+	l.link.cut()
+	start := time.Now()
+	echo(t, dialEcho(t, port), 10*time.Second)
+	if took := time.Since(start); took > 4*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	if currentForward(t, "just") != before {
+		t.Fatal("the tunnel was replaced")
+	}
+	t.Logf("answered after %v", elapsed(start))
+}
+
+func TestSessionIsAskedWhileAHelloHoldsTheClient(t *testing.T) {
+	l := newLab(t, 935)
+	usePhoneKey(t)
+	mustStart(t, l, "busy")
+	client := currentForward(t, "busy").client.(clientTunnel)
+	starting := field[sync.Mutex](reflect.ValueOf(client.Client), "startMu")
+	starting.Lock()
+	defer starting.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.SessionPing(ctx); err != nil {
+		t.Fatalf("session ping: %v", err)
+	}
 }
 
 func TestCheckRepairsInPlace(t *testing.T) {
