@@ -64,6 +64,8 @@ pub(crate) enum SettingsTabId {
     DevicesPairing,
     /// Devices > Remote screen (id `remoteScreen`).
     DevicesScreen,
+    /// Devices > Apps (id `outsideApps`): Claude, Grok Bot and others that may use Ghostex.
+    DevicesApps,
     Sync,
     Projects,
     Agents,
@@ -143,7 +145,7 @@ pub(crate) enum RailTier {
     AgentsAccounts,
     /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
     Accounts,
-    /// Devices: Your devices, Ways to connect and, once it is on, Remote screen.
+    /// Devices: Your devices, Ways to connect, Remote screen once it is on, and Apps.
     Devices,
     /// Sync, Collab, Sharing.
     Connections,
@@ -268,7 +270,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 53] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 54] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -313,6 +315,7 @@ impl SettingsTabId {
         SettingsTabId::Remote,
         SettingsTabId::DevicesPairing,
         SettingsTabId::DevicesScreen,
+        SettingsTabId::DevicesApps,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
@@ -405,7 +408,8 @@ impl SettingsTabId {
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
             | SettingsTabId::DevicesPairing
-            | SettingsTabId::DevicesScreen => RailTier::Devices,
+            | SettingsTabId::DevicesScreen
+            | SettingsTabId::DevicesApps => RailTier::Devices,
             SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
@@ -489,6 +493,7 @@ impl SettingsTabId {
             SettingsTabId::Remote => "remote",
             SettingsTabId::DevicesPairing => "easyConnect",
             SettingsTabId::DevicesScreen => "remoteScreen",
+            SettingsTabId::DevicesApps => "outsideApps",
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
@@ -611,6 +616,7 @@ impl SettingsTabId {
             SettingsTabId::Remote => "Your devices",
             SettingsTabId::DevicesPairing => "Ways to connect",
             SettingsTabId::DevicesScreen => "Remote screen",
+            SettingsTabId::DevicesApps => "Apps",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
@@ -670,6 +676,7 @@ impl SettingsTabId {
             SettingsTabId::Remote => "titlebar/devices.svg",
             SettingsTabId::DevicesPairing => "modals/settings/plug-connected.svg",
             SettingsTabId::DevicesScreen => "modals/settings/device-desktop.svg",
+            SettingsTabId::DevicesApps => "modals/settings/apps.svg",
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
@@ -874,6 +881,7 @@ impl SettingsOpenRequest {
                             | "addComputer"
                             | "addComputerSsh"
                             | "remoteScreen"
+                            | "outsideApps"
                             | "advancedRemote"
                             | "remoteMachines"
                             | "currentMachine"
@@ -1214,7 +1222,7 @@ mod tests {
                 (
                     "Devices",
                     "Devices",
-                    vec!["Your devices", "Ways to connect", "Remote screen"]
+                    vec!["Your devices", "Ways to connect", "Remote screen", "Apps"]
                 ),
                 (
                     "Connect",
@@ -1278,6 +1286,7 @@ mod tests {
             assert_eq!(page(old), Some(SettingsTabId::DevicesPairing), "{old}");
         }
         assert_eq!(page("remoteScreen"), Some(SettingsTabId::DevicesScreen));
+        assert_eq!(page("outsideApps"), Some(SettingsTabId::DevicesApps));
         assert_eq!(page("accounts"), None);
         for (section, title) in ghostex_settings_catalog::DEVICES_PAGES {
             assert_eq!(page(section).map(SettingsTabId::title), Some(title));

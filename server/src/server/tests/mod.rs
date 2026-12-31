@@ -49,6 +49,7 @@ mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;
 mod opencode_coordinator_lock;
+mod outside_apps_calls;
 mod own_terminal;
 mod owner_key_asks;
 mod page_owner_clicks;

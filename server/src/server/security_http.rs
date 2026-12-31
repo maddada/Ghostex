@@ -1089,6 +1089,9 @@ fn handle(
                 if request.action == security::SensitiveAction::AutopilotHeldStep {
                     crate::autopilot::held::approved(security, &request)
                         .map_err(|error| ("internalError", error))?;
+                } else if request.action == security::SensitiveAction::OutsideAppMessage {
+                    crate::outside_apps::approved(state, &request)
+                        .map_err(|error| ("internalError", error))?;
                 } else {
                     crate::cloud_boxes::ask_approved(&state.paths, security, &request)
                         .map_err(|error| ("internalError", error))?;
@@ -1128,6 +1131,9 @@ fn handle(
                 ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit
                 | ghostex_gx_protocol::approval::SensitiveAction::UseCloudBoxes => {
                     crate::cloud_boxes::ask_denied(&state.paths, &request);
+                }
+                ghostex_gx_protocol::approval::SensitiveAction::OutsideAppMessage => {
+                    crate::outside_apps::denied(state, &request);
                 }
                 _ => {}
             }

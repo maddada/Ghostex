@@ -30,11 +30,9 @@ impl GpuiFeedbackModalWindow {
         let message = v_flex()
             .w_full()
             .flex_1()
-            .min_h_0()
-            // On a screen too low for the list above it, the page scrolls instead.
-            .when(self.shows_kept_reports(), |message| {
-                message.min_h(px(150.0))
-            })
+            // In a window too low for the page, the page scrolls instead of squeezing this flat. The
+            // normal window leaves it a little more, also with the agent switched off.
+            .min_h(px(130.0))
             .gap(px(8.0))
             .child(modal_section_title(&p, "Feedback"))
             .child(modal_text_area_with_paste(
@@ -98,6 +96,8 @@ impl GpuiFeedbackModalWindow {
             .to_string(),
         };
         let agent = modal_panel(&p)
+            // It clips what is in it, so it would give way before the page scrolls.
+            .flex_shrink_0()
             .child(
                 modal_panel_row(
                     &p,
@@ -263,7 +263,7 @@ impl GpuiFeedbackModalWindow {
 
     /// The way to report while gxserver does not answer (CDXC:Feedback 2026-10-22 DECISION in
     /// offline_issue.rs), shown under the error it answers.
-    fn render_offline_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_offline_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette;
         if let Some(notice) = self.offline_notice.clone() {
             return Some(modal_hint(&p, notice).into_any_element());
@@ -433,10 +433,7 @@ impl Render for GpuiFeedbackModalWindow {
         let content = match &self.step {
             FeedbackStep::Compose => {
                 let mut content = self.render_compose(window, cx);
-                if let Some(error) = self.error.clone() {
-                    content.push(modal_error(&p, error));
-                }
-                content.extend(self.render_offline_offer(cx));
+                content.extend(self.render_trouble(window, cx));
                 content
             }
             FeedbackStep::Review => self.render_review(window, cx),

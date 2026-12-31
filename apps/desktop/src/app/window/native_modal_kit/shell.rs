@@ -60,6 +60,15 @@ impl ModalFit {
         }
     }
 
+    /// [`Self::fixed`] for a page of more than a header and one block: with only those gaps counted
+    /// it would start to scroll too late, its last block already on the buttons.
+    pub(crate) fn fixed_any_blocks() -> Self {
+        Self {
+            any_blocks: true,
+            ..Self::fixed()
+        }
+    }
+
     pub(crate) fn is_fixed(&self) -> bool {
         self.fixed
     }

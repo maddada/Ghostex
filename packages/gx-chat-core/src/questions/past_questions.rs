@@ -63,6 +63,8 @@ pub fn give_back(state: &mut ChatState) -> Vec<Effect> {
     } else {
         let content = append_to_draft(&state.composer.text, &words);
         let caret = content.encode_utf16().count();
+        // The box answers with its own edit and save, which must not clear the sentence below.
+        state.composer.restored_text = Some(content.clone());
         effects.push(Effect::SetComposerText {
             content,
             caret: Some(caret),

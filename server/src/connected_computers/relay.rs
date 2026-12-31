@@ -58,6 +58,8 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 /// saved account names it offers) and makes the other computer watch that thread's screen; only
 /// the coordinator's own gxserver reads it, for the coordinator's chat
 /// (server/coordinator_remote_runtime.rs), so an agent here never may.
+/// `/api/outsideAppCall` says which app outside Ghostex asks and what the user gave it, which only
+/// this computer's gxserver may vouch for (outside_apps/elsewhere.rs).
 /// `/api/repointRemoteCoordinatorThread` updates a remote thread's stored coordinator ref after a
 /// coordinator handover on this computer; sent only by gxserver itself, never relayed by an agent.
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
@@ -66,6 +68,7 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::connectors::CONNECTORS_REMOTE_ENDPOINT
         && forwarded != crate::media::MEDIA_REMOTE_ENDPOINT
+        && forwarded != crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT
         && forwarded != crate::accounts::long_token::ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
