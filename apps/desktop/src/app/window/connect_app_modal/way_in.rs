@@ -18,11 +18,7 @@ const STEPS: [(&str, &str, &str); 6] = [
     ("signedIn", "Turn Tailscale on and sign in", "signed in"),
     ("magicDns", "Turn on MagicDNS", "MagicDNS"),
     ("https", "Turn on HTTPS certificates", "HTTPS certificates"),
-    (
-        "allowed",
-        "Allow Funnel for this computer",
-        "Funnel is allowed",
-    ),
+    ("allowed", "Allow Funnel", "Funnel is allowed"),
     (
         "passes",
         "Lead Funnel to Ghostex",
@@ -82,6 +78,10 @@ impl GpuiConnectAppWindow {
         self.error = None;
         let ask = json!({ "op": "funnel" });
         self.call(ask, window, cx, |this, answer, _, _| {
+            // The user went back meanwhile, perhaps on to another way.
+            if this.stage != Stage::Funnel {
+                return;
+            }
             this.busy = false;
             match answer {
                 Ok(funnel) => {
@@ -477,6 +477,12 @@ impl GpuiConnectAppWindow {
                 self.page_button("Open Access controls", ACCESS_PAGE, cx),
                 say("No such button? Paste this into the policy there and save it:"),
                 self.copy_row("connect-app-funnel-policy", POLICY.to_string(), cx),
+                modal_hint(
+                    &p,
+                    "This lets every member of your Tailscale network switch Funnel on for their own computers, not only you.",
+                )
+                .text_color(hsla(p.foreground))
+                .into_any_element(),
             ],
             _ => match self.funnel["command"].as_str() {
                 Some(command) => vec![

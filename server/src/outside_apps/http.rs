@@ -279,7 +279,8 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
         }
         // Grok Bot on this computer; the window opens its website where that fails.
         "openApp" => {
-            crate::grokbot::open_desktop_app().map_err(failed)?;
+            let opened = service.off_thread(|_| crate::grokbot::open_desktop_app());
+            opened.await.and_then(|opened| opened).map_err(failed)?;
             return Ok(json!({}));
         }
         "newAddress" => {

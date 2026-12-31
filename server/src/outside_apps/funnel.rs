@@ -5,6 +5,7 @@
 //! The user, asked to switch Funnel on by hand: "this has to be part of the wizard we have for enabling grok bot if it's necessary please". So Ghostex reads what is set and names the missing step, and the user does it on Tailscale's own pages and in their own terminal. Ghostex runs nothing here that changes Tailscale: Funnel opens a public address.
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -78,22 +79,21 @@ fn steps(status: Option<&Value>, serve: Option<&Value>, door: u16, tailscale: &s
     })
 }
 
-/// The public port that leads to `door` already (`true`), or else the first one nothing uses.
+/// The public port that leads to `door` already (`true`), or else the one the command may take:
+/// Funnel makes everything on a port public, so never one with something else on it.
 fn public_port(serve: &Value, host: &str, door: u16) -> Option<(u16, bool)> {
+    let here = [format!("127.0.0.1:{door}"), format!("localhost:{door}")];
     let leads = |port: u16| {
         let name = format!("{host}:{port}");
-        let to = serve["Web"][&name]["Handlers"]["/"]["Proxy"].as_str();
-        let to = to.map(|to| to.trim_start_matches("http://").trim_end_matches('/'));
-        let here = [format!("127.0.0.1:{door}"), format!("localhost:{door}")];
-        (
-            to.is_some_and(|to| here.iter().any(|one| one == to)),
-            serve["AllowFunnel"][&name] == true,
-        )
+        let handlers = serve["Web"][&name]["Handlers"].as_object()?;
+        let to = handlers.get("/")?["Proxy"].as_str()?;
+        let to = to.trim_start_matches("http://").trim_end_matches('/');
+        let public = serve["AllowFunnel"][&name] == true;
+        let ours = here.iter().any(|one| one == to) && (public || handlers.len() == 1);
+        ours.then_some((port, public))
     };
-    // One that leads here inside the tailnet only becomes public by the same command.
-    let known = PUBLIC_PORTS.iter().find(|port| leads(**port).0);
-    if let Some(port) = known {
-        return Some((*port, leads(*port).1));
+    if let Some(known) = PUBLIC_PORTS.iter().find_map(|port| leads(*port)) {
+        return Some(known);
     }
     let running = serve["Foreground"].as_object();
     let used = |port: u16| {
@@ -109,8 +109,16 @@ pub(super) fn off_command(address: &str) -> Option<String> {
     let url = url::Url::parse(address).ok()?;
     url.host_str().filter(|host| host.ends_with(".ts.net"))?;
     let port = url.port().unwrap_or(443);
-    let binary = installed_tailscale_binaries().into_iter().next()?;
-    Some(format!("{} funnel --https={port} off", called(&binary)))
+    // Asked once a second while the window waits; looked up on the disk only once.
+    static CALLED: OnceLock<String> = OnceLock::new();
+    let tailscale = match CALLED.get() {
+        Some(known) => known,
+        None => {
+            let binary = installed_tailscale_binaries().into_iter().next()?;
+            CALLED.get_or_init(|| called(&binary))
+        }
+    };
+    Some(format!("{tailscale} funnel --https={port} off"))
 }
 
 #[cfg(test)]
@@ -188,6 +196,14 @@ mod tests {
             at(&[], &passed(443, "http://127.0.0.1:58761", false))["passes"],
             false
         );
+
+        // Its command would make /files public too.
+        let mut shared = passed(443, "http://127.0.0.1:58761", false);
+        let web = &mut shared["Web"][format!("{HOST}:443")]["Handlers"];
+        web["/files"] = json!({ "Proxy": "http://127.0.0.1:3000" });
+        let shared = at(&[], &shared);
+        assert_eq!(shared["passes"], false);
+        assert_eq!(shared["address"], format!("https://{HOST}:8443"));
 
         let other = at(&[], &passed(443, "http://127.0.0.1:3000", true));
         assert_eq!(other["passes"], false);
