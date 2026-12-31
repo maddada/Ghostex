@@ -1143,8 +1143,7 @@ impl GhostexGpuiApp {
                     }
                     _ => {}
                 }
-                // Only banked resets count, independent of usage and refresh times.
-                let has_reset = reset_worth_showing(account, &fill, now);
+                let has_reset = reset_worth_showing(account, reading, &fill);
                 if has_reset {
                     explain("A limit reset is saved. Click to use it.".into());
                 }

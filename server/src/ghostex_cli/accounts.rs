@@ -3,6 +3,7 @@ use super::{
     output::print_json,
     rpc::{call_gxserver_rpc, CliError, CliResult},
 };
+use ghostex_gx_protocol::limit_resets::{self as reset_rule, ResetFit};
 use serde_json::{json, Value};
 
 const HELP: &str = "Usage: ghostex accounts [--all] [--refresh] [--json] [--server <profile>]
@@ -26,15 +27,18 @@ an agent's session doesn't read it sooner (only the user's own Refresh does).
 
 `accounts status` prints one line per account with its 5h/7d window reset times, any available
 limit resets and when each expires (local time; a reset that only covers one model, such as
-Fable, names it), and whether an agent may switch a thread to it.
+Fable, names it, with \"no help now\" while that model has room or something else ran out), and
+whether an agent may switch a thread to it.
 With --json, each account includes structured `windows` (with `resetsAt`) and `limitResets`
-(`count` and `resets` with `id`, `expiresAt`, `clears` and, for a reset that only covers one
-model, `scope` such as Fable; a reset without `scope` covers all usage). A `scope`-labeled
+(`count` and `resets` with `id`, `expiresAt`, `helpsNow`, `clears` and, for a reset that only covers
+one model, `scope` such as Fable; a reset without `scope` covers all usage). `helpsNow` is true only
+when the reset clears a limit that has run out and leaves room after it. A `scope`-labeled
 Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly
 bucket — it does NOT reset regular weekly (`7d`) usage for Opus or Sonnet.
 
-`accounts use-reset` spends one available limit reset (the soonest expiring by default, or
-`--reset <n>` in `accounts status` order) and prints the outcome and updated usage reading.
+`accounts use-reset` spends one available limit reset (by default the soonest expiring one that
+helps with what ran out; resets that only cover a model with room are left alone unless you name
+one with `--reset <n>`, in `accounts status` order) and prints the outcome and updated usage reading.
 Never spend a limit reset on your own; agents may run `use-reset` only when the user asks for it.
 Before running `use-reset` on a `scope`-labeled reset (even when the user asks to use a reset),
 check that bucket's current usage first (`ghostex accounts status` or `--json`). If that bucket
@@ -72,7 +76,8 @@ Arguments:
   <number|email>           Account number (with or without #), email, or account id
   --agent <claude|codex>   Disambiguate when both Claude and Codex have a matching account
   --reset <n>              1-based index of the reset to spend in soonest-expiry order
-                           (default: soonest expiring available reset)
+                           (default: the soonest expiring one that helps with what ran out;
+                           one that only covers a model with room is spent only when named here)
   --json                   Print structured JSON output
   --server <profile>       Target a named gxserver profile";
 
@@ -397,6 +402,9 @@ fn resets_line(row: &Value) -> Option<String> {
             at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
         ));
     }
+    if reset_rule::only_idle_resets(row) {
+        notes.push("no help now".into());
+    }
     let mut line = format!("Limit resets: {count} left");
     if !notes.is_empty() {
         line.push_str(&format!(" ({})", notes.join("; ")));
@@ -407,11 +415,7 @@ fn resets_line(row: &Value) -> Option<String> {
 /// The model a reset is limited to ("Fable"), as gxserver labels it (accounts/claude_resets.rs
 /// `scope`); `None` for a reset that covers all usage.
 fn reset_scope(credit: &Value) -> Option<String> {
-    credit["scope"]
-        .as_str()
-        .map(str::trim)
-        .filter(|scope| !scope.is_empty())
-        .map(str::to_string)
+    reset_rule::scope(credit).map(str::to_string)
 }
 
 /// CDXC:Coordinators 2026-11-22 DECISION:
@@ -733,6 +737,8 @@ pub(crate) struct LimitResetItem {
     pub(crate) scope: Option<String>,
     /// The limits it clears, in Anthropic's names, when the computer says.
     pub(crate) clears: Option<Vec<String>>,
+    /// What it does for the account now.
+    pub(crate) fit: ResetFit,
 }
 
 impl LimitResetItem {
@@ -756,7 +762,10 @@ impl LimitResetSummary {
             .resets
             .iter()
             .map(|item| {
-                let mut entry = json!({ "expiresAt": item.expires_at });
+                let mut entry = json!({
+                    "expiresAt": item.expires_at,
+                    "helpsNow": item.fit == ResetFit::Helps,
+                });
                 if let Some(id) = &item.id {
                     entry["id"] = json!(id);
                 }
@@ -784,6 +793,24 @@ impl LimitResetSummary {
 
     pub(crate) fn text(&self) -> Option<String> {
         format_limit_resets_json(&self.to_json())
+    }
+
+    /// The reset `use-reset` spends when none is named, with its number: the soonest expiring one
+    /// that helps with what ran out, else the soonest for all usage. `None` when all are for a
+    /// model that has room (or can't give any), which only the user may spend.
+    fn pick(&self) -> Option<(usize, &LimitResetItem)> {
+        let first = |wanted: &dyn Fn(&LimitResetItem) -> bool| {
+            self.resets
+                .iter()
+                .enumerate()
+                .find(|(_, item)| wanted(item))
+                .map(|(index, item)| (index + 1, item))
+        };
+        let usable = |item: &LimitResetItem| item.id.is_some() && !item.is_paused();
+        first(&|item| usable(item) && item.fit == ResetFit::Helps)
+            .or_else(|| first(&|item| usable(item) && item.scope.is_none()))
+            .or_else(|| first(&|item| item.id.is_some() && item.scope.is_none()))
+            .or_else(|| first(&|item| item.scope.is_none()))
     }
 }
 
@@ -831,6 +858,7 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
                     note,
                     scope,
                     clears,
+                    fit: reset_rule::fit_of(row, credit),
                 },
             ));
         }
@@ -868,6 +896,15 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
     };
     let verb = if count == 1 { "expires" } else { "expire" };
     let resets = value["resets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    // "2 resets for Fable, no help now (expire ...)": all of them are for one model.
+    let model = reset_rule::all_for(resets);
+    let noun = match model {
+        Some(model) if resets.iter().any(|reset| reset["helpsNow"] == true) => {
+            format!("{noun} for {model}")
+        }
+        Some(model) => format!("{noun} for {model}, no help now"),
+        None => noun,
+    };
     if resets.is_empty() {
         return Some(format!("{noun} (expiry unavailable)"));
     }
@@ -880,7 +917,7 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
             .as_str()
             .is_some_and(|note| note.to_ascii_lowercase().contains("paused"));
         any_paused |= paused;
-        let scope = reset["scope"].as_str().filter(|scope| !scope.is_empty());
+        let scope = reset_rule::scope(reset).filter(|_| model.is_none());
         let local = reset["expiresAt"]
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
@@ -1093,34 +1130,29 @@ fn run_use_reset(args: &[String]) -> CliResult<()> {
             };
             (n, item)
         }
-        None => {
-            let picked = summary
-                .resets
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.id.is_some() && !item.is_paused())
-                .or_else(|| {
-                    summary
-                        .resets
+        None => match summary.pick() {
+            Some(picked) => picked,
+            None => {
+                let message = match (row["resetCreditDetails"].as_array(), &summary.resets[0].id) {
+                    (Some(credits), Some(id)) => credits
                         .iter()
-                        .enumerate()
-                        .find(|(_, item)| item.id.is_some())
-                })
-                .or_else(|| summary.resets.first().map(|item| (0, item)));
-            match picked {
-                Some((index, item)) => (index + 1, item),
-                None => {
-                    finish_use_reset(
-                        "noCredit",
-                        &format!("{account_name} has no available limit resets."),
-                        row,
-                        None,
-                        json_output,
-                    );
-                    return Ok(());
-                }
+                        .find(|credit| credit["id"].as_str() == Some(id))
+                        .and_then(|credit| reset_rule::only_resets_line(row, credit)),
+                    _ => None,
+                };
+                finish_use_reset(
+                    "nothingToReset",
+                    &format!(
+                        "{} Nothing was used. To use one anyway, name it with --reset 1.",
+                        message.unwrap_or_else(|| "No reset helps with what ran out.".into())
+                    ),
+                    row,
+                    None,
+                    json_output,
+                );
+                return Ok(());
             }
-        }
+        },
     };
 
     let Some(credit_id) = chosen_reset.id.as_deref() else {
@@ -1369,5 +1401,66 @@ fn finish_use_reset(
     }
     if !ok {
         crate::ghostex_cli::set_exit_code(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(week: f64, fable: f64, only_fable: &[bool]) -> Value {
+        let resets: Vec<Value> = only_fable
+            .iter()
+            .enumerate()
+            .map(|(index, only_fable)| {
+                let mut reset = json!({
+                    "id": format!("r{}", index + 1),
+                    "expiresAt": format!("2099-03-0{}T12:00:00Z", index + 1),
+                    "clears": ["five_hour", "seven_day", "seven_day_overage_included"],
+                });
+                if *only_fable {
+                    reset["clears"] = json!(["seven_day_overage_included"]);
+                    reset["scope"] = json!("Fable");
+                }
+                reset
+            })
+            .collect();
+        json!({
+            "provider": "claude", "resetCredits": resets.len(), "resetCreditDetails": resets,
+            "usage": [
+                {"id": "sevenDay", "label": "7d", "usedPercent": week},
+                {"id": "Fable", "label": "Fable 7d", "model": "Fable", "usedPercent": fable},
+            ],
+        })
+    }
+
+    #[test]
+    fn use_reset_picks_one_that_helps_and_leaves_an_idle_fable_reset_alone() {
+        let picked = |row: &Value| {
+            limit_resets(row, chrono::Utc::now())
+                .pick()
+                .map(|(number, _)| number)
+        };
+        assert_eq!(picked(&row(100., 0., &[true, true])), None);
+        assert_eq!(picked(&row(60., 100., &[true, true])), Some(1));
+        assert_eq!(picked(&row(100., 0., &[true, false])), Some(2));
+        // Nothing ran out: the soonest for all usage, as before.
+        assert_eq!(picked(&row(60., 0., &[false, false])), Some(1));
+    }
+
+    #[test]
+    fn status_says_what_resets_are_for_and_whether_they_help() {
+        let text = |row: &Value| limit_resets(row, chrono::Utc::now()).text().unwrap();
+        assert!(text(&row(100., 0., &[true, true]))
+            .starts_with("2 resets for Fable, no help now (expire "));
+        assert!(text(&row(60., 100., &[true])).starts_with("1 reset for Fable (expires "));
+        let mixed = text(&row(100., 0., &[true, false]));
+        assert!(
+            mixed.starts_with("2 resets (expire ") && mixed.contains(", Fable"),
+            "{mixed}"
+        );
+        let json = limit_resets(&row(100., 0., &[true, false]), chrono::Utc::now()).to_json();
+        assert_eq!(json["resets"][0]["helpsNow"], json!(false));
+        assert_eq!(json["resets"][1]["helpsNow"], json!(true));
     }
 }

@@ -67,7 +67,11 @@ impl UsageWindowRoot {
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                .child(label(resets_left(count), 12.0, p.dim))
+                .child(label(
+                    scoped(limits.resets_for.as_deref(), resets_left(count)),
+                    12.0,
+                    p.dim,
+                ))
                 .child(div().flex_1())
                 .when(!resets.is_empty(), |this| {
                     let key = key.clone();
@@ -367,7 +371,8 @@ fn small_button(
         .child(words)
 }
 
-/// "Expires in 2d 4h · Fable" for a reset that only covers Fable; an all-usage reset shows no
+/// "Expires in 2d 4h · Fable" for a reset that only covers Fable, "2 limit resets left · Fable" when
+/// all of them do; an all-usage reset shows no
 /// label (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
 fn scoped(scope: Option<&str>, words: String) -> String {
     match scope {

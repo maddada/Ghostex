@@ -1,7 +1,7 @@
 //! What an account's sidebar tile shows where its numbers go, and when it shows the reset arrow.
 //!
 //! CDXC:AgentProviders 2026-12-27 DECISION:
-//! User, of the tiles' yellow dots and reset arrows: "They make them look very busy" and "It's not an issue if I'm not signed on all of the accounts"; then look A, "Same tiles, tidied" (Q2389), and the arrow "Only when it's useful" (Q2390). A tile wears no dot. An account signed out on some computers looks like any other, with the numbers of a computer that is signed in; one signed out everywhere says "Sign in" where its numbers go. A number at its limit looks like every other number: "if an account ran out no need to show the text for it in red, it's enough to just show 100%" (supersedes its red of 2026-12-23). The arrow shows only while a shown limit is reached or a saved reset expires within two days. An account without numbers says why: two grey bars while it is first read, "Offline" or "No usage". Supersedes the dot of 2026-11-21 on the tiles, and the arrow for every saved reset of 2026-12-12 (Q21).
+//! User, of the tiles' yellow dots and reset arrows: "They make them look very busy" and "It's not an issue if I'm not signed on all of the accounts"; then look A, "Same tiles, tidied" (Q2389), and the arrow "Only when it's useful" (Q2390). A tile wears no dot. An account signed out on some computers looks like any other, with the numbers of a computer that is signed in; one signed out everywhere says "Sign in" where its numbers go. A number at its limit looks like every other number: "if an account ran out no need to show the text for it in red, it's enough to just show 100%" (supersedes its red of 2026-12-23). The arrow shows only while a saved reset helps with a limit that ran out (gx-protocol `limit_resets.rs`, 2026-12-31). An account without numbers says why: two grey bars while it is first read, "Offline" or "No usage". Supersedes the dot of 2026-11-21 on the tiles, and the arrow for every saved reset of 2026-12-12 (Q21).
 
 use serde_json::Value;
 
@@ -84,28 +84,11 @@ pub(super) fn tile_fill(
     }
 }
 
-/// How close a saved reset's expiry has to be for the tile to show the arrow.
-const RESET_EXPIRES_SOON_MS: i64 = 2 * 24 * 60 * 60 * 1000;
-
-/// Whether `account`'s saved resets are worth a mark on its tile now.
-pub(super) fn reset_worth_showing(account: &Value, fill: &TileFill, now: i64) -> bool {
-    let TileFill::Numbers { lines, .. } = fill else {
-        return false;
-    };
-    if !matches!(account["provider"].as_str(), Some("codex" | "claude"))
-        || account["resetCredits"].as_u64().unwrap_or(0) == 0
-    {
-        return false;
-    }
-    lines.iter().any(|line| line.full)
-        || account["resetCreditDetails"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|credit| credit["expiresAt"].as_str())
-            .filter_map(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .map(|at| at.timestamp_millis() - now)
-            .any(|left| left > 0 && left <= RESET_EXPIRES_SOON_MS)
+/// Whether `account`'s saved resets are worth a mark on its tile now: one of them helps with what
+/// ran out in `reading`, the usage the tile shows.
+pub(super) fn reset_worth_showing(account: &Value, reading: &Value, fill: &TileFill) -> bool {
+    matches!(fill, TileFill::Numbers { .. })
+        && ghostex_gx_protocol::limit_resets::has_helpful_reset(account, reading)
 }
 
 #[cfg(test)]
@@ -149,29 +132,30 @@ mod tests {
     }
 
     #[test]
-    fn the_arrow_waits_for_a_reached_limit_or_a_reset_about_to_expire() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T12:00:00Z")
-            .unwrap()
-            .timestamp_millis();
-        let account = |expires: &str| {
+    fn the_arrow_waits_for_a_reset_that_helps_with_what_ran_out() {
+        let account = |clears: serde_json::Value| {
             json!({
                 "provider": "claude", "resetCredits": 1,
-                "resetCreditDetails": [{"id": "a", "expiresAt": expires}],
+                "resetCreditDetails": [{"id": "a", "expiresAt": null, "clears": clears}],
             })
         };
-        let later = account("2026-12-30T12:00:00Z");
-        assert!(!reset_worth_showing(&later, &numbers(&[4.0, 99.0]), now));
-        assert!(reset_worth_showing(&later, &numbers(&[4.0, 100.0]), now));
-        let soon = account("2026-12-25T11:00:00Z");
-        assert!(reset_worth_showing(&soon, &numbers(&[4.0]), now));
-        let gone = account("2026-12-23T11:00:00Z");
-        assert!(!reset_worth_showing(&gone, &numbers(&[4.0]), now));
-        let none = json!({"provider": "claude", "resetCredits": 0});
-        assert!(!reset_worth_showing(&none, &numbers(&[100.0]), now));
+        let reading = |week: f64, fable: f64| {
+            json!({"provider": "claude", "usage": [
+                {"id": "sevenDay", "usedPercent": week},
+                {"id": "Fable", "model": "Fable", "usedPercent": fable},
+            ]})
+        };
+        let fable = account(json!(["seven_day_overage_included"]));
+        let all = account(json!(["five_hour", "seven_day"]));
+        let shown = numbers(&[0.0, 100.0]);
+        assert!(!reset_worth_showing(&fable, &reading(100.0, 0.0), &shown));
+        assert!(reset_worth_showing(&fable, &reading(60.0, 100.0), &shown));
+        assert!(reset_worth_showing(&all, &reading(100.0, 0.0), &shown));
+        assert!(!reset_worth_showing(&all, &reading(60.0, 0.0), &shown));
         assert!(!reset_worth_showing(
-            &soon,
-            &TileFill::Word(TileWord::SignIn),
-            now
+            &all,
+            &reading(100.0, 0.0),
+            &TileFill::Word(TileWord::SignIn)
         ));
     }
 }

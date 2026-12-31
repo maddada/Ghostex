@@ -123,9 +123,14 @@ pub(crate) fn decide(
     };
     let fresh = is_fresh(account, now);
     let limited = used_up(account);
+    // One that leaves a used-up limit in place gives no room, and Anthropic's status refuses it.
+    let clears = match first.clears {
+        Some(_) => super::autopilot_reset::frees(first, &limited),
+        None => account.provider == Provider::Codex,
+    };
     let mut redeem = None;
     let mut wait = None;
-    if at_limit && fresh && remaining <= Span::hours(24) && !limited.is_empty() {
+    if at_limit && fresh && remaining <= Span::hours(24) && !limited.is_empty() && clears {
         // The moment the account could work again without the reset: the last of its full windows to reset.
         let natural = lifts_at(&limited);
         if natural.is_some_and(|t| t <= now + Span::minutes(30) && t < expires_at) {
@@ -149,6 +154,17 @@ pub(crate) fn decide(
         redeem,
         wait,
     })
+}
+
+/// The soonest-expiring reset to warn about in the bell: not one for a single model that still has
+/// room (gx-protocol `limit_resets.rs`).
+fn to_warn_about(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<Decision> {
+    let mut worth = account.clone();
+    worth
+        .reset_credit_details
+        .as_mut()?
+        .retain(|credit| super::autopilot_reset::worth_suggesting(account, credit));
+    decide(&worth, now, false)
 }
 
 /// The account's usage was read in the last 10 minutes, without an error.
@@ -302,7 +318,12 @@ fn simulate(account: &mut DiscoveredAccount, simulation: &Simulation, now: DateT
         note: None,
         paused: false,
         requires_limit: simulation.requires_limit,
-        clears: None,
+        // As a Claude reset for all usage says it.
+        clears: (account.provider == Provider::Claude).then(|| {
+            ["five_hour", "seven_day", "seven_day_overage_included"]
+                .map(String::from)
+                .to_vec()
+        }),
         scope: None,
     }]);
     account.reset_credits = Some(1);
@@ -613,11 +634,14 @@ fn pass(
         }
         let expires = decision.expires_at.to_rfc3339();
         let mut warned = None;
-        if let Some(threshold) = decision.warning {
+        let warning = to_warn_about(&account, now);
+        if let Some((warning, threshold)) = warning.as_ref().and_then(|w| Some((w, w.warning?))) {
+            let key = reset_key(saved, &warning.credit_id, warning.expires_at);
+            let expires = warning.expires_at.to_rfc3339();
             let already = |t: Threshold, shown: &[ShownWarning]| {
                 shown.iter().any(|w| {
                     w.account_id == saved.id
-                        && w.credit_id == decision.credit_id
+                        && w.credit_id == warning.credit_id
                         && same_time(&w.expires_at, &expires)
                         && w.threshold == t.id()
                 })
@@ -631,7 +655,7 @@ fn pass(
                 let id = post_warning(
                     &db,
                     saved,
-                    &decision,
+                    warning,
                     auto_redeem.then_some(auto_at_limit),
                     simulated.is_some(),
                     now,
@@ -645,7 +669,7 @@ fn pass(
                         {
                             shown.push(ShownWarning {
                                 account_id: saved.id.clone(),
-                                credit_id: decision.credit_id.clone(),
+                                credit_id: warning.credit_id.clone(),
                                 expires_at: expires.clone(),
                                 threshold: t.id().into(),
                                 notification_id: Some(id.clone()),
@@ -706,7 +730,7 @@ fn pass(
             "count": decision.count,
             "expiresAt": expires,
             "minutesLeft": (decision.expires_at - now).num_minutes(),
-            "warning": decision.warning.map(Threshold::id),
+            "warning": warning.and_then(|w| w.warning).map(Threshold::id),
             "warningPosted": warned,
             "redeem": decision.redeem.map(RedeemReason::id),
             "wait": decision.wait,
@@ -1145,4 +1169,86 @@ fn log(state: &AppState, level: LogLevel, event: &str, error: Option<String>, de
         error,
         details: Some(details),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(week: f64, fable: f64, resets: &[(&str, i64, bool)]) -> DiscoveredAccount {
+        let now = Utc::now();
+        let window = |id: &str, model: Option<&str>, used_percent: f64| UsageWindow {
+            id: id.into(),
+            label: id.into(),
+            used_percent,
+            limit_window_seconds: None,
+            resets_at: Some((now + Span::days(4)).to_rfc3339()),
+            model: model.map(str::to_string),
+        };
+        DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "a".into(),
+            name: "A".into(),
+            email: String::new(),
+            status: "ready".into(),
+            shared_history: true,
+            usage: vec![
+                window("sevenDay", None, week),
+                window("Fable", Some("Fable"), fable),
+            ],
+            reset_credits: Some(resets.len() as u64),
+            reset_credit_details: Some(
+                resets
+                    .iter()
+                    .map(|(id, hours, only_fable)| {
+                        let mut clears = vec!["seven_day_overage_included".to_string()];
+                        if !only_fable {
+                            clears.extend(["five_hour".into(), "seven_day".into()]);
+                        }
+                        ResetCredit {
+                            id: (*id).into(),
+                            expires_at: Some((now + Span::hours(*hours)).to_rfc3339()),
+                            note: None,
+                            paused: false,
+                            requires_limit: false,
+                            scope: only_fable.then(|| "Fable".to_string()),
+                            clears: Some(clears),
+                        }
+                    })
+                    .collect(),
+            ),
+            reset_credits_error: None,
+            usage_updated_at: Some(now.to_rfc3339()),
+            usage_error: None,
+            usage_stale: false,
+            plan: None,
+            login_ends_at: None,
+            long_token: false,
+        }
+    }
+
+    /// A reset for Fable is not brought up, nor spent at the week's limit, while Fable has room.
+    #[test]
+    fn a_fable_reset_waits_for_fables_limit() {
+        let now = Utc::now();
+        let warned = |account: &DiscoveredAccount| to_warn_about(account, now).map(|d| d.credit_id);
+        let redeemed = |account: &DiscoveredAccount| decide(account, now, true).unwrap().redeem;
+        let idle = account(100., 0., &[("fable", 20, true)]);
+        assert_eq!(warned(&idle), None);
+        assert_eq!(redeemed(&idle), None);
+        let ran_out = account(60., 100., &[("fable", 20, true)]);
+        assert_eq!(warned(&ran_out).as_deref(), Some("fable"));
+        assert_eq!(redeemed(&ran_out), Some(RedeemReason::AtLimit));
+        // The one for all usage behind it is still warned about, and still used.
+        let both = account(100., 0., &[("fable", 20, true), ("all", 30, false)]);
+        assert_eq!(warned(&both).as_deref(), Some("all"));
+        let all = account(100., 0., &[("all", 20, false)]);
+        assert_eq!(redeemed(&all), Some(RedeemReason::AtLimit));
+        // Nothing ran out: a reset for all usage is warned about as before.
+        assert_eq!(
+            warned(&account(10., 0., &[("all", 20, false)])).as_deref(),
+            Some("all")
+        );
+    }
 }

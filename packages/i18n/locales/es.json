@@ -5101,6 +5101,7 @@
   "It needs {needed} of free space, and there is {free}.": "Necesita {needed} de espacio libre, y hay {free}.",
   "It never sees the end.": "Nunca ve el final.",
   "It never sees “{heading}” and what comes after.": "Nunca ve «{heading}» ni lo que viene después.",
+  "It only resets {scope}'s limit.": "Solo restablece el límite de {scope}.",
   "It opens {url}, which sees whatever you type into it.": "Abre {url}, que ve todo lo que escribas ahí.",
   "It plans and reports": "Planifica e informa",
   "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Se quedó sin memoria. Recargar la abre de nuevo, pero el texto que escribiste en ella puede perderse.",

@@ -5102,6 +5102,7 @@
   "It needs {needed} of free space, and there is {free}.": "{needed} の空き容量が必要ですが、{free} しかありません。",
   "It never sees the end.": "最後の部分は読まれません。",
   "It never sees “{heading}” and what comes after.": "「{heading}」とそれ以降は読まれません。",
+  "It only resets {scope}'s limit.": "{scope} の上限だけをリセットします。",
   "It opens {url}, which sees whatever you type into it.": "{url} を開きます。そこに入力した内容はすべて、そのページに見えます。",
   "It plans and reports": "計画して報告します",
   "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "ページのメモリが不足しました。「再読み込み」で開き直せますが、入力した文字は失われることがあります。",

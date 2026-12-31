@@ -11,6 +11,7 @@ use super::client::AccountsClient;
 use super::data::{Account, UsageWindow, date};
 use super::rows::{overview_windows, reset_mark};
 use super::widgets::{account_text, card_label, usage_bar, usage_label_column};
+use ghostex_gx_protocol::limit_resets;
 use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -96,7 +97,7 @@ impl AccountsTab {
                 (Some(scope), None) => Some(scope.to_string()),
                 (None, detail) => detail,
             };
-            let note = draft.reset_notice.as_deref().map(tr_sent).or(detail);
+            let mut note = draft.reset_notice.as_deref().map(tr_sent).or(detail);
             let mut buttons = h_flex().gap(px(8.));
             let mut title = match count {
                 0 => tr("No resets available").to_string(),
@@ -118,6 +119,18 @@ impl AccountsTab {
                         ),
                         None => tr_args("Use one reset for {name}?", &[("name", &name)]),
                     };
+                    // A reset for one model that still has room, or that leaves what ran out as it is.
+                    if let Some(scope) = scope.filter(|_| {
+                        credit.is_some_and(|credit| {
+                            limit_resets::fit_of(&account.raw, credit)
+                                != limit_resets::ResetFit::Helps
+                        })
+                    }) {
+                        note = Some(tr_args(
+                            "It only resets {scope}'s limit.",
+                            &[("scope", scope)],
+                        ));
+                    }
                     let cancel = id.clone();
                     buttons = buttons.child(settings_sized_button(
                         p,

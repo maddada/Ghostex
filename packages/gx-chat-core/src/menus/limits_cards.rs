@@ -17,8 +17,9 @@
 //! what it clears and how many resets are left after (`LimitReset::confirm`).
 //! SEE-ALSO: apps/desktop/src/app/window/usage_window/limits.rs (the computer's cards),
 //! apps/mobile/app/src/usage/ (the phone's cards, through gx-chat-wasm's `limitsCards`),
-//! server/src/accounts/autopilot_reset.rs (`anthropic_limit`, the same names for `clears`).
+//! packages/gx-protocol/src/limit_resets.rs (which limits a reset clears, and whether it helps now).
 
+use ghostex_gx_protocol::limit_resets;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -60,6 +61,8 @@ pub struct LimitsCard {
     pub try_again: bool,
     /// How many limit resets the account has (`resetCredits`), absent when it reports none.
     pub resets_left: Option<u64>,
+    /// "Fable" when every reset it has is only for Fable, shown beside how many are left.
+    pub resets_for: Option<String>,
     /// The resets it can use, soonest expiring first (`resetCreditDetails`); empty when the
     /// computer sent no details.
     pub resets: Vec<LimitReset>,
@@ -83,7 +86,8 @@ pub struct LimitReset {
     /// (gxserver's `scope`, accounts/claude_resets.rs): the word shown beside it and in its
     /// "Use this Fable reset now?".
     pub scope: Option<String>,
-    /// The body of its "Use this reset now?": what it clears, when that would reset by itself,
+    /// The body of its "Use this reset now?": that it only resets one model's limit when that
+    /// wouldn't help now, what it clears, when that would reset by itself,
     /// and how many resets are left after it.
     pub confirm: String,
 }
@@ -137,12 +141,10 @@ pub fn limits_cards_in_order(rows: &[Value], now_ms: i64, order: &[String]) -> V
         .enumerate()
         .map(|(index, row)| {
             let account = Account::from_value(row);
-            let named: Vec<(Option<&'static str>, LimitBar)> = account
+            let named: Vec<(&UsageWindow, LimitBar)> = account
                 .usage
                 .iter()
-                .filter_map(|window| {
-                    limit_bar(window, now_ms).map(|bar| (anthropic_limit(window), bar))
-                })
+                .filter_map(|window| limit_bar(window, now_ms).map(|bar| (window, bar)))
                 .collect();
             let resets = limit_resets(row, &account, &named, now_ms);
             let limits: Vec<LimitBar> = named.into_iter().map(|(_, bar)| bar).collect();
@@ -152,6 +154,10 @@ pub fn limits_cards_in_order(rows: &[Value], now_ms: i64, order: &[String]) -> V
                 try_again: limits.is_empty() && can_read_again(row, &account),
                 limits,
                 resets_left: row.get("resetCredits").and_then(Value::as_u64),
+                resets_for: row["resetCreditDetails"]
+                    .as_array()
+                    .and_then(|credits| limit_resets::all_for(credits))
+                    .map(str::to_string),
                 resets,
             }
         })
@@ -214,7 +220,7 @@ fn limit_bar(window: &UsageWindow, now_ms: i64) -> Option<LimitBar> {
 fn limit_resets(
     row: &Value,
     account: &Account,
-    named: &[(Option<&'static str>, LimitBar)],
+    named: &[(&UsageWindow, LimitBar)],
     now_ms: i64,
 ) -> Vec<LimitReset> {
     let mut credits: Vec<&Value> = row
@@ -258,13 +264,15 @@ fn limit_resets(
                     .and_then(Value::as_str)
                     .filter(|note| !note.trim().is_empty())
                     .map(str::to_string),
-                scope: credit
-                    .get("scope")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|scope| !scope.is_empty())
-                    .map(str::to_string),
-                confirm: confirm_words(account, named, clears.as_deref(), left_after),
+                scope: limit_resets::scope(credit).map(str::to_string),
+                confirm: [
+                    limit_resets::only_resets_line(row, credit),
+                    Some(confirm_words(account, named, clears.as_deref(), left_after)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
                 id,
             })
         })
@@ -276,7 +284,7 @@ fn limit_resets(
 /// Codex reset clears all of them; a reset from a computer too old to say names none.
 fn confirm_words(
     account: &Account,
-    named: &[(Option<&'static str>, LimitBar)],
+    named: &[(&UsageWindow, LimitBar)],
     clears: Option<&[&str]>,
     left_after: usize,
 ) -> String {
@@ -284,7 +292,12 @@ fn confirm_words(
         Some(names) => Some(
             named
                 .iter()
-                .filter(|(name, _)| name.is_some_and(|name| names.contains(&name)))
+                .filter(|(window, _)| {
+                    let id = window.id.as_deref().unwrap_or_default();
+                    names
+                        .iter()
+                        .any(|name| limit_resets::names_limit(name, id, window.scoped_model()))
+                })
                 .map(|(_, bar)| bar)
                 .collect::<Vec<&LimitBar>>(),
         ),
@@ -327,20 +340,6 @@ fn joined(names: &[&str]) -> String {
         [] => String::new(),
         [one] => (*one).to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// Anthropic's name for a limit, the one a Claude reset's `clears` lists: `None` for one it has
-/// no name for, which no reset is taken to clear (autopilot_reset.rs `anthropic_limit`).
-fn anthropic_limit(window: &UsageWindow) -> Option<&'static str> {
-    match window.scoped_model() {
-        Some(model) if model.eq_ignore_ascii_case("fable") => Some("seven_day_overage_included"),
-        Some(_) => None,
-        None => match window.id.as_deref() {
-            Some("fiveHour") => Some("five_hour"),
-            Some("sevenDay") => Some("seven_day"),
-            _ => None,
-        },
     }
 }
 
