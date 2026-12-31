@@ -385,13 +385,16 @@ fn review_count<'a>(rows: impl Iterator<Item = &'a Value>) -> usize {
         .count()
 }
 
-/// Whether the run's item `id` is for review: as the Inbox has it now, else as it started.
+/// Whether the run's item `id` is for review: as the Inbox has it now, else as it last had it. A done
+/// one stays as it was, or the reader, who stands there, would move with it to another section.
 fn is_review(run: &CatchUpState, statuses: &[Value], id: &str) -> bool {
-    statuses
-        .iter()
-        .find(|row| status_id(row) == id)
-        .or_else(|| started_row(run, id))
-        .is_some_and(super::inbox_review::is_review)
+    let listed = || statuses.iter().find(|row| status_id(row) == id);
+    let row = if run.is_done(id) {
+        started_row(run, id).or_else(listed)
+    } else {
+        listed().or_else(|| started_row(run, id))
+    };
+    row.is_some_and(super::inbox_review::is_review)
 }
 
 /// Whether its button is a Merge (`inbox_review::merges`).
@@ -408,6 +411,13 @@ impl CatchUpState {
             .iter()
             .find(|(settled, _)| settled == id)
             .map(|(_, how)| how.as_str())
+    }
+
+    /// Whether something was done with `id` here.
+    fn is_done(&self, id: &str) -> bool {
+        self.settled_as(id).is_some()
+            || self.read.iter().any(|(read, _)| read == id)
+            || self.later.iter().chain(&self.kept).any(|kept| kept == id)
     }
 
     /// What is left of it once it closes: the answers still waiting or on their way.
