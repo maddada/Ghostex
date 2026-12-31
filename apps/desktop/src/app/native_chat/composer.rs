@@ -1,6 +1,6 @@
 use super::composer_rows::{
-    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, EXPAND_ROOM, EXPAND_SIZE, FIELD_PAD_RIGHT, PAD,
-    PAD_TOP, ROW_GAP, SCROLLBAR_EDGE, TEXT_INSET,
+    BOX_BOTTOM, BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, FIELD_PAD_RIGHT, PAD, PAD_TOP, ROW_GAP,
+    SCROLLBAR_EDGE, TEXT_INSET,
 };
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
@@ -413,35 +413,6 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The button at a long text's top right that fills the chat with the box.
-    fn expand_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
-        const LABEL: &str = "Maximize chat box";
-        div()
-            .id("maximizeComposer")
-            .role(gpui::Role::Button)
-            .aria_label(LABEL)
-            .chat_cursor_pointer()
-            .size(px(EXPAND_SIZE * p.scale))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0 * p.scale))
-            .hover(|style| style.bg(p.border))
-            .tooltip(|window, cx| {
-                crate::app::screenshot_mode::tooltip(LABEL)
-                    .keys(hotkey_chord(Some("toggleChatComposerMaximized")))
-                    .build(window, cx)
-            })
-            .child(
-                gpui::svg()
-                    .path("titlebar/maximize.svg")
-                    .size(px(14.0 * p.scale))
-                    .text_color(p.muted),
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_maximized(window, cx)))
-            .into_any_element()
-    }
-
     pub(crate) fn host_button(
         &self,
         action: &'static str,
@@ -682,7 +653,7 @@ impl NativeChatView {
             .flex_col()
             .gap(px(8.0 * s))
             .pt(px(8.0 * s))
-            .pb(px(12.0 * s))
+            .pb(px(BOX_BOTTOM * s))
             // In a pane too low for all of it the box at the end keeps its place (low_pane.rs).
             .when(!maximized, |this| this.min_h_0().justify_end())
             .when(maximized, |this| this.p_0().max_w_full().h_full().min_h_0());
@@ -978,7 +949,6 @@ impl NativeChatView {
         .flatten()
         .map(|item| inset(item).into_any_element())
         .collect();
-        let expand_shown = self.composer_expand_shown();
         let editor = self.with_catch_up_button(
             div()
                 .id("composer-editor")
@@ -1077,9 +1047,7 @@ impl NativeChatView {
                         // a code panel reaches into them (composer_code.rs), and the scroll bar
                         // stays at the field's right edge (`SCROLLBAR_EDGE`).
                         .pl(px(TEXT_INSET * s))
-                        .pr(px((FIELD_PAD_RIGHT
-                            + if expand_shown { EXPAND_ROOM } else { 0.0 })
-                            * s))
+                        .pr(px(FIELD_PAD_RIGHT * s))
                         .text_size(px(14.0 * s))
                         .text_color(p.primary)
                         .line_height(px(editor_line_height))
@@ -1105,15 +1073,6 @@ impl NativeChatView {
             window,
             cx,
         );
-        // The button that fills the chat with the box sits by the first line of a long text, in the
-        // room the field's padding keeps for it and clear of the scroll bar right of it.
-        let expand = expand_shown.then(|| {
-            div()
-                .absolute()
-                .top(px(-2.0 * s))
-                .right(px((PAD + TEXT_INSET - SCROLLBAR_EDGE - 2.0) * s))
-                .child(self.expand_button(p, cx))
-        });
         let options = (!self.collab_guest() && !self.is_page_box()).then(|| match self.in_gx_air {
             // CDXC:GxAir 2026-12-26 DECISION:
             // User: "really simple tho no pills above it", and of the menu behind the plus: "just photo or file for now". So the box has the plus, Dictate and Send, and the plus opens the picker without a menu of one row. The model and More actions are rows of the details panel (session_details/air.rs).
@@ -1151,8 +1110,7 @@ impl NativeChatView {
                                 .min_w_0()
                                 .when(maximized, |this| this.h_full().min_h_0().flex().flex_col())
                                 .child(editor),
-                        )
-                        .children(expand),
+                        ),
                 )
                 .children(notes)
                 .child(

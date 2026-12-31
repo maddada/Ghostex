@@ -26,16 +26,13 @@ pub(super) const PAD_TOP: f32 = 10.0;
 pub(super) const CONTROLS_GAP: f32 = 4.0;
 /// The space between the options and the buttons.
 pub(super) const ROW_GAP: f32 = 8.0;
-/// CDXC:SessionChat 2026-12-25 DECISION: User, of the scroll bar standing left of the expand button's column: "Why is the scroll bar in the wrong spot here? It used to be always on the very right. Now it's being pushed. This is wrong." The text field always reaches this close to the box's right edge, and whatever stands at the text's top right (the expand button) takes its room from the field's own right padding, which the field's scroll bar ignores. Never put a sibling beside the field to make that room: it narrows the field and moves the bar.
+/// CDXC:SessionChat 2026-12-25 DECISION: User, of the scroll bar standing left of the expand button's column: "Why is the scroll bar in the wrong spot here? It used to be always on the very right. Now it's being pushed. This is wrong." The text field always reaches this close to the box's right edge, and whatever stands at the text's top right takes its room from the field's own right padding, which the field's scroll bar ignores (the expand button did until 2026-12-31, when it moved to the row, toolbar.rs). Never put a sibling beside the field to make that room: it narrows the field and moves the bar.
 pub(super) const SCROLLBAR_EDGE: f32 = 3.0;
 /// The field's right padding: with `SCROLLBAR_EDGE` it ends the text where the box's other parts
 /// end, 2px in.
 pub(super) const FIELD_PAD_RIGHT: f32 = PAD + TEXT_INSET - SCROLLBAR_EDGE + 2.0;
-/// The expand button's side.
-pub(super) const EXPAND_SIZE: f32 = 24.0;
-/// What the text gives up for the expand button, which hangs 2px past the text's right edge, and
-/// the gap before it, which a code panel reaches into.
-pub(super) const EXPAND_ROOM: f32 = EXPAND_SIZE - 2.0 + ROW_GAP;
+/// The room under the box, to the pane's bottom. The maximized box stands on it too (maximized.rs).
+pub(super) const BOX_BOTTOM: f32 = 12.0;
 /// The text's own size, unscaled.
 const TEXT_SIZE: f32 = 14.0;
 /// Room the field keeps right of its text: the scrollbar's 2px and the caret.
@@ -122,14 +119,21 @@ impl NativeChatView {
         };
     }
 
-    /// Whether the box shows the button that fills the chat with it: beside a long text, unless
+    /// Whether the box shows the button that fills the chat with it: with a long text, unless
     /// Settings keeps it in More actions.
     pub(super) fn composer_expand_shown(&self) -> bool {
         self.maximized_window.is_none()
-            && !self.collab_guest()
-            && !self.is_page_box()
+            && self.composer_maximize_has_place()
             && self.composer_rows.lines >= EXPAND_SHOWS_FROM_LINES
-            && !self.composer_control_folded("maximize")
+    }
+
+    /// Whether the row counts the button's width, shown or not: what folds into More actions must
+    /// not change when a text gets long, or the buttons beside it would move.
+    pub(super) fn composer_maximize_has_place(&self) -> bool {
+        self.maximized_window.is_some()
+            || (!self.collab_guest()
+                && !self.is_page_box()
+                && !self.composer_control_folded("maximize"))
     }
 
     /// Whether the text needs the room the Inbox over the box takes.
