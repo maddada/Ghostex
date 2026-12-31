@@ -213,6 +213,7 @@ fun main(args: Array<String>) {
     val took = (System.nanoTime() - startedAt) / 1_000_000
     check(took < 1_200) { "took $took ms" }
   }
+  tcpDialChecks(::check)
   check("a refused port is E_REFUSED at once") {
     val startedAt = System.nanoTime()
     expect(code { config(NOTHING_LISTENS).up {} }, GhostexErrorCode.REFUSED)
