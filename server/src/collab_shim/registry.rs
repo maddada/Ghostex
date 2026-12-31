@@ -57,6 +57,13 @@ pub(crate) fn clear() {
     set(Vec::new());
 }
 
+/// The shares are one per process: tests that set them take turns.
+#[cfg(test)]
+pub(crate) fn test_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(Default::default)
+}
+
 /// The live share a token belongs to.
 pub(crate) fn authorize_token(token: &str) -> Option<ShareScope> {
     if !token.starts_with("gxshare_") {

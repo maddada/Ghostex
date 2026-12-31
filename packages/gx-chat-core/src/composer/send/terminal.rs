@@ -37,6 +37,9 @@ pub fn handoff(
         attaching: None,
         retry: None,
         slow: false,
+        unanswered_since: None,
+        tried: false,
+        past_held: false,
         resend: false,
         unsend: None,
         start_paused: false,
@@ -225,6 +228,8 @@ pub fn interrupt(state: &mut ChatState, context: &ChatContext, confirm: bool) ->
     }
     // A send parked behind the gate has no answer coming to notice the cancel, so it ends here.
     let mut effects = unsent;
+    // One whose host waits for the connection does not go out when that comes.
+    effects.extend(crate::session::computer::give_up_send(state));
     if parked {
         effects.extend(run_head(state, context));
     }

@@ -540,3 +540,103 @@ async fn auto_sleep_waits_for_every_client_that_can_show_a_chat() {
         wait_for_viewers(&state, 0).await;
     }
 }
+
+/// Opens a chat socket whose request brings `first` itself.
+async fn connect_with_first(address: std::net::SocketAddr, token: &str, first: &str) -> Client {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("authToken", token)
+        .append_pair("protocolVersion", &GXSERVER_PROTOCOL_VERSION.to_string())
+        .append_pair("stream", "sessionChat")
+        .append_pair("first", first)
+        .finish();
+    tokio_tungstenite::connect_async(format!("ws://{address}/api/events?{query}"))
+        .await
+        .expect("connect")
+        .0
+}
+
+/// Which of `sessions` the socket is subscribed to: one frame is broadcast for each.
+async fn followed(state: &AppState, client: &mut Client, sessions: &[&str]) -> Vec<String> {
+    tokio::time::sleep(QUIET).await;
+    let _ = drain(client).await;
+    for session in sessions {
+        state.event_hub.broadcast(json!({
+            "type": "sessionChatAppended", "projectId": "P-stream", "sessionId": session,
+        }));
+    }
+    let mut heard = Vec::new();
+    while let Some(frame) = frame_within(client, QUIET).await {
+        if frame["type"] == "sessionChatAppended" {
+            heard.extend(frame["sessionId"].as_str().map(str::to_string));
+        }
+    }
+    heard
+}
+
+#[tokio::test]
+async fn the_request_of_a_socket_can_bring_its_first_messages() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let address = serve(state.clone()).await;
+    let subscribe = |session: &str| json!({ "type": "subscribeSessionChat", "projectId": "P-stream", "sessionId": session });
+
+    let first = json!([subscribe("S-one"), "not a message", subscribe("S-two")]).to_string();
+    let mut client = connect_with_first(address, &state.auth_token, &first).await;
+    let all = ["S-one", "S-two", "S-three"];
+    assert_eq!(
+        followed(&state, &mut client, &all).await,
+        ["S-one", "S-two"]
+    );
+    // Messages sent over the socket work after them as before.
+    send(&mut client, subscribe("S-three")).await;
+    send(
+        &mut client,
+        json!({ "type": "unsubscribeSessionChat", "projectId": "P-stream", "sessionId": "S-one" }),
+    )
+    .await;
+    assert_eq!(
+        followed(&state, &mut client, &all).await,
+        ["S-two", "S-three"]
+    );
+
+    // What is no list of messages, or too much, is ignored; the socket works all the same.
+    let too_many = json!(vec![subscribe("S-one"); 17]).to_string();
+    let too_long = json!([{ "type": "subscribeSessionChat", "projectId": "P-stream",
+        "sessionId": "S-one", "note": "x".repeat(9 * 1024) }])
+    .to_string();
+    for first in ["{", "7", &too_many, &too_long] {
+        let mut client = connect_with_first(address, &state.auth_token, first).await;
+        assert!(followed(&state, &mut client, &all).await.is_empty());
+        send(&mut client, subscribe("S-two")).await;
+        assert_eq!(followed(&state, &mut client, &all).await, ["S-two"]);
+    }
+}
+
+#[tokio::test]
+async fn a_guests_first_messages_reach_only_the_shared_chat() {
+    use crate::collab_shim::registry;
+
+    let _shares = registry::test_lock().lock().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let address = serve(state.clone()).await;
+    let guest = format!("gxshare_{}", "f".repeat(43));
+    registry::set(vec![ghostex_gx_protocol::collab_component::ShareScope {
+        share_id: "share-first".to_string(),
+        project_id: "P-stream".to_string(),
+        session_id: "S-shared".to_string(),
+        token: guest.clone(),
+        viewer_ids: Vec::new(),
+        images: Vec::new(),
+    }]);
+    let first = json!([
+        { "type": "subscribeSessionChat", "projectId": "P-stream", "sessionId": "S-private" },
+        { "type": "subscribePresentation" },
+        { "type": "subscribeSessionChat", "projectId": "P-stream", "sessionId": "S-shared" },
+    ])
+    .to_string();
+    let mut client = connect_with_first(address, &guest, &first).await;
+    let heard = followed(&state, &mut client, &["S-private", "S-shared"]).await;
+    registry::clear();
+    assert_eq!(heard, ["S-shared"]);
+}

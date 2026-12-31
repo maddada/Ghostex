@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -126,10 +126,15 @@ pub(crate) fn all_session_keys_fresh(state_db_file: &Path, keys: &[(String, Stri
 /// earlier session inventory from validating a WS-cached snapshot that contains a newly included
 /// (unrepaired) session.
 pub(crate) fn all_snapshot_sessions_fresh(db: &rusqlite::Connection, snapshot: &Value) -> bool {
+    snapshot
+        .get("sessions")
+        .and_then(Value::as_array)
+        .is_some_and(|sessions| all_rows_fresh(db, sessions))
+}
+
+/// Whether every one of these session rows of `db` was repaired within `REPAIR_EVERY`.
+pub(crate) fn all_rows_fresh(db: &rusqlite::Connection, sessions: &[Value]) -> bool {
     let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
-        return false;
-    };
-    let Some(sessions) = snapshot.get("sessions").and_then(Value::as_array) else {
         return false;
     };
     if sessions.is_empty() {
@@ -341,4 +346,121 @@ pub(crate) fn run_due_full_repair_passes(
     });
     note_full_repair(db, earliest, clean_snapshot);
     Ok(changed)
+}
+
+/// How long a list waits for the repairs of its rows. After that it goes out as the rows are, and
+/// what the repairs change follows as any other change does.
+pub(crate) const LIST_REPAIR_WAIT: Duration = Duration::from_millis(150);
+
+/// One run of the repairs, which every list that needs it waits for together.
+struct RepairRun {
+    started: Instant,
+    /// Whether it changed a row, once it ended.
+    changed: Mutex<Option<bool>>,
+    ended: Condvar,
+}
+
+fn repair_runs() -> &'static Mutex<HashMap<PathBuf, Arc<RepairRun>>> {
+    static RUNS: OnceLock<Mutex<HashMap<PathBuf, Arc<RepairRun>>>> = OnceLock::new();
+    RUNS.get_or_init(Default::default)
+}
+
+/// Ends the run however its thread ends, so a panic never leaves one that nobody repeats.
+struct EndRun {
+    db_file: PathBuf,
+    run: Arc<RepairRun>,
+    changed: bool,
+}
+
+impl Drop for EndRun {
+    fn drop(&mut self) {
+        repair_runs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.db_file);
+        *self
+            .run
+            .changed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(self.changed);
+        self.run.ended.notify_all();
+    }
+}
+
+/// Repairs the rows a list shows on a thread of their own, one run at a time per database, and
+/// waits for it until it is `wait` old. Says whether a row changed, or `None` when it still runs.
+///
+/// CDXC:StateSync 2026-12-31 WHY:
+/// The repairs write. On a computer whose disk is full, or whose database another process holds,
+/// every write waits. With the write lock held, a phone's pushed list sent nothing in 13 seconds
+/// (0.65 s otherwise, 3,000 sessions), while a chat read still took 3 ms. The app's own socket
+/// already repairs beside its snapshot (ws.rs `presentation-subscribe`).
+pub(crate) fn repair_rows_beside(
+    state: &Arc<AppState>,
+    reason: &'static str,
+    wait: Duration,
+) -> Option<bool> {
+    let db_file = state.paths.state_db_file.clone();
+    let (run, is_new) = {
+        let mut runs = repair_runs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match runs.get(&db_file) {
+            Some(run) => (run.clone(), false),
+            None => {
+                let run = Arc::new(RepairRun {
+                    started: Instant::now(),
+                    changed: Mutex::new(None),
+                    ended: Condvar::new(),
+                });
+                runs.insert(db_file.clone(), run.clone());
+                (run, true)
+            }
+        }
+    };
+    if is_new {
+        // A thread that can't start drops `end`, which ends the run.
+        let end = EndRun {
+            db_file,
+            run: run.clone(),
+            changed: false,
+        };
+        let state = state.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-list-repairs".to_string())
+            .spawn(move || {
+                // The whole guard: naming only `end.changed` would capture that field alone and
+                // end the run here and now.
+                let mut end = end;
+                let _off_worker = super::http_dispatch::mark_off_worker();
+                // After a failure some rows may have changed: the list is read again.
+                end.changed = repair_listed_rows(&state, reason).unwrap_or(true);
+            });
+    }
+    let left = wait.saturating_sub(run.started.elapsed());
+    let changed = run
+        .changed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (changed, _) = run
+        .ended
+        .wait_timeout_while(changed, left, |changed| changed.is_none())
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *changed
+}
+
+/// Repairs what a phone's list shows: the sessions of the presentation, and the open ones of
+/// projects that are not in it.
+fn repair_listed_rows(state: &AppState, reason: &str) -> Option<bool> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let revision_before = crate::presentation::read_presentation_revision(&db).ok()?;
+    let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
+        .then_some((crate::domain::sessions_write_generation(), revision_before));
+    let presented = repository.list_presentation_sessions().ok()?;
+    let changed =
+        run_due_full_repair_passes(state, &db, &repository, &presented, reason, clean_before)
+            .ok()?;
+    let open = repository.list_sessions_excluding_stopped(None).ok()?;
+    Some(run_due_repair_passes(state, &db, &repository, &open, reason).ok()? || changed)
 }

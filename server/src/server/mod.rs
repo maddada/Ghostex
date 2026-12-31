@@ -183,6 +183,9 @@ mod fork_bring_back_http;
 pub(crate) use blocking_pool::blocking_background;
 pub use blocking_pool::{set_blocking_pool_thread_hooks, BlockingPoolThreadHooks};
 mod http_dispatch;
+mod reading_lane;
+mod sessions_list_history;
+pub(crate) use reading_lane::{reading, ReadingLane};
 pub mod http_endpoints;
 pub mod http_infra;
 mod lead_runtime;
@@ -309,8 +312,9 @@ use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
 pub(crate) use session_remove::remove_session_row;
 pub(crate) use session_repair_gate::{
-    all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
-    repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,
+    all_rows_fresh, all_snapshot_sessions_fresh, has_fresh_full_repair,
+    has_fresh_full_repair_at_revision, repair_all_sometimes, repair_rows_beside,
+    run_due_full_repair_passes, run_due_repair_passes, LIST_REPAIR_WAIT,
 };
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};

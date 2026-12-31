@@ -5,6 +5,7 @@
 //! for family d in `docs/2026-09-21/rust-chat/FAMILIES.md`.
 
 pub mod actions;
+pub mod arrived;
 pub mod attaching;
 pub mod attachment_moves;
 pub mod auto_list;
