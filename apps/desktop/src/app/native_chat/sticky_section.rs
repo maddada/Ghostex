@@ -37,7 +37,9 @@ fn room_at_end(end: f32, sections: &[Leaves]) -> f32 {
 /// Where a list goes that stands at its end while the room there grows by `more`, or `None` to stay.
 /// A fold shortens the list first, so it ends up at its last row, and the room comes a frame later.
 fn on_into_room(offset: f32, max_offset: f32, more: f32) -> Option<f32> {
-    (more > ROUNDING && -offset > max_offset - 1.0).then(|| -(max_offset + more))
+    // At its top it was never scrolled, even if its end is less than a pixel away.
+    let at_end = -offset > ROUNDING && -offset > max_offset - 1.0;
+    (more > ROUNDING && at_end).then(|| -(max_offset + more))
 }
 
 /// The end of one list of sticky sections, kept between frames.
@@ -312,6 +314,8 @@ mod tests {
         // Someone reading further up stays, and so does a list whose room gets smaller.
         assert_eq!(on_into_room(-80.0, 100.0, 12.0), None);
         assert_eq!(on_into_room(-100.0, 100.0, -12.0), None);
+        // At its top, overflowing by less than a pixel: nobody scrolled it.
+        assert_eq!(on_into_room(0.0, 0.67, 35.0), None);
     }
 
     #[test]
