@@ -35,6 +35,7 @@ pub(crate) use page::InboxPage;
 pub(crate) use page_actions::PageAnswerChange;
 #[cfg(not(ghostex_web))]
 pub(crate) use page_actions::import_page_answers;
+pub(in crate::app) use parts::section_chevron;
 pub(crate) use rows::{is_notice, row_icon};
 #[cfg(not(ghostex_web))]
 pub(crate) use run::PendingInboxRunUiRestore;

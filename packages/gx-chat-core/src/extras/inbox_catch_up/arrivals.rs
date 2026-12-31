@@ -207,4 +207,26 @@ mod tests {
         take_in(&mut state, &dock(&[], &[("a", true), ("c", false)]));
         assert_eq!(on(&state), Some("c"));
     }
+
+    #[test]
+    fn it_goes_past_a_folded_section_and_keeps_the_card_of_one() {
+        let all = dock(&[("a", ""), ("b", "")], &[("r", true), ("f", false)]);
+        let mut state = opened(&all);
+        let fold = |state: &mut ChatState, section: &str| {
+            let params = json!({ "op": "fold", "section": section });
+            let context = ChatContext::default();
+            super::super::handle(state, &context, params.as_object().unwrap());
+        };
+        fold(&mut state, "review");
+        fold(&mut state, "pings");
+        take_in(&mut state, &all);
+        assert_eq!(on(&state), Some("a"), "the card on screen stays");
+        press(&mut state, "pass", "a");
+        let left = dock(&[("b", "")], &[("r", true), ("f", false)]);
+        take_in(&mut state, &left);
+        assert_eq!(on(&state), Some("f"));
+        press(&mut state, "pass", "f");
+        take_in(&mut state, &left);
+        assert_eq!(on(&state), None, "the end says what waits folded");
+    }
 }

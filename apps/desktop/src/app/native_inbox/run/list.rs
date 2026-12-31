@@ -1,7 +1,7 @@
 //! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
 //! highlighted, what is done checked, and a section that is done folded to one line.
 //!
-//! Its heads have the chevron of the list alone, which is the sidebar's. The folds are the run's own
+//! Its heads have the chevron of the sidebar's projects. The folds are the run's own
 //! (gx-core `InboxRun::toggle_fold`): Catch up goes past a folded section, and starts with all of
 //! them open.
 
@@ -34,9 +34,9 @@ use crate::app::native_inbox::motion::{
 };
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    ROW_TEXT, age, at, icon_at, icon_button, icon_button_saying, suggestions_tile, urgent_tile,
+    ROW_TEXT, age, at, icon_at, icon_button, icon_button_saying, section_chevron, suggestions_tile,
+    urgent_tile,
 };
-use crate::app::native_inbox::render::head_chevron;
 use crate::app::native_inbox::rows::{mark, row_rating, row_repeats, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
@@ -50,7 +50,7 @@ const HEAD: f32 = 32.0;
 const ROW: f32 = 30.0;
 /// Where a row's title and a head's name start, and the middle of their lines.
 const ROW_TITLE: (f32, f32) = (30.0, ROW / 2.0);
-const HEAD_NAME: (f32, f32) = (54.0, HEAD / 2.0);
+const HEAD_NAME: (f32, f32) = (56.0, HEAD / 2.0);
 
 /// Where the rows of a run are and what they are called, read once per change of the run and not on
 /// every frame of a scroll.
@@ -331,7 +331,12 @@ impl InboxPage {
         self.tile_of(&project.machine, &project.project_id, &project.name, p, cx)
     }
 
-    fn run_counts(&self, section: &InboxRunSection<'_>, p: &ModalPalette) -> Vec<AnyElement> {
+    fn run_counts(
+        &self,
+        section: &InboxRunSection<'_>,
+        folded: bool,
+        p: &ModalPalette,
+    ) -> Vec<AnyElement> {
         let waits = |entry: &&&InboxRunEntry| {
             !entry.gone && matches!(entry.mark, None | Some(InboxMark::Later))
         };
@@ -351,7 +356,10 @@ impl InboxPage {
                 crate::app::native_chat::review_blue(p.light),
             ),
             (count(&|part| part == InboxPart::Finished), p.success),
-            (count(&|part| part == InboxPart::Suggestion), p.muted),
+            (
+                count(&|part| folded && part == InboxPart::Suggestion),
+                p.muted,
+            ),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
@@ -402,7 +410,7 @@ impl InboxPage {
             .h_full()
             .pl(at(8.0))
             .gap(at(8.0))
-            .children(folds.then(|| head_chevron(folded, p)))
+            .children(folds.then(|| section_chevron(folded, chat_scale(), hsla(p.muted))))
             .children(match section.group {
                 InboxRunGroup::Urgent => Some(urgent_tile().into_any_element()),
                 InboxRunGroup::Suggestions => Some(suggestions_tile(p).into_any_element()),
@@ -413,7 +421,7 @@ impl InboxPage {
             .when(folded, |name| {
                 let fresh = (section.entries.iter())
                     .any(|entry| entry.fresh && entry.mark.is_none() && !entry.gone);
-                name.children(self.run_counts(section, p))
+                name.children(self.run_counts(section, true, p))
                     .when(fresh, |name| name.child(new_tag(p)))
             })
             .when(folds, |name| {
@@ -517,7 +525,7 @@ impl InboxPage {
             .children(self.run_name(section.group, false, p, cx))
             // Its rows say it, unless they are not shown.
             .when(alone || !on, |head| {
-                head.children(self.run_counts(section, p))
+                head.children(self.run_counts(section, false, p))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let key = key.clone();

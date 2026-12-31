@@ -191,6 +191,9 @@ pub struct CatchUpState {
     pub settled: Vec<(String, String)>,
     /// The list's Done section is open (`showRead`), showing what was gone through.
     pub show_read: bool,
+    /// The list's sections that are folded ([`SECTIONS`]). The run goes past what is in them,
+    /// except the card it is on.
+    pub folded: std::collections::BTreeSet<String>,
     /// The list in original Inbox order, independent of jumps (a status's row by page id, an ask's dock row by
     /// key), so the card it is on can still be drawn after its agent retires or replaces it.
     pub rows: Vec<(String, Value)>,
@@ -451,6 +454,8 @@ struct Now<'a> {
     current: Option<&'a str>,
     /// The statuses of `left`.
     statuses_left: Vec<&'a (String, String)>,
+    /// Those of `left` in a folded section, which only a press on the list opens.
+    folded: Vec<&'a str>,
     /// The asks of `left` (still in the Inbox, not kept), with their rows.
     asks_left: Vec<&'a Value>,
     /// The asks it started with that left the Inbox (answered or dismissed).
@@ -475,7 +480,16 @@ impl Now<'_> {
 /// The ids of everything the run started with, as the list shows them: Pings, Review, Finished,
 /// Suggestions.
 fn in_order<'a>(run: &'a CatchUpState, statuses: &[Value]) -> Vec<&'a str> {
-    let mut ids: Vec<(u8, &str)> = run
+    let ids = in_sections(run, statuses).into_iter();
+    ids.map(|(_, id)| id).collect()
+}
+
+/// The list's sections by id, in their order.
+const SECTIONS: [&str; 4] = ["pings", "review", "finished", "suggestions"];
+
+/// [`in_order`] with the place of each one's section in [`SECTIONS`].
+fn in_sections<'a>(run: &'a CatchUpState, statuses: &[Value]) -> Vec<(usize, &'a str)> {
+    let mut ids: Vec<(usize, &str)> = run
         .rows
         .iter()
         .map(|(id, row)| {
@@ -492,7 +506,7 @@ fn in_order<'a>(run: &'a CatchUpState, statuses: &[Value]) -> Vec<&'a str> {
         })
         .collect();
     ids.sort_by_key(|(section, _)| *section);
-    ids.into_iter().map(|(_, id)| id).collect()
+    ids
 }
 
 /// The pages their agents retired or replaced, lower case (gxserver's `retiredPageIds`).
@@ -530,22 +544,29 @@ fn now<'a>(
     let unread: std::collections::BTreeSet<&str> = statuses.iter().map(status_id).collect();
     let is_retired = |id: &str| retired.contains(&id.to_ascii_lowercase());
     let open = ask_rows(rows);
-    let order = in_order(run, statuses);
+    let order = in_sections(run, statuses);
     let from = (run.at.as_deref())
-        .and_then(|at| order.iter().position(|id| *id == at))
+        .and_then(|at| order.iter().position(|(_, id)| *id == at))
         .unwrap_or(0);
     let mut now = Now {
         left: Vec::new(),
         current: None,
         statuses_left: Vec::new(),
+        folded: Vec::new(),
         asks_left: Vec::new(),
         answered: 0,
         gone: false,
     };
-    for (place, id) in order.into_iter().enumerate() {
+    for (place, (section, id)) in order.into_iter().enumerate() {
+        // The card on screen stays when its own section folds.
+        let folded_away = run.folded.contains(SECTIONS[section])
+            && [&run.at, &run.on]
+                .iter()
+                .all(|on| on.as_deref() != Some(id));
         // Only the card the reader is on can be one whose page was retired under them.
         let may_be_gone = place >= from
             && now.current.is_none()
+            && !folded_away
             && (!run.back
                 || run.at.as_deref() == Some(id)
                 || run.fresh.iter().any(|new| new == id));
@@ -582,6 +603,9 @@ fn now<'a>(
             now.asks_left.push(row);
         }
         now.left.push(id);
+        if folded_away {
+            now.folded.push(id);
+        }
         if may_be_gone {
             now.current = Some(id);
             now.gone = gone;
@@ -589,7 +613,9 @@ fn now<'a>(
     }
     // The end of the list: what came in above and was not on screen yet comes before the end.
     if now.current.is_none() {
-        now.current = (now.left.iter().copied()).find(|id| run.fresh.iter().any(|new| new == id));
+        now.current = (now.left.iter().copied())
+            .filter(|id| !now.folded.contains(id))
+            .find(|id| run.fresh.iter().any(|new| new == id));
     }
     now.answered = run
         .opened_asks
@@ -807,6 +833,7 @@ fn drawn(
         json!((now.statuses_left.len() + now.asks_left.len()).saturating_sub(QUEUE_SHOWN));
     let here = (now.left.iter()).position(|id| Some(*id) == now.current);
     out["toCome"] = json!((now.left.iter().enumerate())
+        .filter(|(_, id)| !now.folded.contains(id))
         .filter(|(place, id)| match here {
             Some(here) if *place > here && !run.back => true,
             Some(here) => *place != here && run.fresh.iter().any(|new| new == *id),
@@ -855,15 +882,29 @@ fn drawn(
     ]);
     // Only an item opened further down can leave some above it when the list ends.
     if !now.left.is_empty() {
-        let line = format!("Still waiting above: {}.", text(&out, "counts"));
+        let all_folded = now.folded.len() == now.left.len();
+        let waits = text(&out, "counts");
+        let line = if all_folded {
+            format!("Still waiting in folded sections: {waits}.")
+        } else if !now.folded.is_empty() {
+            let folded = now.folded.len();
+            format!("Still waiting: {waits}, {folded} of them in folded sections.")
+        } else {
+            format!("Still waiting above: {waits}.")
+        };
+        let (go, go_hint) = if all_folded {
+            ("Open what you folded", "Go on with what is in them")
+        } else {
+            ("Start from the top", "Go to the first one that still waits")
+        };
         out["phase"] = json!("pause");
         out["pause"] = json!({
             "title": "That\u{2019}s the end of the list",
             "chips": chips,
             "line": line,
             "go": {
-                "label": "Start from the top",
-                "hint": "Go to the first one that still waits",
+                "label": go,
+                "hint": go_hint,
                 "command": { "type": "inboxCatchUp", "op": "top" },
             },
             "stop": {
@@ -1076,7 +1117,14 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
             .filter(|(_, items)| !items.is_empty())
             .map(|((id, label), items)| {
                 let read_all = if matches!(id, "pings" | "suggestions") { Value::Null } else { read_all(now, id, &items) };
-                json!({ "id": id, "label": label, "items": items, "readAll": read_all })
+                json!({
+                    "id": id,
+                    "label": label,
+                    "items": items,
+                    "readAll": read_all,
+                    "folded": run.folded.contains(id),
+                    "fold": { "type": "inboxCatchUp", "op": "fold", "section": id },
+                })
             })
             .collect::<Vec<_>>(),
         "done": if done.is_empty() {
@@ -1321,7 +1369,7 @@ fn names_another(state: &ChatState, context: &ChatContext, key: &str) -> bool {
 /// `top` (Start from the top), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
 /// {key, how, command}` (Snooze or Dismiss), `pass {key, how}` (Next on an item that left the Inbox
 /// while it was open here), `hearsPages` (this renderer tells when a page is sent) and `sent` (the
-/// page on the card was), `open {key}` (one notice of the Inbox on its own, `solo.rs`), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
+/// page on the card was), `open {key}` (one notice of the Inbox on its own, `solo.rs`), `showRead` (fold or open the list's Done section), `fold {section}` (the same for one of its other sections), `jump {id}` (an item in the list: a
 /// status's page id or an ask's key is shown, and the run goes on below it) and `close`.
 pub fn handle(
     state: &mut ChatState,
@@ -1416,7 +1464,7 @@ pub fn handle(
     // Every step goes on from the run's own card.
     if !matches!(
         op.as_str(),
-        "look" | "restore" | "showRead" | "hearsPages" | "sent" | "opened"
+        "look" | "restore" | "showRead" | "fold" | "hearsPages" | "sent" | "opened"
     ) {
         state.extras.panels.inbox_catch_up.looking = None;
     }
@@ -1429,9 +1477,23 @@ pub fn handle(
             *run = run.closed();
         }
         "top" => {
+            let (rows, statuses) = inbox(state, context);
+            let retired = retired_ids(state);
             let run = &mut state.extras.panels.inbox_catch_up;
+            let now = now(run, &rows, &statuses, &retired);
+            if now.folded.len() == now.left.len() {
+                run.folded.clear();
+            }
             run.at = None;
             run.back = false;
+        }
+        // A section's chevron.
+        "fold" => {
+            let run = &mut state.extras.panels.inbox_catch_up;
+            let section = field("section");
+            if !run.folded.remove(&section) {
+                run.folded.insert(section);
+            }
         }
         "showRead" => {
             let run = &mut state.extras.panels.inbox_catch_up;

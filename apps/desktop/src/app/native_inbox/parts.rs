@@ -155,6 +155,18 @@ fn icon_box(
         .child(icon_at(icon, 15.0, p.muted))
 }
 
+/// The chevron before a section of Catch up's lists: the one of the sidebar's projects
+/// (native_sidebar/project_header.rs), its size and its turn.
+pub(in crate::app) fn section_chevron(folded: bool, scale: f32, color: gpui::Hsla) -> gpui::Svg {
+    let turn = if folded { 0.0 } else { 0.25 };
+    gpui::svg()
+        .path("titlebar/chevron-right.svg")
+        .flex_shrink_0()
+        .size(px(16.0 * scale))
+        .text_color(color)
+        .with_transformation(gpui::Transformation::rotate(gpui::percentage(turn)))
+}
+
 /// Urgent's mark, in a tile like a project's own so its head stands on the same line as theirs.
 ///
 /// CDXC:Inbox 2026-12-24 DECISION:

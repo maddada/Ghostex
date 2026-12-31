@@ -3,6 +3,7 @@ use super::super::inbox_pings::dock_header_all;
 use super::super::work_cards::{CATCH_UP, dock_group_label, dock_row_mark, status_look};
 use super::*;
 use crate::app::element::{RowKinds, rows_on_screen};
+use crate::app::native_inbox::section_chevron;
 use crate::app::window::toast::{TOAST_CARD_HEIGHT, list_behind_toast};
 use ghostex_gx_chat_core::extras::inbox_hints;
 use gpui::SharedString;
@@ -49,22 +50,44 @@ impl NativeChatView {
             } else {
                 status_look("finished", p).1
             };
+            let folded = section["folded"] == true;
+            let fold = section["fold"].clone();
+            let motion_key = format!("inbox-catch-up-fold:{}", text(section, "id"));
+            let (motion, _) = self.dock_fold(&motion_key, !folded, cx);
+            let fresh = folded && items.iter().any(|item| item["fresh"] == true);
+            // Its row is folded away, so the head stands in for it.
+            let holds = folded && items.iter().any(|item| item["state"] == "current");
             children.push(
                 div()
+                    .id(SharedString::from(motion_key.clone()))
+                    .role(gpui::Role::Button)
+                    .aria_label(text(section, "label"))
+                    .aria_expanded(!folded)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
-                    .px(px(8.0 * s))
+                    .pl(px(5.0 * s))
+                    .pr(px(8.0 * s))
                     .py(px(5.0 * s))
+                    .rounded(px(7.0 * s))
                     .when(!children.is_empty(), |header| header.mt(px(10.0 * s)))
                     .text_color(p.muted)
+                    .chat_cursor_pointer()
+                    .when(holds, |header| header.bg(p.foreground.opacity(0.08)))
+                    .hover(|style| style.bg(p.foreground.opacity(0.05)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.invoke(fold.clone(), cx);
+                    }))
+                    .child(section_chevron(folded, s, p.muted))
                     .child(dock_group_label(&text(section, "label"), p))
                     .child(crate::app::element::count_badge(
                         items.len().to_string(),
                         ink,
                         s,
                     ))
+                    .when(fresh, |header| header.child(new_tag(p)))
                     .when(section["readAll"].is_object(), |header| {
                         let kind = text(section, "id");
                         header.child(div().flex_1()).child(dock_header_all(
@@ -79,7 +102,10 @@ impl NativeChatView {
                     })
                     .into_any_element(),
             );
-            children.extend(self.catch_up_list_lines(&names[at], p, cx, {
+            if folded && motion.is_none() {
+                continue;
+            }
+            let lines = self.catch_up_list_lines(&names[at], p, cx, {
                 let lists = lists.clone();
                 move |chat, snapshot, index, p, cx| {
                     let value = &snapshot["workDock"]["catchUp"];
@@ -96,7 +122,10 @@ impl NativeChatView {
                     });
                     chat.catch_up_list_card(item, row, menu, p, cx)
                 }
-            }));
+            });
+            children.extend(
+                lines.map(|lines| self.disclosure_body_motion(&motion_key, motion, 0.0, lines)),
+            );
         }
         // The Done row stays pinned under the scrolling cards, so it is always in reach; the rows
         // it opens go at the end of the cards above it.
@@ -337,20 +366,7 @@ impl NativeChatView {
                     })
                     .child(title),
             )
-            .when(item["fresh"] == true, |line| {
-                line.child(
-                    div()
-                        .flex_shrink_0()
-                        .px(px(7.0 * s))
-                        .rounded_full()
-                        .bg(p.foreground.opacity(0.14))
-                        .text_size(px(11.0 * s))
-                        .line_height(px(18.0 * s))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.foreground)
-                        .child("New"),
-                )
-            })
+            .when(item["fresh"] == true, |line| line.child(new_tag(p)))
             // The age keeps its room under Restore, so the title does not move.
             .when(!stamp.is_empty() || restore.is_object(), |line| {
                 let command = restore["command"].clone();
@@ -424,6 +440,21 @@ impl NativeChatView {
             })
             .into_any_element()
     }
+}
+
+/// "New": it came in while Catch up was open and was not on screen yet.
+fn new_tag(p: &ChatAppearance) -> gpui::Div {
+    let s = p.scale;
+    div()
+        .flex_shrink_0()
+        .px(px(7.0 * s))
+        .rounded_full()
+        .bg(p.foreground.opacity(0.14))
+        .text_size(px(11.0 * s))
+        .line_height(px(18.0 * s))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.foreground)
+        .child("New")
 }
 
 /// A row's name in the list, by its item's id.
