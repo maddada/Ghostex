@@ -92,6 +92,30 @@ fn write(state: &AppState, project_id: &str, session_id: &str, key: &str, value:
     SessionChatCompactingPublisher::new(state).publish_marker(project_id, session_id, key, value);
 }
 
+/// Every later start of this chat's Claude is in Bypass.
+pub(crate) async fn start_in_bypass(state: &AppState, project_id: &str, session_id: &str) {
+    write(
+        state,
+        project_id,
+        session_id,
+        START_IN_BYPASS_KEY,
+        Some(START_IN_BYPASS_ON),
+    );
+    take_saved_ask_away(state, project_id, session_id).await;
+}
+
+/// The user's restart in Bypass is a later pick than an Ask saved for this Terminal chat, as another
+/// mode in its Mode menu is. An Ask picked since took the switch away again, and stays.
+async fn take_saved_ask_away(state: &AppState, project_id: &str, session_id: &str) {
+    if read_session(state, project_id, session_id)
+        .as_ref()
+        .and_then(|session| session["runtimeSettings"].as_object())
+        .is_some_and(starts_in_bypass)
+    {
+        let _ = crate::acp::channel::let_terminal_follow_again(state, project_id, session_id).await;
+    }
+}
+
 /// Writes the switch's state over the stored one (`Restart::default()` removes it). The waiting
 /// loop writes with `only_if_present`, so a restart the user turned off meanwhile stays off.
 fn write_restart(
@@ -240,13 +264,7 @@ pub(crate) async fn handle_restart_session_in_mode_http(
         // A chat that isn't running (a sleeping Native chat) starts in Bypass when it wakes: the
         // switch settles here (`answer`).
         if session["lifecycleState"].as_str() != Some("running") {
-            write(
-                state,
-                &project_id,
-                &session_id,
-                START_IN_BYPASS_KEY,
-                Some(START_IN_BYPASS_ON),
-            );
+            start_in_bypass(state, &project_id, &session_id).await;
             write_restart(state, &project_id, &session_id, &Restart::default(), false);
             return Ok(answer(state, &project_id, &session_id));
         }
@@ -363,13 +381,7 @@ async fn restart_when_idle(
         }
         // A chat that isn't running starts in Bypass the next time it wakes; nothing to restart.
         if session["lifecycleState"].as_str() != Some("running") {
-            write(
-                state,
-                project_id,
-                session_id,
-                START_IN_BYPASS_KEY,
-                Some(START_IN_BYPASS_ON),
-            );
+            start_in_bypass(state, project_id, session_id).await;
             write_restart(state, project_id, session_id, &Restart::default(), false);
             return Ok(());
         }
@@ -435,6 +447,7 @@ async fn restart(state: &AppState, project_id: &str, session_id: &str) -> Result
         write(state, project_id, session_id, START_IN_BYPASS_KEY, None);
         return Err(format!("Ghostex couldn't restart Claude: {failure}"));
     }
+    take_saved_ask_away(state, project_id, session_id).await;
     crate::session_chat_agent_restart::note_agent_restarted(state, project_id, session_id);
     crate::session_chat_send_diagnostics::record_send_recovery(
         state,

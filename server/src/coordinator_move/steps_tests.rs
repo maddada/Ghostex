@@ -896,6 +896,29 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
 }
 
 #[test]
+fn a_coordinator_whose_account_keeps_its_chats_apart_stays() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let db = old.db();
+    let look = || look::about(&old.state, &db, &here).expect("look").0["refused"].clone();
+    let mut runtime = crate::agents::object_field(
+        &look::about(&old.state, &db, &here).unwrap().1,
+        "runtimeSettings",
+    );
+    runtime.insert("accountId".into(), json!("claude-2"));
+    DomainRepository::new(&db, old.id())
+        .update_session(&params(json!({
+            "projectId": here.0, "sessionId": here.1, "runtimeSettings": runtime,
+        })))
+        .expect("account");
+    assert_eq!(look(), Value::Null);
+    crate::accounts::apart::save(&db, "claude-2", true).expect("kept apart");
+    let words = look();
+    let words = words.as_str().expect("refused");
+    assert!(words.contains("keeps its chats apart"), "{words}");
+}
+
+#[test]
 fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();
@@ -1280,13 +1303,13 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         );
     }
 
-    // Another switch stays in the command, so it is refused in words.
+    // A mode switch steps back too when the move starts it asking (accept_all.rs `with_own_mode`),
+    // so it starts there asking as it did.
     let edits = "/opt/team/start-claude --permission-mode acceptEdits";
-    let refused = there(edits, &asked);
-    let words = refused["refused"].as_str().expect("refused");
-    assert!(
-        words.contains("Team Claude") && words.contains("Laptop"),
-        "{words}"
+    let fine = there(edits, &asked);
+    assert_eq!(
+        (&fine["refused"], &fine["approval"]),
+        (&Value::Null, &asked)
     );
     // One that did as much already does nothing more there.
     let same = json!({ "chat": "ask", "command": AcpApprovalLevel::AutoEdits });

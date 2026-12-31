@@ -1452,7 +1452,7 @@ impl NativeChatView {
                 ),
             }));
             rows.push(json!({
-                "label": "Dismiss",
+                "label": "Discard",
                 "iconPath": "titlebar/x.svg",
                 "command": {"type": "cancelQuestion", "id": page_id},
             }));

@@ -1067,9 +1067,12 @@ impl SidebarViewModel {
         // (`chief.rs`).
         let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
         // Ghostex AI is one row, and every other chat without a project is in Chats (`chief.rs`).
-        if !effective.settings.unified_sidebar && !autopilot.mode {
-            super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective);
-        }
+        let ghostex_ai_not_drawn = match !effective.settings.unified_sidebar && !autopilot.mode {
+            true => {
+                super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective)
+            }
+            false => Vec::new(),
+        };
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -1258,6 +1261,7 @@ impl SidebarViewModel {
             placed: &placed,
             listed_in: &listed_in,
             active_facts: &active_facts,
+            ghostex_ai_not_drawn: &ghostex_ai_not_drawn,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,

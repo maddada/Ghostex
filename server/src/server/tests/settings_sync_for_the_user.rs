@@ -367,6 +367,35 @@ async fn the_user_turns_sync_on_and_picks_the_main_computer_in_the_sync_calls() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_user_picks_the_main_computer_in_gbots_too() {
+    let settings = || existing(json!({ SWITCH: false, "gbotsEnabled": true }));
+    let mut main = Computer::new("S1a", settings()).await;
+    let mut laptop = Computer::new("S2b", settings()).await;
+    follow(&mut main, &mut laptop).await;
+    let pick = |id: &str| json!({ "op": "mainPick", "serverId": id });
+    let picked = async || {
+        let status = main.call("/api/readSettingsSync", json!({})).await;
+        status["primary"]["serverId"].clone()
+    };
+    for agent in agents(&main.state) {
+        refused(
+            &agent,
+            call(&main.state, &agent, "/api/gbots", pick("S2b")).await,
+        );
+        assert_eq!(picked().await, "S1a", "{}", agent.name);
+    }
+    for user in users(&main.state) {
+        for id in ["S2b", "S1a"] {
+            taken(
+                &user,
+                call(&main.state, &user, "/api/gbots", pick(id)).await,
+            );
+            assert_eq!(picked().await, *id, "{}", user.name);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_user_undoes_a_listed_change_that_turned_sync_off() {
     let (main, _laptop) = main_and_laptop().await;
     let shared = format!("primary/setting/{SWITCH}");

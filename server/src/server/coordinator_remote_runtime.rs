@@ -984,6 +984,10 @@ fn send_remote_rpc_within(
         .header(
             crate::constants::GXSERVER_PROTOCOL_HEADER,
             GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .header(
+            crate::connected_computers::user_acted::HEADER,
+            crate::connected_computers::user_acted::header_value(false),
         );
     if as_user {
         request = request.header(

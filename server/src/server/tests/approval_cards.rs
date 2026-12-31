@@ -591,3 +591,66 @@ async fn a_chat_opened_on_a_waiting_card_keeps_the_cards_reason() {
         "{kinds:?}"
     );
 }
+
+/// A pick on a thread's card in its coordinator's chat: Switch to Codex, pressed after the
+/// thread's account was set to keep its chats apart. Nothing is stopped and the card stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_kept_apart_is_not_switched_from_its_coordinators_card() {
+    let account = json!({
+        "acpMode": false, "nonCliMode": false,
+        "accountId": "claude-2", "accountProvider": "claude",
+    });
+    let chat = Chat::new("claude", account);
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let lead = json!({ "projectId": chat.project, "kind": "agent", "agentId": "claude" });
+    let lead = repo
+        .create_session(lead.as_object().unwrap(), false)
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    crate::coordinators::insert_coordinator(&db, &chat.project, &lead, "Goal", "").unwrap();
+    let (project, thread) = (&chat.project, &chat.session);
+    crate::coordinators::link_thread(&db, project, thread, project, &lead, "Task").unwrap();
+    store_card(&chat.state, project, thread, &approval("k1", "git push"));
+    let open_cards = || -> Vec<Value> {
+        crate::coordinators::refresh_coordinator_panels(&db, &repo);
+        let mut frame = Map::new();
+        crate::coordinators::insert_coordinator_threads(&mut frame, project, &lead);
+        let cards = frame["coordinatorThreads"]["approvals"].as_array();
+        let open = cards.into_iter().flatten();
+        open.filter(|card| card["status"] == "open")
+            .cloned()
+            .collect()
+    };
+    let cards = open_cards();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    crate::accounts::apart::save(&db, "claude-2", true).unwrap();
+    let before = chat.stored();
+
+    let params = json!({
+        "projectId": project, "sessionId": lead, "kind": "switchAgent", "agentId": "codex",
+        "relayedFrom": {
+            "projectId": project, "sessionId": lead,
+            "thread": { "projectId": project, "sessionId": thread },
+            "key": cards[0]["key"], "label": "Switch to Codex",
+        },
+    });
+    let user = crate::security::Principal::Owner {
+        device_id: "desk".to_string(),
+    };
+    let routed = crate::session_chat_send::handle_answer_session_chat_prompt_http(
+        &chat.state,
+        Some(&user),
+        "/api/answerSessionChatPrompt".to_string(),
+        "pick".to_string(),
+        &json!({ "params": params }),
+    )
+    .await;
+    assert!(!routed.response.status().is_success());
+    let said = response_json(routed.response).await["message"].to_string();
+    assert!(said.contains("keeps its chats apart"), "{said}");
+    assert_eq!(chat.stored(), before);
+    assert_eq!(open_cards().len(), 1);
+}

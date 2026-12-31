@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::domain::DomainRepository;
-use crate::outside_apps::store::Projects;
+use crate::outside_apps::store::{Closing, Projects};
 use crate::server::tests::helpers::test_app_state;
 
 pub(in crate::outside_apps) struct Rig {
@@ -66,10 +66,29 @@ impl Rig {
         self.runtime().events.note(what, &at.0, &at.1, None);
     }
 
+    /// Holds the next reading until the user has done this and something happened in Shop.
+    pub(in crate::outside_apps) fn while_reading(&self, closing: Closing) {
+        let (runtime, shop) = (self.runtime().clone(), self.shop.clone());
+        self.runtime().while_reading(move || {
+            let _ = runtime.store.close(closing);
+            runtime.events.note(What::Finished, &shop.0, &shop.1, None);
+        });
+    }
+
     async fn poll(&self, params: Value) -> Result<Value, (i64, Option<Value>)> {
         let got = poll(self.runtime(), &self.app(), &params).await;
         got.map_err(|wrong| (wrong.code, wrong.data))
     }
+}
+
+pub(in crate::outside_apps) async fn until(what: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if what() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("it didn't happen");
 }
 
 fn finished(cursor: &Value) -> Value {
@@ -173,7 +192,6 @@ async fn only_what_it_reaches_can_be_named() {
 
 #[tokio::test]
 async fn an_app_shut_out_hears_nothing_more() {
-    use super::super::store::Closing;
     let rig = rig();
     let begun = rig.poll(finished(&Value::Null)).await.unwrap()["cursor"].clone();
     let app = rig.app();
@@ -181,6 +199,89 @@ async fn an_app_shut_out_hears_nothing_more() {
     let _ = rig.runtime().store.close(Closing::SignOut("app-1".into()));
     let got = poll(rig.runtime(), &app, &finished(&begun)).await;
     assert_eq!(got.unwrap_err().code, -32024);
+}
+
+fn app_off() -> Closing {
+    Closing::AppOff("app-1".into())
+}
+
+fn no_projects() -> Closing {
+    Closing::OnlyProjects("app-1".into(), Vec::new())
+}
+
+#[tokio::test]
+async fn a_poll_tells_nothing_the_user_took_away_while_it_read() {
+    let rig = rig();
+    let begun = rig.poll(finished(&Value::Null)).await.unwrap()["cursor"].clone();
+    rig.while_reading(no_projects());
+    let got = rig.poll(finished(&begun)).await.unwrap();
+    assert!(rig.runtime().has_read());
+    assert_eq!(
+        (&got["events"], &got["hasMore"], &got["truncated"]),
+        (&json!([]), &json!(false), &json!(false))
+    );
+    rig.while_reading(app_off());
+    let got = rig.poll(finished(&begun)).await;
+    assert_eq!(
+        got.unwrap_err(),
+        (-32024, Some(json!({ "reason": NOT_ANY_MORE })))
+    );
+}
+
+async fn opened(rig: &Rig, params: &Value) -> axum::body::BodyDataStream {
+    let opened = stream(rig.runtime(), &rig.app(), &json!(9), params).await;
+    let mut read = (opened.map_err(|wrong| wrong.code).unwrap())
+        .into_body()
+        .into_data_stream();
+    let active = next(&mut read).await.unwrap();
+    assert_eq!(active["method"], "notifications/events/active");
+    read
+}
+
+/// The app in both projects, and where it stands.
+async fn in_both(rig: &Rig) -> Value {
+    let both = vec![rig.shop.0.clone(), rig.diary.0.clone()];
+    let more = rig.runtime().store.change(|apps| {
+        apps.app_mut("app-1").unwrap().projects = Projects::Only(both);
+    });
+    assert_eq!(more, Ok(()));
+    rig.poll(finished(&Value::Null)).await.unwrap()["cursor"].clone()
+}
+
+fn without_shop(rig: &Rig) -> Closing {
+    Closing::OnlyProjects("app-1".into(), vec![rig.diary.0.clone()])
+}
+
+#[tokio::test]
+async fn a_stream_tells_nothing_the_user_took_away_while_it_read() {
+    let rig = rig();
+    let begun = in_both(&rig).await;
+    let mut read = opened(&rig, &finished(&begun)).await;
+    rig.while_reading(without_shop(&rig));
+    rig.runtime().events.wake();
+    until(|| rig.runtime().has_read()).await;
+    rig.happens(What::Finished, &rig.diary);
+    let event = next(&mut read).await.unwrap();
+    assert_eq!(event["params"]["data"]["title"], "Diary chat");
+
+    rig.while_reading(app_off());
+    rig.runtime().events.wake();
+    let ended = next(&mut read).await.unwrap();
+    assert_eq!(ended["method"], "notifications/events/terminated");
+}
+
+#[tokio::test]
+async fn an_event_that_waits_in_a_stream_goes_with_its_project() {
+    let rig = rig();
+    let begun = in_both(&rig).await;
+    rig.happens(What::Finished, &rig.shop);
+    rig.happens(What::Finished, &rig.diary);
+    let mut read = opened(&rig, &finished(&begun)).await;
+    // Both events wait for an app that doesn't read on.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let _ = rig.runtime().store.close(without_shop(&rig));
+    let event = next(&mut read).await.unwrap();
+    assert_eq!(event["params"]["data"]["title"], "Diary chat");
 }
 
 /// The next message of a stream.
@@ -194,7 +295,6 @@ async fn next(read: &mut axum::body::BodyDataStream) -> Option<Value> {
 
 #[tokio::test]
 async fn a_stream_brings_events_and_ends_with_the_app() {
-    use super::super::store::Closing;
     let rig = rig();
     let params = json!({ "name": "chat.needs_user", "heartbeatMs": 1 });
     let (app, id) = (rig.app(), json!(9));

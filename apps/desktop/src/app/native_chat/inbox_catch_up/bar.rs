@@ -1,7 +1,7 @@
-//! The bar under every card: five seats that never move (gx-chat-core inbox_catch_up/seats.rs), and
+//! The bar under every card: four seats that never move (gx-chat-core inbox_catch_up/seats.rs), and
 //! right above it what a card has beside them.
 
-use super::seats::{SEATS_GAP, seat_sizes};
+use super::seats::{SEATS_GAP, WORDS_FROM, seat_sizes};
 use super::*;
 
 pub(super) const BAR_HEIGHT: f32 = 60.0;
@@ -23,7 +23,11 @@ struct Seat {
     key: String,
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
+    /// A picture in the word's place.
+    only: Option<&'static str>,
     main: bool,
+    /// Several words, which take the seat's whole room.
+    words: bool,
     /// The card has nothing for it.
     dimmed: bool,
 }
@@ -43,7 +47,8 @@ impl Seat {
         } else {
             p.neutral_button_fills()
         };
-        let edge = if self.roomy { 6.0 } else { 3.0 };
+        let edge = if self.roomy && !self.words { 6.0 } else { 3.0 };
+        let small = !self.roomy || (self.words && self.width < WORDS_FROM);
         let button = div()
             .id(self.id)
             .role(gpui::Role::Button)
@@ -60,9 +65,15 @@ impl Seat {
             .border_1()
             .text_color(p.foreground)
             .chat_filled(fills, !self.dimmed)
-            .when(!self.roomy, |seat| seat.text_size(px(12.5 * s)))
+            .when(small, |seat| seat.text_size(px(12.5 * s)))
             .children(self.icon.filter(|_| self.roomy).map(picture))
-            .child(div().min_w_0().truncate().child(self.label))
+            .child(match self.only {
+                Some(path) => picture(path)
+                    .size(px(16.0 * s))
+                    .text_color(p.foreground)
+                    .into_any_element(),
+                None => (div().min_w_0().truncate().child(self.label)).into_any_element(),
+            })
             .children(self.icon_after.filter(|_| self.roomy).map(picture))
             .when(self.roomy && !self.key.is_empty(), |seat| {
                 seat.child(key_cap(&self.key, p))
@@ -203,16 +214,15 @@ impl NativeChatView {
         };
         let mut bar: Vec<Option<AnyElement>> = Vec::new();
         let later = &seats["later"];
-        bar.push(later.is_object().then(|| {
+        let left = later.is_object().then(|| {
             let seat = Seat {
                 key: bound_key("catchUpLater"),
-                icon: (text(later, "label") == "Later").then_some("titlebar/clock.svg"),
                 ..plain("inbox-catch-up-later", later)
             };
             runs(seat, &later["command"], cx).into_any_element()
-        }));
+        });
         let snooze = &seats["snooze"];
-        bar.push(snooze.is_object().then(|| {
+        let snooze = snooze.is_object().then(|| {
             let has = snooze["lengths"].is_array();
             let key = key.to_string();
             let button = Seat {
@@ -229,7 +239,8 @@ impl NativeChatView {
                 }))
             });
             button.into_any_element()
-        }));
+        });
+        bar.push(left.or(snooze));
         let reply = &seats["reply"];
         bar.push(reply.is_object().then(|| {
             let seat = Seat {
@@ -271,7 +282,11 @@ impl NativeChatView {
             let command = next["command"].clone();
             let seat = Seat {
                 width: sizes.last,
+                only: next["icon"]
+                    .is_string()
+                    .then_some("titlebar/arrow-right.svg"),
                 key: match ends {
+                    _ if next["icon"].is_string() => String::new(),
                     // Enter goes on to what finished instead, while that is offered.
                     true if value["end"]["next"].is_object() => String::new(),
                     true => "\u{21b5}".to_string(),
@@ -334,6 +349,8 @@ impl NativeChatView {
             let label = text(length, "label");
             let tip = if custom {
                 "Pick when it comes back".to_string()
+            } else if length["skip"] == true {
+                text(length, "hint")
             } else if length["indefinite"] == true {
                 "It stays in Snoozed until you bring it back".to_string()
             } else {
@@ -384,7 +401,9 @@ impl NativeChatView {
         let reply = row["reply"].clone();
         let answer = Self::reply_answer(&reply, &text(row, "replied"), false);
         let picked = reply.is_object() && answer["picked"] == true;
-        let in_chat = self.snapshot["inboxReplyInChat"] == true;
+        let in_chat = self.replies_in_chat(&reply);
+        // Add to Chat takes the seat's whole room: its word stands alone.
+        let word_only = reply["toChat"] == true && !picked;
         let close = self.inbox_catch_up()["close"].clone();
         let hint = if picked {
             format!("Replied: {}", text(&answer, "label"))
@@ -394,12 +413,17 @@ impl NativeChatView {
             "Write a reply and send it".to_string()
         };
         Seat {
-            icon_after: Some(if picked {
+            icon_after: (!word_only).then_some(if picked {
                 "titlebar/check.svg"
             } else {
                 "titlebar/arrow-back-up.svg"
             }),
+            label: match word_only {
+                true => ghostex_i18n::tr(&seat.label).to_string(),
+                false => seat.label.clone(),
+            },
             dimmed: !reply.is_object(),
+            words: word_only,
             hint,
             ..seat
         }
@@ -414,7 +438,7 @@ impl NativeChatView {
                         "question": reply.clone(),
                         "at": [f32::from(at.x), f32::from(at.y)],
                     });
-                    if this.snapshot["inboxReplyInChat"] == true {
+                    if in_chat {
                         this.invoke(close.clone(), cx);
                     }
                     this.open_row_reply(&command, window, cx);

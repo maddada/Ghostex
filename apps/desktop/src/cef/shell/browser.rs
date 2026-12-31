@@ -361,13 +361,16 @@ impl CefBrowser {
             page_metadata_handler.clone(),
             profile == crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID,
         );
-        // Browser pages only: other surfaces keep Alloy's cancel-every-download default.
-        let download_handler = page_metadata_handler
-            .as_ref()
-            .map(|_| GhostexGpuiDownloadHandler::new());
         let sandboxed_extension = extension_bridge_surface
             .as_ref()
             .is_some_and(|surface| surface.sandbox_allowed_hosts.is_some());
+        // A Browser pane shows the web, where a site may start a download a moment after the press.
+        // The Live page window reports its page too, but is not one.
+        let browser_pane = page_metadata_handler.is_some()
+            && profile != crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID;
+        // An extension in its locked box saves nothing: without a handler Alloy cancels each download.
+        let download_handler =
+            (!sandboxed_extension).then(|| GhostexGpuiDownloadHandler::new(browser_pane));
         let app_initiated_close = StdRc::new(Cell::new(false));
         let page_sound = page_metadata_handler
             .clone()
@@ -583,6 +586,7 @@ impl CefBrowser {
             if mobile_user_agent.is_some() {
                 apply_browser_mobile_user_agent(&browser, mobile_user_agent);
             }
+            note_app_load(&browser, &requested_url);
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&CefString::from(requested_url.as_str())));
             }
@@ -1209,6 +1213,7 @@ impl CefBrowser {
 
     pub fn load_url(&self, url: &str) {
         let browser = self.browser.borrow();
+        note_app_load(&browser, url);
         if let Some(frame) = browser.main_frame() {
             frame.load_url(Some(&cef::CefString::from(url)));
         }
@@ -1445,124 +1450,176 @@ impl CefBrowser {
     }
 }
 
-impl CefBrowser {
-    /// `drop` for a windowless page: it has no view to release first, so close_browser(1) runs
-    /// DoClose, which lets it close at once (`GhostexGpuiLifeSpanHandler::do_close`).
-    fn drop_windowless(&mut self) {
-        if let Some(view_key) = self.view_key() {
+fn finish_browser_close(
+    browser: cef::Browser,
+    client: Option<cef::Client>,
+    request_context: cef::RequestContext,
+    windowless: bool,
+    view_key: Option<*mut c_void>,
+    #[cfg(target_os = "macos")] retained_native_view: *mut c_void,
+) {
+    if windowless {
+        if let Some(view_key) = view_key {
             unregister_native_view_browser(view_key);
         }
-        self.view.frames().clear();
         // On macOS, defer close_browser(1) until a cross-host blank navigation closes any
         // Chromium web-modal dialog while AlloyWebContentsDialogHelper is still alive (GitHub
         // #1357, `macos_deferred_close.rs`). A windowless page has no view to hold on to.
         #[cfg(target_os = "macos")]
         {
-            begin_macos_deferred_close(
-                self.browser.borrow().clone(),
-                self._client.take(),
-                self._request_context.clone(),
-                std::ptr::null_mut(),
-            );
+            begin_macos_deferred_close(browser, client, request_context, std::ptr::null_mut());
         }
         #[cfg(not(target_os = "macos"))]
-        if let Some(host) = self.browser.borrow().host() {
-            host.close_browser(1);
-            // Queued only: the pump runs the close soon (CDXC:CefRuntime 2026-07-11 in `drop`).
-            platform::schedule_message_pump_work(0);
+        {
+            let _ = (&client, &request_context);
+            if let Some(host) = browser.host() {
+                host.close_browser(1);
+                // Queued only: the pump runs the close soon (CDXC:CefRuntime 2026-07-11 in `drop`).
+                platform::schedule_message_pump_work(0);
+            }
         }
+        return;
+    }
+    // The view this browser holds (macOS), never one read back from CEF now: CEF's handle is
+    // a plain pointer that outlived its view before the browser held one.
+    // On macOS, defer releasing the view and calling close_browser(1) until a cross-host blank
+    // navigation closes any Chromium web-modal dialog while AlloyWebContentsDialogHelper is
+    // still alive (GitHub #1357, `macos_deferred_close.rs`).
+    #[cfg(target_os = "macos")]
+    {
+        if !retained_native_view.is_null() {
+            unregister_native_view_browser(retained_native_view);
+            begin_macos_deferred_close(browser, client, request_context, retained_native_view);
+            return;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(host) = browser.host() {
+        let native_view = platform::native_view_ptr(host.window_handle());
+        unregister_native_view_browser(native_view);
+        platform::release_native_view(native_view);
+        begin_linux_deferred_close(browser, client, request_context, native_view);
+        return;
+    }
+    #[cfg(not(target_os = "linux"))]
+    if let Some(host) = browser.host() {
+        let _ = (&client, &request_context);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let native_view = platform::native_view_ptr(host.window_handle());
+            unregister_native_view_browser(native_view);
+            platform::release_native_view(native_view);
+        }
+        host.close_browser(1);
+        /*
+        CDXC:CefRuntime 2026-07-11:
+        CefBrowser drops happen inside gpui entity updates while the
+        AppCell is borrowed. Pumping cef::do_message_loop_work() inline
+        here ran arbitrary Chromium tasks and CEF handler callbacks
+        synchronously in that borrowed context (a handler touching the
+        app re-borrows the AppCell and panics), could nest CEF's message
+        loop work if the drop itself ran from a scheduled pump step
+        (which CEF forbids, and the ObjC-side re-entrancy guard cannot
+        see direct calls), and added unbounded main-thread latency to
+        the update. Nothing requires the close to complete within drop:
+        close_browser(1) only queues the teardown, so ask the external
+        message pump (the same scheduling entry
+        BrowserProcessHandler::on_schedule_message_pump_work uses) to
+        run soon and let CEF process the close on later runloop turns.
+
+        CDXC:CefRuntime 2026-08-24:
+        release_native_view above destroys the CEF child view/window
+        (removeFromSuperview on macOS, DestroyWindow on Windows), which can complete the whole browser close
+        synchronously before close_browser(1) even runs — in that case CEF
+        skips DoClose and close_browser is a no-op backstop. Callbacks that
+        can fire synchronously in that window (on_before_close) touch only
+        thread-local registries, never the gpui App.
+        On Linux `begin_linux_deferred_close` above tears down Aura's child
+        window first and then lets CEF close `CefWindowX11` before
+        on_before_close removes the embed host.
+        */
+        platform::schedule_message_pump_work(0);
     }
 }
 
 impl Drop for CefBrowser {
     fn drop(&mut self) {
+        let browser_id = self.identifier();
         self.app_initiated_close.set(true);
         self.docked_dev_tools.page_closing();
-        forget_page_keep_awake_probe(self.identifier());
-        forget_page_load_failed(self.identifier());
-        forget_extension_server_gone(self.identifier());
-        forget_claude_cloud_page_probe(self.identifier());
-        forget_first_paint_hold(self.identifier());
-        forget_page_bridge_wait(self.identifier());
-        site_prompts_browser_closed(self.identifier());
+        forget_page_keep_awake_probe(browser_id);
+        forget_page_load_failed(browser_id);
+        forget_extension_server_gone(browser_id);
+        forget_claude_cloud_page_probe(browser_id);
+        forget_first_paint_hold(browser_id);
+        forget_page_bridge_wait(browser_id);
+        site_prompts_browser_closed(browser_id);
         #[cfg(target_os = "macos")]
         if let Some(view) = self.native_view() {
             platform::dispose_sidebar_hover_reveal(view);
         }
-        if self.windowless {
-            self.drop_windowless();
-            return;
+        let windowless = self.windowless;
+        let view_key = windowless.then(|| self.view_key()).flatten();
+        if windowless {
+            self.view.frames().clear();
         }
-        // The view this browser holds (macOS), never one read back from CEF now: CEF's handle is
-        // a plain pointer that outlived its view before the browser held one.
-        // On macOS, defer releasing the view and calling close_browser(1) until a cross-host blank
-        // navigation closes any Chromium web-modal dialog while AlloyWebContentsDialogHelper is
-        // still alive (GitHub #1357, `macos_deferred_close.rs`).
+        let browser = self.browser.borrow().clone();
+        let client = self._client.take();
+        let request_context = self._request_context.clone();
         #[cfg(target_os = "macos")]
-        {
-            let retained = self.retained_native_view.replace(std::ptr::null_mut());
-            if !retained.is_null() {
-                unregister_native_view_browser(retained);
-                begin_macos_deferred_close(
-                    self.browser.borrow().clone(),
-                    self._client.take(),
-                    self._request_context.clone(),
-                    retained,
-                );
-                return;
+        let retained_native_view = self.retained_native_view.replace(std::ptr::null_mut());
+
+        if browser_has_pending_download_dialog(browser_id) {
+            // Hide the closed tab immediately while keeping `WebContents` alive until CEF's
+            // in-flight `ChooseDownloadPath` reaches `on_file_dialog` (download_close_guard.rs).
+            if windowless {
+                if let Some(key) = view_key {
+                    forget_held_download(key);
+                    set_cef_native_view_hidden(key, true);
+                }
+                if let Some(host) = browser.host() {
+                    host.was_hidden(1);
+                }
+            } else {
+                #[cfg(target_os = "macos")]
+                if !retained_native_view.is_null() {
+                    forget_held_download(retained_native_view);
+                    set_cef_native_view_hidden(retained_native_view, true);
+                    platform::set_native_view_visible(retained_native_view, false);
+                }
+                #[cfg(not(target_os = "macos"))]
+                if let Some(host) = browser.host() {
+                    let native_view = platform::native_view_ptr(host.window_handle());
+                    forget_held_download(native_view);
+                    set_cef_native_view_hidden(native_view, true);
+                    platform::set_native_view_visible(native_view, false);
+                }
             }
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(host) = self.browser.borrow().host() {
-            let native_view = platform::native_view_ptr(host.window_handle());
-            unregister_native_view_browser(native_view);
-            platform::release_native_view(native_view);
-            begin_linux_deferred_close(
-                self.browser.borrow().clone(),
-                self._client.take(),
-                self._request_context.clone(),
-                native_view,
+            defer_close_for_pending_download(
+                browser_id,
+                Box::new(move || {
+                    finish_browser_close(
+                        browser,
+                        client,
+                        request_context,
+                        windowless,
+                        view_key,
+                        #[cfg(target_os = "macos")]
+                        retained_native_view,
+                    );
+                }),
             );
             return;
         }
-        #[cfg(not(target_os = "linux"))]
-        if let Some(host) = self.browser.borrow().host() {
-            #[cfg(not(target_os = "macos"))]
-            {
-                let native_view = platform::native_view_ptr(host.window_handle());
-                unregister_native_view_browser(native_view);
-                platform::release_native_view(native_view);
-            }
-            host.close_browser(1);
-            /*
-            CDXC:CefRuntime 2026-07-11:
-            CefBrowser drops happen inside gpui entity updates while the
-            AppCell is borrowed. Pumping cef::do_message_loop_work() inline
-            here ran arbitrary Chromium tasks and CEF handler callbacks
-            synchronously in that borrowed context (a handler touching the
-            app re-borrows the AppCell and panics), could nest CEF's message
-            loop work if the drop itself ran from a scheduled pump step
-            (which CEF forbids, and the ObjC-side re-entrancy guard cannot
-            see direct calls), and added unbounded main-thread latency to
-            the update. Nothing requires the close to complete within drop:
-            close_browser(1) only queues the teardown, so ask the external
-            message pump (the same scheduling entry
-            BrowserProcessHandler::on_schedule_message_pump_work uses) to
-            run soon and let CEF process the close on later runloop turns.
-
-            CDXC:CefRuntime 2026-08-24:
-            release_native_view above destroys the CEF child view/window
-            (removeFromSuperview on macOS, DestroyWindow on Windows), which can complete the whole browser close
-            synchronously before close_browser(1) even runs — in that case CEF
-            skips DoClose and close_browser is a no-op backstop. Callbacks that
-            can fire synchronously in that window (on_before_close) touch only
-            thread-local registries, never the gpui App.
-            On Linux `begin_linux_deferred_close` above tears down Aura's child
-            window first and then lets CEF close `CefWindowX11` before
-            on_before_close removes the embed host.
-            */
-            platform::schedule_message_pump_work(0);
-        }
+        finish_browser_close(
+            browser,
+            client,
+            request_context,
+            windowless,
+            view_key,
+            #[cfg(target_os = "macos")]
+            retained_native_view,
+        );
     }
 }
 

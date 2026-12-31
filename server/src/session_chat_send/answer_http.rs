@@ -230,6 +230,15 @@ fn note_terminal_approval(
     over_approvals::note_typed(&target.project_id, &target.session_id);
 }
 
+/// Refuses another agent for `thread` while its account keeps its chats apart.
+fn may_switch_agent(state: &AppState, thread: &(String, String)) -> Result<(), DomainStateError> {
+    let db = crate::joined_chat::switch::open(state)?;
+    let session = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(&thread.0, &thread.1)?
+        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+    crate::accounts::apart::leaving::refuse(&db, &session)
+}
+
 /*
 CDXC:Coordinators 2026-11-05 DECISION:
 User: answer a thread's approval card from its coordinator's chat, "and u pick whatever i picked here". The coordinator's chat sends the thread's own answer (the one the thread's card would send) for the thread's session, plus `relayedFrom` naming the coordinator and the card. It is applied only while that card is still the thread's (coordinators/relay.rs `begin_relayed_answer`), then through every guard the thread's own card has; an applied one writes the thread's "Approved from <coordinator>" line. Only a person's click sends one: the CLI refuses `relayedFrom` (ghostex_cli/rpc.rs).
@@ -370,6 +379,28 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
         .and_then(|_| body.pointer("/params"))
         .filter(|params| params["kind"] == "switchAgent")
         .map(|params| params["agentId"].as_str().unwrap_or("claude").to_string());
+    // The thread's own computer looks at its account before the wait is stopped: a coordinator can
+    // answer a card without the button, and the card can be from before the account was kept apart.
+    let asks_to_switch = switch_agent.is_some()
+        || peer_relayed && body.pointer("/params/switchesAgent") == Some(&json!(true));
+    if let Some(relayed) = relayed
+        .as_ref()
+        .filter(|relayed| asks_to_switch && relayed.server_id.is_none())
+    {
+        let (worker_state, relayed) = (state.clone(), relayed.clone());
+        let may = tokio::task::spawn_blocking(move || {
+            let may = may_switch_agent(&worker_state, &relayed.thread);
+            if may.is_err() {
+                crate::coordinators::settle_answer(&worker_state, &relayed, false);
+            }
+            may
+        })
+        .await
+        .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
+        if let Err(error) = may {
+            return domain_error_response(endpoint_path, request_id, error);
+        }
+    }
     let rerouted = relayed.as_ref().map(|relayed| {
         let mut body = body.clone();
         if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
@@ -378,6 +409,9 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             if switch_agent.is_some() {
                 params.insert("kind".into(), json!("stopRecovery"));
                 params.remove("agentId");
+                if relayed.server_id.is_some() {
+                    params.insert("switchesAgent".into(), json!(true));
+                }
             }
             relayed.name_clicked_approval(params);
         }
@@ -712,6 +746,7 @@ async fn answer_session_chat_prompt(
                 request.insert("operation".to_string(), json!(kind));
             }
         }
+        crate::accounts::named_by::mark_call(caller, peer_user_click, &mut request);
         let state = state.clone();
         let result = tokio::task::spawn_blocking(move || {
             crate::accounts::endpoint::dispatch(&state, &request)
@@ -1479,6 +1514,7 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_agent_sign_in::ACTION_OPEN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
+                    | crate::accounts::removed_account::ACTION_USE_OWN_LOGIN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT

@@ -338,6 +338,12 @@ pub struct AcpLaunchProfile {
     pub claude_config_dir: Option<String>,
     /// The custom agent whose own saved Command the host runs (acp/custom_command.rs).
     pub custom_agent: Option<String>,
+    /// That agent, or the chat's own launch, is set to Ask for everything; false for one that
+    /// follows this computer's or its project's level.
+    pub custom_agent_asks: bool,
+    /// The chat itself names Ask (its Mode menu, a GBot's own level), told by gxserver with the
+    /// switch to Terminal-based; false for a chat that only follows.
+    pub chat_asks: bool,
 }
 
 /// Build the `ghostex acp-host` launch command with Ghostex's server-generated structured profile.
@@ -558,6 +564,9 @@ fn build_acp_host_launch_command_for_platform(
     {
         parts.push("--custom-agent".to_string());
         parts.push(quote_acp_launch_arg(id, windows));
+        if profile.custom_agent_asks {
+            parts.push("--custom-agent-asks".to_string());
+        }
     }
     parts.join(" ")
 }
@@ -1634,8 +1643,9 @@ pub(crate) fn validated_ghostex_prompt_file(raw: Option<&str>) -> Option<String>
 }
 
 /// The interactive CLI's flags for a Native session's Auto or Auto-edits level, on a switch to
-/// Terminal-based. Ask (and an agent without these modes) keeps the CLI's own default; Full access
-/// is the agent's accept-all flag.
+/// Terminal-based. Ask (and an agent without these modes) keeps the CLI's own default, except for a
+/// Claude chat that names Ask itself (`AcpLaunchProfile::chat_asks`); Full access is the agent's
+/// accept-all flag.
 ///
 /// CDXC:AgentProviders 2026-11-25 WHY:
 /// The mirror of GitHub #746 (`terminal_approval_level` in channel.rs, Terminal -> Native): a Native chat in Auto or Auto-edits switched to Terminal-based restarted its CLI in the agent's default mode and asked before each edit or command. The flags are the ones Terminal-based launches already use for these levels: Auto is Settings > Agents Permission mode "Auto" (`apply_auto_permission_mode` in agents/accept_all.rs: Claude `--permission-mode auto`, Codex `--approve-for-me`), Auto-edits is a GBot chat's "edits" launch (`apply_approval` in gbots/session.rs: Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval on-request`).
@@ -1660,6 +1670,15 @@ fn cli_switch_permission_args(
             "on-request",
         ],
         _ => &[],
+    }
+}
+
+/// [`cli_switch_permission_args`] for a chat that itself names Ask. Claude hears it too, behind
+/// the agent's own command, so a mode named in there doesn't win over the chat's.
+pub(crate) fn chats_ask_args(family: &str) -> &'static [&'static str] {
+    match family {
+        "claude" => &["--permission-mode", "default"],
+        _ => cli_switch_permission_args(family, super::AcpApprovalLevel::Ask),
     }
 }
 
@@ -2019,11 +2038,12 @@ pub fn build_cli_switch_argv_with_options(
             }
         }
     } else {
-        inner_args.extend(
+        let args = if profile.chat_asks && approval_level == super::AcpApprovalLevel::Ask {
+            chats_ask_args(spec.family)
+        } else {
             cli_switch_permission_args(spec.family, approval_level)
-                .iter()
-                .map(|arg| arg.to_string()),
-        );
+        };
+        inner_args.extend(args.iter().map(|arg| arg.to_string()));
     }
 
     let full_gbot_terminal = profile.full_gbot_connectors
@@ -2124,6 +2144,9 @@ pub fn build_cli_switch_argv_with_options(
         .and_then(super::custom_command::command_argv)
     {
         envs.extend(custom_envs);
+        if read_only || !accept_all {
+            super::custom_command::keep_own_mode(spec.family, profile.custom_agent_asks, &mut args);
+        }
         args.extend(inner_args);
         return (envs, program, args);
     }

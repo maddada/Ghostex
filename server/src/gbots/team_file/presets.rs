@@ -3,7 +3,7 @@
 //! `<app data>/gbots/presets.json`. A preset file is a team file with `"kind": "preset"`.
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
-//! New GBot fills its fields from a preset and you change them before you add it, so a preset never adds anything by itself; the GBot's name always comes from the form (or `--name`), so adding from a preset asks for your approval like any add (server/src/server/security_gates.rs). Importing a preset only keeps it for New GBot, and only you and Chief of Staff keep or remove presets.
+//! New GBot fills its fields from a preset and you change them before you add it, so a preset never adds anything by itself; the GBot's name always comes from the form (or `--name`), so adding from a preset is like any add (it asked for your approval until plain approvals, 2026-11-10). Importing a preset only keeps it for New GBot, and only you and Chief of Staff keep or remove presets.
 
 use std::path::PathBuf;
 

@@ -57,6 +57,7 @@ pub(super) fn block_len_hint(policy: &str) -> usize {
         + FIT_STYLE.len()
         + FIT_SCRIPT.len()
         + MEDIA_SCRIPT.len()
+        + include_str!("saves.js").len()
         + policy.len()
         + 4096
 }
@@ -82,6 +83,10 @@ pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
         include_str!("videos/player.css"),
         "</style><script>",
         include_str!("videos/player.js"),
+        "</script><style>",
+        include_str!("saves.css"),
+        "</style><script>",
+        include_str!("saves.js"),
         "</script>"
     ));
     out.push_str(PAGE_API);

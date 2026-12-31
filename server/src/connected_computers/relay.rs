@@ -21,6 +21,7 @@ use crate::{
 
 use super::registry;
 use super::relay_watch::{self, CompletedRelayCall};
+use super::user_acted;
 
 pub(crate) const RELAY_ROUTE_PREFIX: &str = "/api/computers/";
 const RELAY_SEGMENT: &str = "/relay";
@@ -487,6 +488,19 @@ pub(crate) async fn relay(
     if let Some(message) = refused {
         return call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string());
     }
+    // An agent's start asks for no more there than that computer would let it have.
+    if !caller.is_users_own_caller() {
+        let started = forwarded_body(&bytes).ok().and_then(|body| {
+            crate::acp::approval::start_raise_refusal(
+                forwarded,
+                body.get("params")?.as_object()?,
+                || user_acted::agents_start_refusal(&computer.name),
+            )
+        });
+        if let Some(message) = started {
+            return call.refuse(StatusCode::FORBIDDEN, "forbidden", message);
+        }
+    }
     let bypass_cooldown = !super::reachability::is_background_read_route(forwarded)
         || is_explicit_probe_request(forwarded, &bytes);
     if !bypass_cooldown {
@@ -648,6 +662,7 @@ pub(crate) async fn relay(
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
+    let user_acted = caller.is_users_own_caller();
     let user_header = if board {
         Some(super::scope::BOARD_USER_HEADER)
     } else {
@@ -684,7 +699,7 @@ pub(crate) async fn relay(
             if call.tracked {
                 relay_watch::mark_forwarding(&call.request_id, true);
             }
-            let result = send_over_link(&call.server_id, &call.forwarded, bytes);
+            let result = send_over_link(&call.server_id, &call.forwarded, bytes, user_acted);
             if let Ok((status, _, body)) = &result {
                 note_subworker(subworker_opener, call, *status, body);
             }
@@ -759,6 +774,7 @@ pub(crate) async fn relay(
             content_type.as_deref(),
             &call.request_id,
             user_header,
+            Some(user_acted),
             bytes.to_vec(),
             timeout_override,
         );
@@ -1117,6 +1133,11 @@ pub(crate) fn relayed_user_header(
             return Some(crate::coordinators::RELAYED_RENAME_CHIEF_HEADER);
         }
     }
+    if crate::accounts::named_by::makes_chats(forwarded) {
+        return caller
+            .is_users_own_caller()
+            .then_some(crate::accounts::named_by::RELAYED_HEADER);
+    }
     (crate::machine_extensions::takes_relayed_user(forwarded)
         && crate::machine_extensions::may_switch(caller))
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
@@ -1128,6 +1149,7 @@ pub(super) fn send_over_link(
     server_id: &str,
     path: &str,
     body: &[u8],
+    user_acted: bool,
 ) -> anyhow::Result<super::pairs::Reply> {
     let name = || {
         super::find(server_id).map_or_else(
@@ -1137,9 +1159,9 @@ pub(super) fn send_over_link(
     };
     super::older_link::send_or_ask_for_update(path, body, name, |path, body| {
         if super::mesh::usable_link(server_id) {
-            super::mesh::send(server_id, path, body)
+            super::mesh::send(server_id, path, body, user_acted)
         } else {
-            super::pairs::send(server_id, path, body)
+            super::pairs::send(server_id, path, body, user_acted)
         }
     })
 }
@@ -1153,7 +1175,7 @@ pub(crate) fn read_over_link(
 ) -> Option<serde_json::Value> {
     let version = crate::constants::GXSERVER_PROTOCOL_VERSION;
     let body = serde_json::json!({ "params": params, "protocolVersion": version }).to_string();
-    let (status, _, answer) = send_over_link(server_id, path, body.as_bytes()).ok()?;
+    let (status, _, answer) = send_over_link(server_id, path, body.as_bytes(), false).ok()?;
     let mut answer: serde_json::Value = serde_json::from_slice(&answer).ok()?;
     (status == 200).then(|| answer["result"].take())
 }
@@ -1189,6 +1211,7 @@ pub(super) fn forward(
     content_type: Option<&str>,
     request_id: &str,
     user_header: Option<&'static str>,
+    user_acted: Option<bool>,
     body: Vec<u8>,
 ) -> Result<(u16, Option<String>, Vec<u8>), ureq::Error> {
     forward_with_timeout(
@@ -1199,6 +1222,7 @@ pub(super) fn forward(
         content_type,
         request_id,
         user_header,
+        user_acted,
         body,
         None,
     )
@@ -1213,6 +1237,7 @@ fn forward_with_timeout(
     content_type: Option<&str>,
     request_id: &str,
     user_header: Option<&'static str>,
+    user_acted: Option<bool>,
     body: Vec<u8>,
     timeout_override: Option<Duration>,
 ) -> Result<(u16, Option<String>, Vec<u8>), ureq::Error> {
@@ -1242,6 +1267,9 @@ fn forward_with_timeout(
         }
         if let Some(header) = user_header {
             request = request.header(header, "1");
+        }
+        if let Some(acted) = user_acted {
+            request = request.header(user_acted::HEADER, user_acted::header_value(acted));
         }
         // Long polls (`read-session-chat --wait-ms`) wait on the other computer, so the relay
         // leaves the time limit to the CLI that asked.

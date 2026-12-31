@@ -56,7 +56,10 @@ pub(crate) fn handle(
     caller: &Principal,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    let Principal::Peer { server_id, name } = caller else {
+    let Principal::Peer {
+        server_id, name, ..
+    } = caller
+    else {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Only another computer's Ghostex uses this.".to_string(),

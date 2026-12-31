@@ -160,12 +160,18 @@ fn send(
             "queuedPromptId": prompt_id,
         })
     };
-    let told =
-        super::thread::tell_noting(db, repository, &target.key, &message, |db, prompt_id| {
+    let told = super::thread::tell(
+        db,
+        repository,
+        &target.key,
+        &message,
+        true,
+        |db, prompt_id| {
             attempt.map_or(Ok(()), |attempt| {
                 attempt.sent_with(db, &answer(prompt_id, false))
             })
-        })?;
+        },
+    )?;
     if target.thread {
         let line: String = message.chars().take(400).collect();
         crate::coordinators::record_coordinator_digest(

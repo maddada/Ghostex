@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{pairs::Reply, registry, relay, ConnectedComputer};
+use super::{pairs::Reply, registry, relay, user_acted, ConnectedComputer};
 use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
 
 const ANSWER_MAX: u64 = 16 * 1024 * 1024;
@@ -57,6 +57,8 @@ fn direct(
             GXSERVER_PROTOCOL_HEADER,
             GXSERVER_PROTOCOL_VERSION.to_string(),
         )
+        // gxserver's own call: the user didn't act.
+        .header(user_acted::HEADER, user_acted::header_value(false))
         .config()
         .timeout_global(Some(within))
         .build()
@@ -99,7 +101,7 @@ pub(crate) fn own_call(
         if !linked {
             return Err(away());
         }
-        relay::send_over_link(server_id, path, body.as_bytes()).map_err(|_| away())
+        relay::send_over_link(server_id, path, body.as_bytes(), false).map_err(|_| away())
     };
     let is_ours = |computer: &ConnectedComputer| {
         let url = format!("{}{path}", computer.base_url);

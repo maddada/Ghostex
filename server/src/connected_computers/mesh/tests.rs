@@ -96,6 +96,14 @@ fn fixture(switches: [Access; 3]) -> Fixture {
     }
 }
 
+/// This computer, S1, linked to S2, for a test of what a link's call may do here.
+pub(crate) fn linked_to_s2() -> (tempfile::TempDir, Id) {
+    let f = fixture([ON, ON, ON]);
+    let link = f.link(0, 1);
+    *mesh() = Some(f.state);
+    (f._dir, link)
+}
+
 fn identity(n: u8) -> Identity {
     Identity::new(
         format!("S{n}"),
@@ -490,7 +498,7 @@ fn an_older_link_answers_to_the_mesh_as_well() {
     assert!(after.cut_off.is_empty(), "the older link itself stays");
     let paths = f.state.paths.clone();
     *mesh() = Some(f.state);
-    let refused = pairs::send("S2", "/api/listSessions", b"{}");
+    let refused = pairs::send("S2", "/api/listSessions", b"{}", false);
     assert!(refused.map_or(true, |(status, ..)| status == 403));
     let _ = paths;
 }

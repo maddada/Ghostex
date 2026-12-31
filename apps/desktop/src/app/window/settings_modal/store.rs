@@ -2550,6 +2550,7 @@ pub(crate) fn new_settings_store(
     super::page_listing::refresh_pages_in_use(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
+    super::tabs::security::check_log_early(&store, cx);
     store
 }
 

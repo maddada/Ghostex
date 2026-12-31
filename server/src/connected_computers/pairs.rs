@@ -1655,9 +1655,20 @@ struct Call {
     /// The caller reads a reply whose body travels as bytes (link_wire.rs).
     #[serde(default)]
     bytes: bool,
+    /// Whether the user acted there (user_acted.rs), said by the sending gxserver, never by the
+    /// request it carries. An older one says nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_acted: Option<bool>,
 }
 
-pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
+/// What the token of a call that came over a link starts with; it lives for that one call.
+const LINK_TOKEN_PREFIX: &str = "gxpeer_pair_";
+
+pub(super) fn is_link_token(token: &str) -> bool {
+    token.starts_with(LINK_TOKEN_PREFIX)
+}
+
+pub(super) fn send(server: &str, path: &str, body: &[u8], user_acted: bool) -> Result<Reply> {
     ensure!(
         allowed(path),
         "This action isn't available over a computer pair."
@@ -1696,6 +1707,7 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         &me,
         path,
         body,
+        user_acted,
         backup,
         "Agent access is off on the other computer. Open Devices there to change it.",
         "The pair did not answer. Check Approved pairs on both computers and the backup computer.",
@@ -1714,11 +1726,13 @@ pub(super) fn access_off_reply(message: &str) -> Result<Reply> {
 
 /// Sends one call over an approved link, once: direct, or through the hub only when the direct
 /// connection never opened.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn exchange_call(
     pair: Pair,
     me: &Identity,
     path: &str,
     body: &[u8],
+    user_acted: bool,
     backup: bool,
     access_off: &str,
     no_answer: &'static str,
@@ -1733,6 +1747,7 @@ pub(super) fn exchange_call(
         path: path.to_owned(),
         body: body.to_vec(),
         bytes: true,
+        user_acted: Some(user_acted),
     })?;
     // Validate size locally before opening TLS or classifying failures as peer unreachability.
     ensure!(
@@ -1827,7 +1842,7 @@ fn tickets() -> &'static Mutex<BTreeMap<String, Ticket>> {
 }
 
 pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
-    if !token.starts_with("gxpeer_pair_") {
+    if !is_link_token(token) {
         return None;
     }
     let map = tickets().lock().unwrap();
@@ -2013,7 +2028,10 @@ impl Handler for Incoming {
             return super::link_wire::write(&reply, call.bytes, &super::this_computer_name());
         }
         let port = super::peer_listener::peer_listener_port().context("No peer listener")?;
-        let token = format!("gxpeer_pair_{}", hex::encode(rand::random::<[u8; 32]>()));
+        let token = format!(
+            "{LINK_TOKEN_PREFIX}{}",
+            hex::encode(rand::random::<[u8; 32]>())
+        );
         tickets().lock().unwrap().insert(
             token.clone(),
             Ticket {
@@ -2035,12 +2053,39 @@ impl Handler for Incoming {
             None,
             &hex::encode(rand::random::<[u8; 16]>()),
             None,
+            call.user_acted,
             call.body,
         );
         tickets().lock().unwrap().remove(&token);
         let reply = super::link_reply::for_the_other_computer(&call.path, result?)?;
         super::link_wire::write(&reply, call.bytes, &super::this_computer_name())
     }
+}
+
+/// What this computer answers `sender`'s call over the link `id`, taken as the link hands it over.
+/// `said`: what `sender`'s gxserver says about who acted; `None` as an older one, which says nothing.
+#[cfg(test)]
+pub(crate) fn take_call_for_tests(
+    id: Id,
+    sender: &str,
+    path: &str,
+    params: &Value,
+    said: Option<bool>,
+) -> (u16, Value) {
+    let mut call = serde_json::json!({
+        "id": id,
+        "path": path,
+        "body": serde_json::json!({ "params": params }).to_string().into_bytes(),
+        "bytes": true,
+    });
+    if let Some(said) = said {
+        call["user_acted"] = said.into();
+    }
+    let reply = Incoming
+        .handle(&id, sender, serde_json::to_vec(&call).unwrap())
+        .unwrap();
+    let (status, _, body) = super::link_wire::read(&reply).unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
 }
 
 #[cfg(test)]
@@ -2325,6 +2370,7 @@ mod tests {
             Principal::Peer {
                 server_id: "S1".into(),
                 name: "Owner".into(),
+                user_acted: None,
             },
         ] {
             let temp = tempfile::tempdir().unwrap();

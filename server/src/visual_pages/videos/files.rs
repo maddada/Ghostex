@@ -177,6 +177,7 @@ pub(crate) async fn serve_video(
     headers: HeaderMap,
     head: bool,
     active: Arc<dyn Fn() -> bool + Send + Sync>,
+    download: Option<String>,
 ) -> RoutedResponse {
     let opened = tokio::task::spawn_blocking(move || {
         let file = resolve(&path)?;
@@ -288,6 +289,9 @@ pub(crate) async fn serve_video(
             header::ACCESS_CONTROL_ALLOW_ORIGIN,
             HeaderValue::from_static("*"),
         );
+    }
+    if let Some(name) = download {
+        super::super::saves::as_download(&mut answer.response, &name);
     }
     answer
 }

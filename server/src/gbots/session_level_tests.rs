@@ -2,6 +2,7 @@
 use super::*;
 use crate::security::{Principal, SessionRole};
 use crate::server::tests::helpers::test_app_state;
+use ghostex_settings_catalog::permission_level::PermissionLevel;
 use std::sync::Arc;
 
 struct Home {
@@ -40,7 +41,8 @@ impl Home {
     }
 
     fn call(&self, caller: &Principal, params: Value) -> Result<Value, String> {
-        super::super::endpoint::run(&self.state, caller, params.as_object().unwrap())
+        let asker = super::super::endpoint::Asker::of(caller, &self.state.security);
+        super::super::endpoint::run(&self.state, caller, asker, params.as_object().unwrap())
             .map_err(|error| error.message)
     }
 
@@ -91,6 +93,61 @@ impl Home {
             .and_then(|rest| rest.split(' ').next())
             .unwrap_or("ask")
             .to_string()
+    }
+
+    /// Saves the agents of Settings > Agents.
+    fn agents(&self, agents: Value) {
+        self.db
+            .execute(
+                "UPDATE projects SET customAgentsJson = ?1",
+                [agents.to_string()],
+            )
+            .unwrap();
+    }
+
+    /// The level a GBot that follows is said to get, and whose it is.
+    fn shown(&self, bot: &Bot) -> (PermissionLevel, String) {
+        let answer = self
+            .call(&owner(), json!({ "op": "show", "bot": bot.bot_id }))
+            .unwrap();
+        let text = |key: &str| answer["bot"][key].as_str().unwrap().to_string();
+        (
+            PermissionLevel::parse(&text("followedLevel")).unwrap(),
+            text("followedFrom"),
+        )
+    }
+
+    /// What the row of the GBot's agent names for the page's list, if its agent has a level.
+    fn listed(&self, bot: &Bot, key: &str) -> Option<PermissionLevel> {
+        let rows = bot_agent_rows(&self.repository()).unwrap();
+        let row = rows.iter().find(|row| row["agentId"] == *bot.agent_id)?;
+        PermissionLevel::parse(row[key].as_str()?)
+    }
+
+    /// The most a new chat may do, Native or Terminal.
+    fn new_chat(&self, bot: &Bot) -> PermissionLevel {
+        let opening = &openings()[0];
+        let native = match self.native(bot, opening).as_str() {
+            "ask" => PermissionLevel::AskEverything,
+            "full-access" => PermissionLevel::SkipPermissions,
+            _ => PermissionLevel::AskRisky,
+        };
+        let created = self.start(bot, opening, false);
+        let command = created["launchSettings"]["agentLaunchPlan"]["command"]
+            .as_str()
+            .unwrap();
+        let runs_with = |switches: &[&str]| switches.iter().any(|it| command.contains(it));
+        let asks = !crate::agents::command_skips_asking(command) && !command.contains("never");
+        let terminal = if asks {
+            PermissionLevel::AskEverything
+        } else if runs_with(&["--permission-mode auto", "--approve-for-me"])
+            && !runs_with(&["--yolo", "--dangerously-"])
+        {
+            PermissionLevel::AskRisky
+        } else {
+            PermissionLevel::SkipPermissions
+        };
+        native.max(terminal)
     }
 
     /// Whether a Terminal chat runs without asking.
@@ -196,6 +253,113 @@ fn a_gbot_follows_its_projects_own_level() {
     // Older apps read one of the four words.
     assert_eq!(shown["bot"]["approval"], "ask");
     assert_eq!(shown["bot"]["followsLevel"], true);
+}
+
+#[test]
+fn the_level_shown_is_never_stricter_than_a_new_chats() {
+    let home = Home::new(level("ask-risky"));
+    let bots = [
+        ("claude", home.add("Nova", "claude")),
+        ("codex", home.add("Ledger", "codex")),
+    ];
+    let modes = [None, Some("disabled"), Some("auto"), Some("enabled")];
+    for (family, bot) in &bots {
+        let commands = [
+            family.to_string(),
+            crate::agents::apply_accept_all_spec(family, family, true, None, false),
+        ];
+        for computer in ["ask-everything", "ask-risky"] {
+            for project in [None, Some("ask-everything")] {
+                let mut settings = level(computer);
+                if let Some(project) = project {
+                    settings["agentPermissionLevelProjects"] =
+                        json!({ bot.project_id.clone(): project });
+                }
+                home.settings(settings);
+                for (command, mode) in commands
+                    .iter()
+                    .flat_map(|command| modes.iter().map(move |mode| (command, mode)))
+                {
+                    home.agents(json!([{
+                        "agentId": family,
+                        "name": family,
+                        "command": command,
+                        "acceptAllMode": mode,
+                    }]));
+                    let (shown, from) = home.shown(bot);
+                    let gets = home.new_chat(bot);
+                    // The page lists the agent with the same level, and only with one of its own.
+                    let own = (from == "agent").then_some(shown);
+                    assert_eq!(
+                        home.listed(bot, "permissionLevel"),
+                        own,
+                        "{command}, {mode:?}"
+                    );
+                    assert!(
+                        shown >= gets,
+                        "{command}, {mode:?}, {project:?} on {computer}: shown {shown:?} ({from}), gets {gets:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_agent_that_skips_asking_is_named_over_the_projects_level() {
+    use PermissionLevel::{AskEverything, AskRisky, SkipPermissions};
+    let home = Home::new(level("ask-risky"));
+    let bot = home.add("Nova", "codex");
+    let shown = |command: &str, mode: &str| {
+        home.agents(json!([
+            { "agentId": "codex", "name": "Codex", "command": command, "acceptAllMode": mode }
+        ]));
+        home.shown(&bot)
+    };
+    let from = |level: PermissionLevel, from: &str| (level, from.to_string());
+    assert_eq!(shown("codex", "inherit"), from(AskRisky, "computer"));
+    let mut settings = level("ask-risky");
+    settings["agentPermissionLevelProjects"] = json!({ bot.project_id.clone(): "ask-everything" });
+    home.settings(settings);
+    assert_eq!(shown("codex", "inherit"), from(AskEverything, "project"));
+    assert_eq!(
+        shown("codex --yolo", "inherit"),
+        from(SkipPermissions, "agent")
+    );
+    // The agent's own mode comes before its command.
+    assert_eq!(
+        shown("codex --yolo", "disabled"),
+        from(AskEverything, "agent")
+    );
+}
+
+#[test]
+fn antigravitys_own_auto_mode_counts_over_a_stricter_computer() {
+    use PermissionLevel::{AskEverything, AskRisky, SkipPermissions};
+    let home = Home::new(level("ask-everything"));
+    let bot = home.add("Nova", "antigravity");
+    let shown = |command: &str, mode: &str| {
+        home.agents(json!([{
+            "agentId": "antigravity", "name": "Antigravity", "command": command,
+            "icon": "antigravity-cli", "acceptAllMode": mode,
+        }]));
+        home.shown(&bot)
+    };
+    let from = |level: PermissionLevel, from: &str| (level, from.to_string());
+    assert_eq!(shown("agy", "inherit"), from(AskEverything, "computer"));
+    assert_eq!(shown("agy --mode auto", "inherit"), from(AskRisky, "agent"));
+    // An agent's command check still waits for the user.
+    assert_eq!(
+        super::super::level::followed_now(&home.db, &home.repository(), &bot).unwrap(),
+        AskEverything
+    );
+    home.settings(level("skip-permissions"));
+    assert_eq!(
+        shown("agy --mode auto", "inherit"),
+        from(SkipPermissions, "computer")
+    );
+    assert_eq!(home.listed(&bot, "permissionLevel"), None);
+    assert_eq!(home.listed(&bot, "leastPermissionLevel"), Some(AskRisky));
 }
 
 #[test]
