@@ -73,6 +73,13 @@ impl PagePane {
         matches!(self.shows, Shows::Nothing | Shows::Starting)
     }
 
+    /// As it was last drawn, its page had not drawn anything.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn was_blank(&self, cx: &App) -> bool {
+        let page = self.page();
+        page.is_some_and(|page| page.read(cx).lacks_its_picture())
+    }
+
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         let page = self.page()?;
         Some(page.read(cx).focus_handle.clone())

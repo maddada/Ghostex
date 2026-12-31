@@ -363,14 +363,14 @@ fn is_worth_drawing(body: &Body, cx: &App) -> bool {
 fn was_blank(body: &Body, cx: &App) -> bool {
     match body {
         Body::Terminal(pane) => pane.read(cx).was_blank(cx),
-        body => had_no_page(body, cx),
+        Body::Page(pane) => pane.read(cx).was_blank(cx),
+        Body::View(pane) => pane.read(cx).was_blank(cx),
+        Body::Chat(_) | Body::Failed(_) => false,
     }
 }
 
-/// Its web page runs, and has not drawn yet.
 fn had_no_page(body: &Body, cx: &App) -> bool {
-    let page = body.page(cx);
-    page.is_some_and(|page| page.read(cx).lacks_its_picture())
+    !matches!(body, Body::Terminal(_)) && was_blank(body, cx)
 }
 
 /// Its chat asks for a secret, which is not for the disk however well its field hides it.
@@ -785,6 +785,11 @@ impl Pictures {
         let (id, size) = (look.id, look.place.size);
         if let Some(picture) = self.kept.get(&id) {
             if picture.failed() {
+                return false;
+            }
+            // Its page says so when it draws. Until then another try would show no more.
+            let tried = !picture.stale && same_size(picture.size, size);
+            if tried && had_no_page(look.body, cx) {
                 return false;
             }
             if picture.trouble.borrow().tries > 0 {
