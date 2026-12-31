@@ -230,15 +230,19 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
             .cursor_pointer()
+            .child(super::space_tabs::tab_fill(
+                dot_group.clone(),
+                super::usage::usage_card_fills(appearance.light).hover,
+                false,
+                scale,
+            ))
             .when(selected, |tile| {
                 tile.child(super::space_tabs::chosen_line(
                     super::space_tabs::plain_line_ink(),
                     scale,
                 ))
             })
-            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
             .child(
                 super::space_tabs::tab_face(
                     div()
@@ -423,9 +427,13 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
             .cursor_pointer()
-            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
+            .child(super::space_tabs::tab_fill(
+                dot_group,
+                super::usage::usage_card_fills(appearance.light).hover,
+                false,
+                scale,
+            ))
             .child(
                 super::space_tabs::tab_face(
                     self.native_machine_icon(picked, systems, appearance, 15.0 * scale),
