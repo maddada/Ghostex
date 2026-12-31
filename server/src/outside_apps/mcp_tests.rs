@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 
+use super::super::reach::Reach;
 use super::super::store::{Level, Projects, Store};
 use super::*;
 use crate::domain::DomainRepository;
@@ -263,6 +264,34 @@ async fn an_app_sees_its_own_projects_only() {
     give(Projects::All);
     let all = rig.call("list_projects", json!({})).await.unwrap();
     assert_eq!(all["projects"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_deleted_chat_is_not_found_until_its_undo() {
+    let mut rig = rig(Level::Look, Projects::All);
+    let [shop, _] = rig.with_chats();
+    let paths = &rig.state.as_ref().unwrap().paths;
+    let db = crate::storage::open_gxserver_database(paths).unwrap();
+    let app = rig.app();
+    let reference = format!("{}:{}", shop.0, shop.1);
+    let found = || {
+        let reach = Reach::of(rig.state.as_ref().unwrap(), &app).unwrap();
+        reach.chat(&reference).is_ok()
+    };
+    assert!(found());
+    crate::session_delete::mark(&db, &shop, crate::security::now_ms() as i64).unwrap();
+    assert!(!found());
+    let refused = rig.call("read_chat", json!({ "chat": reference })).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "No such chat. Use an id from list_chats."
+    );
+    let chats = rig.call("list_chats", json!({})).await.unwrap();
+    assert_eq!(chats["chats"].as_array().unwrap().len(), 1, "{chats}");
+    crate::session_delete::unmark(&db, &shop).unwrap();
+    assert!(found());
+    let chats = rig.call("list_chats", json!({})).await.unwrap();
+    assert_eq!(chats["chats"].as_array().unwrap().len(), 2, "{chats}");
 }
 
 #[tokio::test]

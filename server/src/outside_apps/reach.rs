@@ -84,8 +84,8 @@ impl<'a> Reach<'a> {
         name_of(self.project(id)?)
     }
 
-    /// Whether a chat (its row) is one the app may see: in a project it reaches, and neither
-    /// Ghostex AI nor a GBot, wherever those run.
+    /// Whether a chat (its row) is one the app may see: in a project it reaches, not deleted (its
+    /// Undo may still run), and neither Ghostex AI nor a GBot, wherever those run.
     pub(super) fn sees(&self, chat: &Value) -> bool {
         let key = (
             text(chat, "projectId").to_string(),
@@ -95,6 +95,7 @@ impl<'a> Reach<'a> {
             && self.project(&key.0).is_some()
             && !crate::agents::is_gbot_chat(chat["runtimeSettings"].as_object())
             && !crate::chief::is_ghostex_ai_chat(&self.db, &key)
+            && !crate::session_delete::is_deleted_session(chat)
     }
 
     /// The row of the chat `project:chat`, open or closed.
