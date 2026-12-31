@@ -371,6 +371,23 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// A suggestion's Add to Chat: `pill` goes into the box of its chat, which opens. Nothing is sent,
+    /// and the suggestion keeps waiting here.
+    pub(crate) fn inbox_run_add_to_chat(
+        &mut self,
+        on: &InboxStepId,
+        pill: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session = self
+            .inbox_run()
+            .and_then(|run| run.session(run.entry(&on.0)?));
+        if let Some(session) = session {
+            self.add_to_native_panel_coordinator_draft(&session, pill, cx);
+            self.open_inbox_chat(&session, None, cx);
+        }
+    }
+
     /// Seen, for a finished item.
     pub(crate) fn inbox_run_read(
         &mut self,

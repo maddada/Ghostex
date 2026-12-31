@@ -2767,6 +2767,38 @@ fn queue_prompts(host: &TestHost) -> Vec<Value> {
 
 /// Every button of a queued suggestion works before gxserver has said a word, and each suggestion is
 /// a row of its own (the user, 2026-12-29).
+/// The user's names for a suggestion's two (2026-12-31): Add to Chat brings what goes into the chat
+/// box, Reply writes in place.
+#[test]
+fn a_suggestion_has_add_to_chat_and_reply() {
+    let mut host = TestHost::new("far");
+    let mut one = suggestion("S1", "One");
+    one["title"] = json!("Bug: The [shop] sign is wrong");
+    one["suggestionType"] = json!("bug");
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1, "queue": [], "queueVersion": 1,
+            "needsYou": {
+                "items": [], "queuesSuggestions": true, "queueComments": true,
+                "statuses": [one],
+            },
+        }),
+    );
+    let dock = host.work_dock();
+    let own = &dock["statuses"]["rows"][0]["suggestion"];
+    assert_eq!(own["reply"]["label"], "Add to Chat");
+    assert_eq!(own["reply"]["toChat"], true);
+    let pill = own["reply"]["pill"].as_str().unwrap();
+    assert_eq!(pill, "[The shop sign is wrong](regarding:S1) ");
+    let spans = ghostex_gx_chat_core::questions::answer_pills::pill_spans(pill);
+    assert_eq!(spans[0].pill.tags, ["S1"]);
+    assert!(!spans[0].pill.settles);
+    assert_eq!(own["comment"]["label"], "Reply");
+    assert_eq!(own["comment"]["toChat"], Value::Null);
+}
+
 #[test]
 fn a_queued_suggestion_has_working_buttons_before_gxserver_answers() {
     let mut host = host_with_suggestions();

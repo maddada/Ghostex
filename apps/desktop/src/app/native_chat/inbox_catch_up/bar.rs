@@ -384,7 +384,9 @@ impl NativeChatView {
         let reply = row["reply"].clone();
         let answer = Self::reply_answer(&reply, &text(row, "replied"), false);
         let picked = reply.is_object() && answer["picked"] == true;
-        let in_chat = self.snapshot["inboxReplyInChat"] == true;
+        let in_chat = self.replies_in_chat(&reply);
+        // Add to Chat takes the seat's whole room: its word stands alone.
+        let word_only = reply["toChat"] == true && !picked;
         let close = self.inbox_catch_up()["close"].clone();
         let hint = if picked {
             format!("Replied: {}", text(&answer, "label"))
@@ -394,11 +396,15 @@ impl NativeChatView {
             "Write a reply and send it".to_string()
         };
         Seat {
-            icon_after: Some(if picked {
+            icon_after: (!word_only).then_some(if picked {
                 "titlebar/check.svg"
             } else {
                 "titlebar/arrow-back-up.svg"
             }),
+            label: match word_only {
+                true => ghostex_i18n::tr(&seat.label).to_string(),
+                false => seat.label.clone(),
+            },
             dimmed: !reply.is_object(),
             hint,
             ..seat
@@ -414,7 +420,7 @@ impl NativeChatView {
                         "question": reply.clone(),
                         "at": [f32::from(at.x), f32::from(at.y)],
                     });
-                    if this.snapshot["inboxReplyInChat"] == true {
+                    if in_chat {
                         this.invoke(close.clone(), cx);
                     }
                     this.open_row_reply(&command, window, cx);

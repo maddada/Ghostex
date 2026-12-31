@@ -341,8 +341,11 @@ impl NativeChatView {
                 } else {
                     None
                 };
-                let show_draft_dot =
-                    reply.is_object() && !picked && !locked && self.has_reply_draft();
+                let show_draft_dot = reply.is_object()
+                    && reply["toChat"] != true
+                    && !picked
+                    && !locked
+                    && self.has_reply_draft();
                 let stays_open = answer["staysOpen"] == true;
                 let in_box = in_box == Some(index as u64);
                 self.dock_tone_button(
@@ -645,7 +648,11 @@ impl NativeChatView {
     pub(super) fn reply_answer(reply: &Value, replied: &str, locked: bool) -> Value {
         // The words it sent, cut short so the button stays a button.
         let label = match replied.chars().count() {
-            0 => "Reply".to_string(),
+            // A suggestion's says Add to Chat.
+            0 => match text(reply, "label").as_str() {
+                "" => "Reply".to_string(),
+                own => ghostex_i18n::tr(own).to_string(),
+            },
             count if count > 32 => format!(
                 "{}…",
                 replied.chars().take(31).collect::<String>().trim_end()

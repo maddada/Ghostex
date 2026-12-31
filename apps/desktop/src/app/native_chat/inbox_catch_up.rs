@@ -413,7 +413,7 @@ impl NativeChatView {
                 if !Self::row_reply_key_open(&row) {
                     return true;
                 }
-                if self.snapshot["inboxReplyInChat"] == true && row["reply"]["sendOnly"] != true {
+                if self.replies_in_chat(&row["reply"]) && row["reply"]["sendOnly"] != true {
                     self.invoke(value["close"].clone(), cx);
                 }
                 return self.reply_to_row_from_key(&row, window, cx);
