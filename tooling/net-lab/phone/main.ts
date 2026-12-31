@@ -185,6 +185,30 @@ const commands: Record<string, (args: any) => unknown> = {
     const machine = app.useMachinesStore.getState().machines[0];
     app.useTerminalStore.getState().attachSession(machine, chat).then(() => say('terminal.open'), (error: Error) => say('terminal.failed', { error: error.message }));
   },
+  /** The list pulled down: read again now. */
+  refresh() {
+    say('refresh');
+    void app.useInventoryStore.getState().refreshMachine(app.useMachinesStore.getState().machines[0]);
+  },
+  /** A picture on the computer comes into view in the open chat, which then asks for its bytes. */
+  picture({ path }: { path: string }) {
+    say('picture.tap');
+    open!.host.dispatch({ type: 'loadImage', path });
+    const looking = setInterval(() => {
+      const image = open?.host.getState().images?.[path];
+      if (image?.status !== 'loaded' && image?.status !== 'failed') return;
+      clearInterval(looking);
+      if (image.status === 'loaded') say('picture', { bytes: Buffer.from(image.base64Data, 'base64').length });
+      else say('picture.failed', { error: image.error, reason: image.reason });
+    }, 20);
+  },
+  /** A picture on the phone attached in the chat box. */
+  upload({ file }: { file: string }) {
+    say('upload.tap');
+    const machine = app.useMachinesStore.getState().machines[0];
+    app.uploadSessionChatLocalFile(machine, `file://${file}`, 'photo.png', 'image', { origin: 'chat' }, app.pairingEpoch(machine.id))
+      .then((path: string) => say('upload', { path }), (error: Error) => say('upload.failed', { error: error.message }));
+  },
   /** Retry under a message that says "Not sent", as a tap on it. */
   retry({ promptId }: { promptId: string }) {
     say('retry', { promptId });

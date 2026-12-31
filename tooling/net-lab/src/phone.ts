@@ -91,9 +91,12 @@ export class Phone {
     throw new Error(`No ${name} within ${seconds} s; see ${this.folder}/reports.jsonl`);
   }
 
-  /** How often the app gave up a connection of its own accord and made another. */
-  replaced(): number {
-    return readFileSync(join(this.folder, 'phone.log'), 'utf8').split('replaced by the phone').length - 1;
+  /** How often in this run the app gave up a connection of its own accord, with another one ready ("replaced") or not ("ended"), by its own log. */
+  replaced(): number | undefined {
+    const from = this.reports.find(({ event }) => event === 'app.start')?.at;
+    const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))['app.log.v1'];
+    if (from === undefined || saved === undefined) return undefined;
+    return (JSON.parse(saved) as { at: number; message: string }[]).filter(({ at, message }) => at >= from && /(?:replaced|ended) by the phone \(/.test(message)).length;
   }
 
   /** The bridge's own word (Tailscale's magicsock) that the tunnel left the relay. */

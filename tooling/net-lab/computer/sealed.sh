@@ -14,6 +14,14 @@ mkdir /mnt/lab /mnt/bin
 mount --bind "$lab" /mnt/lab
 mount --bind "$programs" /mnt/bin
 mount --bind "$lab/passwd" /etc/passwd
+# No group "tty": sshd would give each terminal to it, which no group from outside allows here, and end the connection.
+printf 'root:x:0:\nlab:x:%s:\n' "$3" > "$lab/group"
+mount --bind "$lab/group" /etc/group
+# With a file /mnt/lab/mac this computer says it is a Mac, whichever shell asks.
+cp /usr/bin/uname "$lab/uname.real"
+printf '#!/bin/sh\n[ "$*" = -s ] && [ -e /mnt/lab/mac ] && exec echo Darwin\nexec /mnt/lab/uname.real "$@"\n' > "$lab/uname"
+chmod 755 "$lab/uname"
+mount --bind "$lab/uname" /usr/bin/uname
 for hidden in /home /data /srv /media /opt /tmp /var/tmp /run/user /dev/shm; do
   if [ -d $hidden ]; then mount -t tmpfs tmpfs $hidden; fi
 done

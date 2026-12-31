@@ -21,6 +21,8 @@ const HANDLES: Record<string, string> = {
   deviceKeyPublic: 'src/machines/deviceKey',
   useConnectionHealth: 'src/machines/connectionHealth',
   setUnsendOn: 'src/settingsSync/unsend',
+  uploadSessionChatLocalFile: 'src/chat/session-chat-helpers',
+  pairingEpoch: 'src/machines/pairingEpoch',
   'GhostexNative as native': 'modules/ghostex-native/src',
 };
 

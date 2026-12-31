@@ -82,6 +82,19 @@ export class Computer {
     return Bun.spawn(this.enter(command, env), { stdin: 'ignore', stdout: file, stderr: file });
   }
 
+  /** A file on the computer; answers where its programs find it. */
+  leave(name: string, bytes: Buffer): string {
+    writeFileSync(join(this.folder, name), bytes);
+    return `/mnt/lab/${name}`;
+  }
+
+  /** Asked for its system, it says it is a Mac (sealed.sh): the phone then sends a file in one go and not in pieces. */
+  saysMac(mac: boolean): void {
+    const file = join(this.folder, 'mac');
+    if (mac) writeFileSync(file, '');
+    else rmSync(file, { force: true });
+  }
+
   startSshd(): void {
     this.sshd = this.spawn(['/usr/bin/sshd', '-D', '-e', '-f', '/mnt/lab/sshd_config'], 'sshd');
   }

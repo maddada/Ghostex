@@ -12,7 +12,7 @@ export function quantile(values: number[], q: number): number {
 }
 
 const WORDS: Record<string, string> = {
-  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', secondList: 'second live computer', terminalOpen: 'terminal open',
+  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', secondList: 'second live computer', terminalOpen: 'terminal open', pictureShown: 'picture there', uploadDone: 'upload there',
 };
 const seconds = (ms: number) => (ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
 

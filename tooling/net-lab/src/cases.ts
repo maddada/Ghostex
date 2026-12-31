@@ -1,5 +1,7 @@
 /** The cases: what happens to the phone, and which moments count. Times are in milliseconds from the case's own start. */
-import { basename } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 import { TAILSCALE_FOLLOWS_MS, type Lab, type Route } from './lab';
 import type { Phone } from './phone';
@@ -194,7 +196,85 @@ const slowList = (title: string, terminal: boolean, slow: (lab: Lab) => void): C
     return { ...noticed(phone, from), listFresh: await after(phone, 'list.fresh', from), ...terminalOpen };
   },
 });
+/**
+ * A file on its way over 400 kbit/s in an open chat, while the list is read as well. Both must arrive, whatever the
+ * phone thinks of its connection meanwhile. `move` starts it and answers when the whole file was there.
+ */
+const slowFile = (title: string, move: (lab: Lab, phone: Phone) => Promise<Measures>): Case => ({
+  title,
+  route: 'tailscale',
+  async run(lab, phone) {
+    await chatOpen(lab, phone);
+    slowWay(lab);
+    const from = Date.now();
+    const moved = move(lab, phone);
+    await Bun.sleep(1000);
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('refresh');
+    const { at: pulled } = await phone.event('refresh', 10);
+    const listFresh = await after(phone, 'list.fresh', pulled, FILE_LIMIT);
+    return { ...(await moved), listFresh, ...noticed(phone, from) };
+  },
+});
+/** 3 MB take 84 s at this speed as the text they are sent as. */
+const FILE_LIMIT = 300;
+
+/** So many bytes that don't get smaller on the way, with the head of a PNG. */
+const photo = (bytes: number): Buffer => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(bytes - 8)]);
+
+const pictureDown = async (lab: Lab, phone: Phone): Promise<Measures> => {
+  const bytes = 3_000_000;
+  const path = lab.computer.leave('projects/bakery/photo.png', photo(bytes));
+  phone.tell('picture', { path });
+  const { at: tap } = await phone.event('picture.tap', 10);
+  const pictureShown = await after(phone, 'picture', tap, FILE_LIMIT);
+  const got = phone.reports.findLast(({ event }) => event === 'picture')?.bytes;
+  if (pictureShown !== null && got !== bytes) throw new Error(`The picture has ${bytes} bytes, the phone got ${got}`);
+  return { pictureShown };
+};
+
+const pictureUp = async (lab: Lab, phone: Phone): Promise<Measures> => {
+  const file = join(phone.folder, 'photo.png');
+  const bytes = photo(1_000_000);
+  writeFileSync(file, bytes);
+  phone.tell('upload', { file });
+  const { at: tap } = await phone.event('upload.tap', 10);
+  const uploadDone = await after(phone, 'upload', tap, FILE_LIMIT);
+  if (uploadDone !== null) {
+    const { path } = phone.reports.findLast(({ event }) => event === 'upload') as unknown as { path: string };
+    const there = lab.computer.do(['sha256sum', path]).split(' ')[0];
+    if (there !== createHash('sha256').update(bytes).digest('hex')) throw new Error(`The file that arrived in ${path} is not the one that was sent`);
+  }
+  return { uploadDone };
+};
+
 const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 });
+
+/**
+ * The message reaches the agent and only its answer is lost. `then` is what the person does once the network is back.
+ * One copy with the agent and one in the chat is right; "Not sent" or a text back in the chat box is not, at the end.
+ */
+const lostAnswer = (title: string, then: (phone: Phone, text: string) => Promise<unknown>): Case => ({
+  title,
+  route: 'tailscale',
+  async run(lab, phone, sent) {
+    await chatOpen(lab, phone);
+    const from = Date.now();
+    sendBlind(lab, phone, sent);
+    await phone.event('message.leaves', 30, from);
+    lab.answersLost(true);
+    const text = sent[0]!;
+    for (let waited = 0; waited < 90 && notSent(phone, text) === undefined && !wasReturned(phone, text); waited++) await Bun.sleep(1000);
+    const back = Date.now();
+    lab.answersLost(false);
+    await then(phone, text);
+    // Where the computer first says it does not have the message, the phone asks again after 2 minutes.
+    const sendAccepted = await after(phone, `inChat:${text}`, back, 150);
+    // A second copy would be typed soon after.
+    await Bun.sleep(5000);
+    return { ...noticed(phone, from), sendAccepted };
+  },
+});
 
 /** Behind most routers with a small packet limit: TCP is made to fit, large UDP packets vanish. */
 function udpLimit(lab: Lab): void {
@@ -266,6 +346,12 @@ const cases: Record<string, Case> = {
   '9': startWith('Cold start, 400 kbit/s, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
   '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
   '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) => lab.slowTailscale(0.1)),
+  '9p': slowFile('A 3 MB picture loads in the open chat at 400 kbit/s and 300 ms, the list read beside it', pictureDown),
+  '9u': slowFile('A 1 MB picture goes up at 400 kbit/s and 300 ms, in pieces to a Linux computer, the list read beside it', pictureUp),
+  '9um': slowFile('A 1 MB picture goes up at 400 kbit/s and 300 ms, in one go as to a Mac, the list read beside it', async (lab, phone) => {
+    lab.computer.saysMac(true);
+    return pictureUp(lab, phone);
+  }),
   '9l': slowList('The list alone, Tailscale at 100 kbit/s, Easy Connect fast', false, (lab) => lab.slowTailscale(0.1)),
   '9lt': slowList('A terminal opened while the list loads, Tailscale at 100 kbit/s, Easy Connect fast', true, (lab) => lab.slowTailscale(0.1)),
   '9h': slowList('The list alone, everything at 400 kbit/s and 300 ms', false, slowWay),
@@ -328,29 +414,13 @@ const cases: Record<string, Case> = {
     }
     return back;
   }),
-  '18r': {
-    title: 'The answer to a sent message is lost; Retry where the phone then says "Not sent"',
-    route: 'tailscale',
-    async run(lab, phone, sent) {
-      await chatOpen(lab, phone);
-      const from = Date.now();
-      sendBlind(lab, phone, sent);
-      await phone.event('message.leaves', 30, from);
-      lab.answersLost(true);
-      const text = sent[0]!;
-      for (let waited = 0; waited < 90 && notSent(phone, text) === undefined; waited++) await Bun.sleep(1000);
-      const back = Date.now();
-      lab.answersLost(false);
-      // The person looks, and taps Retry if it still says so.
-      await Bun.sleep(3000);
-      const promptId = notSent(phone, text);
-      if (promptId !== undefined) phone.tell('retry', { promptId });
-      const sendAccepted = await after(phone, `inChat:${text}`, back);
-      // A second copy would be typed soon after.
-      await Bun.sleep(5000);
-      return { ...noticed(phone, from), sendAccepted };
-    },
-  },
+  '18r': lostAnswer('The answer to a sent message is lost; Retry where the phone then says "Not sent"', async (phone, text) => {
+    // The person looks, and taps Retry if it still says so.
+    await Bun.sleep(3000);
+    const promptId = notSent(phone, text);
+    if (promptId !== undefined) phone.tell('retry', { promptId });
+  }),
+  '18q': lostAnswer('The answer to a sent message is lost, and nobody touches it afterwards', async () => undefined),
   '19': startWith('Cold start, server alive but its slow work stuck', 'tailscale', (lab) => lab.computer.stuck(true)),
   '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) => lab.computer.databaseLocked(true)),
 };
@@ -406,6 +476,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     await lab.computer.stuck(false);
     await lab.computer.databaseLocked(false);
     lab.computer.busy(false);
+    lab.computer.saysMac(false);
     if (done) lab.forget(phone);
   }
 }
