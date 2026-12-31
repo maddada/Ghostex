@@ -376,7 +376,7 @@ impl LivePagesPage {
                 // Only another set of pages puts the reader back at the top.
                 let before = std::mem::take(&mut page.pages);
                 page.computers = computers;
-                page.gather();
+                page.gather(cx);
                 if page.pages != before || page.lines.is_empty() {
                     let same_start = page.pages.first() == before.first() && !before.is_empty();
                     page.lay_out(same_start);
@@ -439,7 +439,7 @@ impl LivePagesPage {
             let _ = this.update(cx, |page, cx| {
                 if page.question == question_now {
                     page.asking_more = false;
-                    page.gather();
+                    page.gather(cx);
                     page.lay_out(true);
                     cx.notify();
                 }
@@ -450,7 +450,7 @@ impl LivePagesPage {
 
     /// The computers' pages in one order. A computer that has more only answers for what comes
     /// before its last page here, so nothing slides in above what the reader has seen.
-    fn gather(&mut self) {
+    fn gather(&mut self, cx: &gpui::App) {
         let mut pages: Vec<Page> = (self.computers.iter())
             .flat_map(|computer| computer.pages.iter().cloned())
             .collect();
