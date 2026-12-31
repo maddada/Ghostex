@@ -1458,6 +1458,10 @@ pub fn settle_request(
         // under this id arrived or will, so the same words go as a new message.
         crate::wire::RpcOutcome::Err { code, .. } if code.as_deref() == Some("sendTakenBack") => {
             state.core.refusal_claimed = true;
+            // A copy another computer still holds under the old id comes back refused as well.
+            let old = (state.composer.submitting.as_ref())
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::session::computer::unwanted(state, old.as_deref());
             let id = (context.random_ids[0] != 0).then(|| context.random_id(0));
             if let Some(submission) = state.composer.submitting.as_mut() {
                 submission.request = None;

@@ -439,6 +439,11 @@ pub(crate) fn hold(
     past_held: bool,
 ) -> Vec<Effect> {
     let computer = &mut state.session.computer;
+    // Taken back once under this id and sent again: from here on it is wanted.
+    let mut unsure = computer.unsure_holds.iter_mut();
+    if let Some(note) = unsure.find(|note| Some(&note.id) == unsent.send_request_id.as_ref()) {
+        note.revoked = false;
+    }
     computer.local_counter += 1;
     let local_id = format!("{HELD_PREFIX}local-{}", computer.local_counter);
     computer.held.push(HeldMessage {
@@ -548,10 +553,15 @@ fn on_its_way(state: &ChatState, id: &str) -> bool {
         .any(|used| used.as_deref() == Some(id))
 }
 
-/// Whether a message goes under this id again: then it is no longer one that was taken back.
+/// Whether a message goes under this id again, or waits on hold under it: then it is no longer one
+/// that was taken back.
 pub(crate) fn goes_under(state: &ChatState, id: &str) -> bool {
-    let mut rows = state.composer.unsent.iter();
-    on_its_way(state, id) || rows.any(|row| row.send_request_id.as_deref() == Some(id))
+    let rows = state.composer.unsent.iter();
+    let held = state.session.computer.held.iter();
+    on_its_way(state, id)
+        || (rows.map(|row| &row.send_request_id))
+            .chain(held.map(|held| &held.send_request_id))
+            .any(|used| used.as_deref() == Some(id))
 }
 
 /// Cancel on a held message (the queue's Remove for a [`HELD_PREFIX`] id): it is taken off hold
@@ -856,7 +866,9 @@ fn settle_call(
                     || code.as_deref() == Some("heldSendInProgress") =>
             {
                 state.core.claim_refusal();
-                doubt_hold(state, context, cancel.send_request_id.as_deref(), true);
+                let id = cancel.send_request_id.as_deref();
+                let wanted = id.is_some_and(|id| goes_under(state, id));
+                doubt_hold(state, context, id, !wanted);
                 // If it did come off there, these are the only words left of it.
                 if let Some(text) = cancel.returned {
                     return vec![restore(state, text, cancel.send_request_id)];
@@ -896,8 +908,12 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
         let Some(message) = held_of(row) else {
             continue;
         };
-        let mut cancels = state.session.computer.cancels.iter();
-        if cancels.any(|cancel| cancel.held_id == message.id) {
+        let computer = &state.session.computer;
+        let mut cancels = computer.cancels.iter();
+        // Shown all the same when it was sent again: the other computer keeps one id for both.
+        if cancels.any(|cancel| cancel.held_id == message.id)
+            && !computer.held.iter().any(|held| held.id == message.id)
+        {
             continue;
         }
         match row["returned"].as_str() {
