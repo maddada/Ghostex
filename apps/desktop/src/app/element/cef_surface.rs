@@ -12,6 +12,8 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 #[path = "blank_page.rs"]
 mod blank_page;
 pub(crate) use blank_page::PageStaysBlank;
+#[path = "first_load.rs"]
+mod first_load;
 #[path = "gpu_pause_guard.rs"]
 mod gpu_pause_guard;
 #[path = "live_video.rs"]
@@ -147,6 +149,7 @@ pub(crate) struct CefSurface {
     /// (or after the single post-show repaint retry fires).
     evicted_while_hidden: bool,
     blank_check: blank_page::BlankCheck,
+    first_load: first_load::FirstLoad,
     /// Keeps a windowless surface with unsaved typed text open while it still draws after repeated
     /// GPU losses, and pauses it once clean, silent, or the helper crashes again.
     _gpu_pause_guard: Option<gpui::Task<()>>,
@@ -362,6 +365,7 @@ impl CefSurface {
             frame_wake_tx: None,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
             _gpu_pause_guard: None,
         }
     }
@@ -756,6 +760,7 @@ impl CefSurface {
             frame_wake_tx,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
             _gpu_pause_guard: None,
         }
     }
@@ -1469,29 +1474,18 @@ impl CefSurface {
         {
             return HiddenEvictOutcome::NotDue;
         }
-        if self.let_go_of_hidden_frame() {
-            HiddenEvictOutcome::Evicted
-        } else {
-            HiddenEvictOutcome::NothingToEvict
-        }
-    }
-
-    /// The last a hidden page drew goes, if it holds that. It draws again when it is shown.
-    pub(crate) fn let_go_of_hidden_frame(&mut self) -> bool {
-        let Some(browser) = self.browser.as_ref() else {
-            return false;
-        };
-        if !browser.is_windowless() || self.visible {
-            return false;
-        }
         if browser.is_shown() {
             browser.set_visible(false);
         }
         let mut evicted = self.frame.borrow_mut().evict_picture();
         evicted |= self.dev_tools_frame.borrow_mut().evict_picture();
         evicted |= browser.evict_offscreen_frames();
-        self.evicted_while_hidden |= evicted;
-        evicted
+        if evicted {
+            self.evicted_while_hidden = true;
+            HiddenEvictOutcome::Evicted
+        } else {
+            HiddenEvictOutcome::NothingToEvict
+        }
     }
 
     /// The address it shows now, as the browser has it (never what the page says of itself).

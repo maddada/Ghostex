@@ -2,11 +2,12 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Task, WeakEntity, Window, div,
+    Render, Styled as _, Subscription, WeakEntity, Window, div,
 };
 
 use ghostex_islands_core::ContentId;
@@ -17,16 +18,11 @@ use crate::app::broadcast_cover::CoverKey;
 use crate::app::browser_page_crash::crash_card;
 use crate::app::consts::BROWSER_KEY_CONTEXT;
 use crate::app::element::cef_surface::CefSurface;
-use crate::app::element::page_frame::{retry_while_app_borrowed, sweep_retired_without_window};
 use crate::app::helpers::web_runtime::web_runtime_install_prompt;
-use crate::app::model::runtime_state::PROJECT_WORKAREA_PAGE_SKELETON_MAX;
 use crate::app::model::{GpuiBrowserMediaPermissionPrompt, PageCrash};
 use crate::app::page_find_bar::PageFind;
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
 use crate::cef::browser_pane_background;
-
-/// How often a page is looked at while it loads for the first time.
-const LOOK: Duration = Duration::from_millis(500);
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Shows {
@@ -51,8 +47,6 @@ pub(crate) struct PagePane {
     /// What the page's site wants to use, the first one asked about first.
     pub(super) questions: VecDeque<GpuiBrowserMediaPermissionPrompt>,
     pub(super) first_picture: FirstPicture,
-    /// Since when the page loads what it was started with.
-    first_load: Option<(Instant, Task<()>)>,
 }
 
 impl PagePane {
@@ -66,7 +60,6 @@ impl PagePane {
             find: PageFind::default(),
             questions: VecDeque::new(),
             first_picture: FirstPicture::default(),
-            first_load: None,
         }
     }
 
@@ -89,56 +82,10 @@ impl PagePane {
         page.is_some_and(|page| page.read(cx).lacks_its_picture())
     }
 
-    /// Its page loads for the first time, since then. It paints its empty ground before it has
-    /// anything to show.
+    /// Its page loads for the first time, since then.
     #[cfg(not(target_os = "macos"))]
-    pub(super) fn loads_since(&self) -> Option<Instant> {
-        let (since, _) = self.first_load.as_ref()?;
-        // Should the word that it is over be lost, it ends all the same.
-        let most = PROJECT_WORKAREA_PAGE_SKELETON_MAX + 4 * LOOK;
-        (since.elapsed() < most).then_some(*since)
-    }
-
-    /// What a page loaded is painted a moment after the load is over, so that has to be over at two
-    /// looks in a row. One that goes on and on counts as loaded then, as a view's page does.
-    fn watch_first_load(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            let start = Instant::now();
-            let mut over = false;
-            while start.elapsed() < PROJECT_WORKAREA_PAGE_SKELETON_MAX {
-                cx.background_executor().timer(LOOK).await;
-                let before = over;
-                let loaded = this.read_with(cx, |this, cx| {
-                    let page = this.page().map(|page| page.read(cx));
-                    page.is_some_and(|page| {
-                        let drew = page.has_drawn_windowless_frame();
-                        drew && page.browser().is_some_and(|browser| !browser.is_loading())
-                    })
-                });
-                over = loaded.unwrap_or_default();
-                if before && over {
-                    break;
-                }
-            }
-            let executor = cx.background_executor().clone();
-            let end = || this.update(cx, Self::first_load_is_over).is_ok();
-            retry_while_app_borrowed(executor, end).await;
-        })
-    }
-
-    fn first_load_is_over(&mut self, cx: &mut Context<Self>) {
-        self.first_load = None;
-        // One that was hidden by then holds the last it drew, which can be its empty ground.
-        let hidden = |page: &Entity<CefSurface>| {
-            let hidden = page.read(cx).hidden_for();
-            hidden.is_some_and(|hidden| hidden >= LOOK)
-        };
-        if let Some(page) = self.page().cloned().filter(hidden)
-            && page.update(cx, |page, _| page.let_go_of_hidden_frame())
-        {
-            sweep_retired_without_window(cx);
-        }
-        cx.notify();
+    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
+        self.page()?.read(cx).loads_since()
     }
 
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
@@ -163,10 +110,9 @@ impl PagePane {
         self.questions.clear();
         self.shows = shows;
         self.watch_first_picture(cx);
-        // Only the pictures of Windows and Linux ask for it.
-        let new = self.page().filter(|_| cfg!(not(target_os = "macos")));
-        let new = new.is_some_and(|page| !page.read(cx).has_drawn_windowless_frame());
-        self.first_load = new.then(|| (Instant::now(), Self::watch_first_load(cx)));
+        if let Some(page) = self.page().cloned() {
+            page.update(cx, |page, cx| page.note_first_load(cx));
+        }
         // It is drawn inside this view, which is drawn again only when it is told.
         self.watched = match &self.shows {
             Shows::Page(surface) => Some(cx.observe(surface, |_, _, cx| cx.notify())),

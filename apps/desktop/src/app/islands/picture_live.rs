@@ -496,11 +496,12 @@ impl Pictures {
     /// Its web page was started since its picture was taken, and still loads. The picture says more
     /// until that is done.
     fn outlives_a_start(&self, id: ContentId, body: &Body, cx: &App) -> bool {
-        let Body::Page(pane) = body else {
-            return false;
+        let since = match body {
+            Body::Page(pane) => pane.read(cx).loads_since(cx),
+            Body::View(pane) => pane.read(cx).loads_since(cx),
+            Body::Chat(_) | Body::Terminal(_) | Body::Failed(_) => None,
         };
         let picture = self.kept.get(&id).filter(|picture| picture.is_there());
-        let since = pane.read(cx).loads_since();
         let before =
             |(picture, since): (&Picture, Instant)| picture.is_saved() || picture.taken < since;
         picture.zip(since).is_some_and(before)

@@ -4,6 +4,8 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
 use ghostex_islands_core::ContentId;
 use gpui::{
@@ -107,6 +109,9 @@ impl ViewPane {
         if self.page() == page.as_ref() {
             return false;
         }
+        if let Some(page) = &page {
+            page.update(cx, |page, cx| page.note_first_load(cx));
+        }
         // What was drawn last had something else in its place.
         self.page_drawn.set(Some(false));
         // It is drawn inside this view, which is drawn again only when it is told.
@@ -128,6 +133,14 @@ impl ViewPane {
     pub(super) fn lacks_its_page(&self) -> bool {
         let page = |mode| super::view_pages::ViewScope::of(mode).is_page();
         self.page.is_none() && self.mode.is_some_and(page)
+    }
+
+    /// The view was last drawn with its page in it, which loads for the first time, since then.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
+        let page = self.page().filter(|_| self.is_page())?;
+        self.page_drawn.get()?;
+        page.read(cx).loads_since()
     }
 
     /// The view is a web page, of which there was nothing to see as it was last drawn. A cover or a
