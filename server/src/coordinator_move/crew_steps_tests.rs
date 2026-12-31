@@ -645,3 +645,28 @@ fn a_worker_whose_account_keeps_its_chats_apart_stays() {
     .expect("kept apart");
     assert_eq!(shop.stays(), "its account keeps its chats apart");
 }
+
+/// The account it is saved with doesn't say so: only the own history of an account that was
+/// removed from Ghostex has its conversation.
+#[test]
+fn a_worker_whose_conversation_only_a_removed_account_has_stays() {
+    const CHAT: &str = "0b9c2f3e-3a63-4d53-9b0c-6f5f3f1f8a44";
+    let shop = Shop::new();
+    let (state, db) = (&shop.old.state, shop.old.db());
+    // For this thread, so the worker is asked about here and not through `look`.
+    crate::accounts::apart::use_places_for_test(&state.paths);
+    let mut worker = session(&shop.old, &shop.worker);
+    let runtime = &mut worker["runtimeSettings"];
+    runtime["accountId"] = json!("claude-home");
+    runtime["accountProvider"] = json!("claude");
+    runtime["agentSessionId"] = json!(CHAT);
+    runtime["agentSessionPath"] = Value::Null;
+    let own = crate::accounts::apart::files::store(&state.paths.app_data_dir, "claude-work");
+    std::fs::create_dir_all(own.join("projects/p")).expect("folder");
+    std::fs::write(own.join(format!("projects/p/{CHAT}.jsonl")), "{}\n").expect("history");
+    let why = || crew_leaving::why_it_stays(state, &db, &worker, &shop.worker);
+    assert_eq!(why(), None);
+    let kept = json!(["claude-work"]);
+    coordinators::write_metadata(&db, "agents.accounts.apart.v1", &kept).expect("kept apart");
+    assert_eq!(why().as_deref(), Some("its account keeps its chats apart"));
+}

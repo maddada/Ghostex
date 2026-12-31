@@ -10,6 +10,7 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/inbox/ (reads each computer),
 //! apps/mobile/app/src/inbox/list.ts (the phone's copy of these rules).
 
+use ghostex_i18n::{tr, tr_args};
 use serde_json::Value;
 
 use crate::keys::MachineId;
@@ -28,6 +29,8 @@ pub struct MachineInbox<'a> {
     pub list: Option<&'a Value>,
     /// Its project ids in the sidebar's order.
     pub order: &'a [String],
+    /// The ids of all of its projects, also those the sidebar doesn't show.
+    pub every: &'a [String],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,6 +145,8 @@ pub struct InboxList {
     pub away: Vec<MachineId>,
     /// Whether any computer has answered yet.
     pub loaded: bool,
+    /// Whether there are projects `projects` doesn't hold: ticked, not muted, with nothing in them.
+    pub quiet: bool,
 }
 
 impl InboxList {
@@ -239,15 +244,40 @@ impl InboxList {
         parts.join(", ")
     }
 
-    /// The Projects button: "All projects", or "3 of 4 projects" while some are left out.
+    /// The Projects button: "All projects", "3 of 4 projects" while some are left out, or "No
+    /// projects" when there is none that is ticked.
     pub fn projects_label(&self) -> String {
         let all = self.choices().count();
         let on = self.choices().filter(|project| !project.left_out).count();
-        if on == all {
-            "All projects".to_string()
+        if self.nothing_picked() {
+            tr("No projects").to_string()
+        } else if on == all {
+            tr("All projects").to_string()
         } else {
-            format!("{on} of {all} projects")
+            tr_args(
+                "{on} of {all} projects",
+                &[("on", &on.to_string()), ("all", &all.to_string())],
+            )
         }
+    }
+
+    /// Whether no project at all is ticked, so the list is empty whatever comes. One that is ticked
+    /// with nothing in it is not in `projects` (`quiet`).
+    pub fn nothing_picked(&self) -> bool {
+        !self.projects.is_empty() && !self.quiet && self.choices().all(|project| project.left_out)
+    }
+
+    /// Whether something waits in a project that is not ticked in the Projects menu.
+    pub fn waits_unticked(&self) -> bool {
+        self.choices()
+            .any(|project| project.left_out && project.open() > 0)
+    }
+
+    /// The muted Space `project` is in. It can't be unmuted without the Space, whether or not it is
+    /// muted by itself as well.
+    pub fn muted_space_of(&self, machine: &MachineId, project_id: &str) -> Option<&MutedSpace> {
+        (self.muted_spaces.iter())
+            .find(|space| (space.projects.iter()).any(|(on, id)| on == machine && id == project_id))
     }
 
     /// "Studio is offline. What waits there shows up here when it is back."
@@ -315,6 +345,8 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
             continue;
         }
         joined.loaded = true;
+        joined.quiet |= (computer.every.iter())
+            .any(|id| !projects.iter().any(|project| project.project_id == *id));
         for space in list["mutedSpaces"].as_array().into_iter().flatten() {
             let members = (space["projectIds"].as_array().into_iter().flatten())
                 .filter_map(|id| Some((computer.machine.clone(), id.as_str()?.to_string())));
@@ -339,4 +371,46 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
         joined.projects.append(&mut projects);
     }
     joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn joined(projects: Value, every: &[&str]) -> InboxList {
+        let list = json!({ "projects": projects });
+        let every: Vec<String> = every.iter().map(|id| id.to_string()).collect();
+        joined_inbox(&[MachineInbox {
+            machine: &MachineId::Local,
+            machine_name: "Computer",
+            online: true,
+            list: Some(&list),
+            order: &[],
+            every: &every,
+        }])
+    }
+
+    #[test]
+    fn one_muted_project_among_quiet_ones_is_not_all_of_them() {
+        let muted = json!([{ "projectId": "a", "name": "a", "muted": true }]);
+        let list = joined(muted.clone(), &["a", "b"]);
+        assert!(!list.nothing_picked());
+        assert_eq!(list.projects_label(), "All projects");
+        let list = joined(muted, &["a"]);
+        assert!(list.nothing_picked());
+        assert_eq!(list.projects_label(), "No projects");
+    }
+
+    #[test]
+    fn one_unticked_project_among_quiet_ones_is_not_all_of_them() {
+        let unticked = json!([{
+            "projectId": "a", "name": "a", "leftOut": true, "pings": [{ "id": "p" }],
+        }]);
+        let list = joined(unticked.clone(), &["a", "b"]);
+        assert!(!list.nothing_picked());
+        assert_eq!(list.projects_label(), "0 of 1 projects");
+        assert!(list.waits_unticked());
+        assert!(joined(unticked, &["a"]).nothing_picked());
+    }
 }

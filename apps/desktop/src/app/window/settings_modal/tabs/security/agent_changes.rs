@@ -8,7 +8,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
-use super::super::permissions::PAGE;
+use super::super::permissions::{PAGE, line_to_come, row_to_come};
 use super::{CALL_TIMEOUT, SecurityTab, when};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, div};
 use serde_json::{Value, json};
@@ -18,22 +18,39 @@ const ENDPOINT: &str = "/api/agentControls";
 /// Undoing can write settings or files, which takes longer than reading the list.
 const UNDO_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_SHOWN: usize = 3;
+/// This list's name for `SettingsStore::remember_rows`.
+pub(crate) const LIST: &str = "permissions/changes";
 const READ: usize = 100;
 /// Every change the server keeps, read once the user asks for the rest.
 const READ_ALL: usize = 500;
+
+const NOTHING_YET: &str =
+    "Nothing yet. When an agent changes a setting, a feature, a model or a project, it shows here.";
+
+/// What says how long the list is, for a page nobody opened yet (first_shapes.rs).
+pub(crate) fn first_read() -> (&'static str, Value) {
+    let params = json!({ "op": "changes", "limit": READ, "countOnly": true });
+    (ENDPOINT, params)
+}
+
+/// The number in the answer to [`first_read`]; `None` from a gxserver that sends the list.
+pub(crate) fn rows_of(answer: &Value) -> Option<usize> {
+    answer["count"].as_u64().map(|count| count as usize)
+}
 
 #[derive(Default)]
 pub(super) struct AgentChanges {
     /// `None` until read, and on a gxserver that keeps no list.
     rows: Option<Vec<Value>>,
+    all_shown: bool,
+    /// The change an Undo is running for.
+    undoing: Option<i64>,
+    /// gxserver answered, or can't: how long the list is, is known.
+    pub(super) answered: bool,
     /// Whether a read of this visit worked, once one ended. Until one did, `rows` are the last
     /// visit's, and Undo waits.
     read: Option<bool>,
     wait: Wait,
-    all_shown: bool,
-    /// The change an Undo is running for.
-    undoing: Option<i64>,
-    error: Option<String>,
     /// Why the list could not be read just now.
     unread: Option<String>,
     /// Goes up when an Undo lands, so a read that started before it is dropped.
@@ -57,10 +74,13 @@ fn change_to_keep(change: &Value) -> Value {
 }
 
 impl AgentChanges {
-    pub(super) fn of_the_last_visit(cx: &Context<SecurityTab>) -> Self {
+    /// What was last known, until the new answer is there.
+    pub(super) fn last_known(cx: &Context<SecurityTab>) -> Self {
+        let rows: Option<Option<Vec<Value>>> = last_answer(PAGE, None, "changes");
         Self {
+            answered: rows.is_some(),
             wait: Wait::begin(cx),
-            rows: last_answer(PAGE, None, "changes"),
+            rows: rows.flatten(),
             ..Self::default()
         }
     }
@@ -79,11 +99,6 @@ impl AgentChanges {
 }
 
 impl SecurityTab {
-    /// How high the list is, is known, or it couldn't be read.
-    pub(in super::super) fn knows_the_changes(&self) -> bool {
-        self.changes.read.is_some() || self.changes.rows.is_some()
-    }
-
     pub(super) fn reload_agent_changes(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let undone = self.changes.undone;
@@ -99,6 +114,7 @@ impl SecurityTab {
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    page.changes.answered = true;
                     if page.changes.undone != undone {
                         return;
                     }
@@ -106,11 +122,12 @@ impl SecurityTab {
                     match result {
                         Ok(answer) => {
                             page.changes.rows = answer["changes"].as_array().cloned();
-                            if let Some(rows) = &page.changes.rows {
-                                let kept: Vec<Value> =
-                                    rows.iter().take(READ).map(change_to_keep).collect();
-                                keep_answer(PAGE, None, "changes", kept);
-                            }
+                            let kept: Option<Vec<Value>> = (page.changes.rows.as_ref())
+                                .map(|rows| rows.iter().take(READ).map(change_to_keep).collect());
+                            let count = kept.as_ref().map_or(0, Vec::len);
+                            keep_answer(PAGE, None, "changes", kept);
+                            page.store
+                                .update(cx, |store, cx| store.remember_rows(LIST, count, cx));
                             page.changes.unread = None;
                         }
                         // An older gxserver keeps no list.
@@ -128,7 +145,6 @@ impl SecurityTab {
 
     fn undo_agent_change(&mut self, id: i64, cx: &mut Context<Self>) {
         self.changes.undoing = Some(id);
-        self.changes.error = None;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -138,14 +154,15 @@ impl SecurityTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.changes.undoing = None;
-                    page.changes.error = match result {
+                    match result {
                         Ok(answer) => {
                             page.changes.replace(&answer["undone"]);
                             page.changes.undone += 1;
-                            None
                         }
-                        Err(error) => Some(error),
-                    };
+                        Err(error) => page
+                            .store
+                            .update(cx, |store, cx| store.toast("error", &error, "", cx)),
+                    }
                     page.reload_agent_changes(cx);
                     cx.notify();
                 });
@@ -155,6 +172,59 @@ impl SecurityTab {
         cx.notify();
     }
 
+    /// The rows before the first answer: as many as there were the last time.
+    fn changes_to_come(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let count = self.store.read(cx).skeleton_rows(LIST, FIRST_SHOWN + 1);
+        if count == 0 {
+            return vec![line_to_come(p, 300.0, settings_note_row(p, NOTHING_YET))];
+        }
+        let likely =
+            json!({ "title": "Theme", "detail": "Theme", "who": "Claude", "canUndo": true });
+        let mut rows: Vec<AnyElement> = (0..count.min(FIRST_SHOWN))
+            .map(|index| {
+                let undo = settings_button(
+                    p,
+                    format!("agent-change-to-come-{index}"),
+                    "Undo",
+                    None,
+                    ButtonVariant::Outline,
+                    true,
+                    None,
+                    |_: &mut Self, _, _| {},
+                    cx,
+                );
+                let real = self.agent_change_row(&likely, p, cx);
+                row_to_come(p, index, false, undo, real)
+            })
+            .collect();
+        if count > FIRST_SHOWN {
+            let label = ghostex_i18n::tr("Show all").to_string();
+            let more = settings_fold_row(
+                p,
+                FoldRow {
+                    id: "agent-changes-more".into(),
+                    label: label.into(),
+                    open: false,
+                    frame: FoldFrame::SectionRow,
+                    trailing: None,
+                    held_open: None,
+                },
+                |_: &mut Self, _, _| {},
+                cx,
+            );
+            rows.push(line_to_come(p, 112.0, more));
+        }
+        rows
+    }
+
+    /// Why the list isn't there. Rows that were read before stay as they are.
+    pub(super) fn unread(&self) -> Option<String> {
+        self.changes
+            .unread
+            .clone()
+            .filter(|_| self.changes.rows.is_none())
+    }
+
     /// The newest changes, then the row that shows the rest under it; nothing on a gxserver that
     /// keeps no list.
     pub(super) fn agent_change_rows(
@@ -162,29 +232,15 @@ impl SecurityTab {
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        if !self.changes.answered || self.unread().is_some() {
+            return self.changes_to_come(p, cx);
+        }
         let mut rows: Vec<AnyElement> = Vec::new();
-        let unread = self.changes.unread.clone();
-        if self.changes.rows.is_none() && unread.is_none() {
+        let Some(list) = self.changes.rows.clone() else {
             return rows;
-        }
-        let list = self.changes.rows.clone().unwrap_or_default();
-        if let Some(error) = &self.changes.error {
-            rows.push(settings_note_row(p, error.clone()));
-        }
-        if let Some(error) = &unread {
-            rows.push(settings_note_row(
-                p,
-                ghostex_i18n::tr_args(
-                    "The list could not be read just now: {error}",
-                    &[("error", error)],
-                ),
-            ));
-        }
-        if list.is_empty() && unread.is_none() {
-            rows.push(settings_note_row(
-                p,
-                "Nothing yet. When an agent changes a setting, a feature, a model or a project, it shows here.",
-            ));
+        };
+        if list.is_empty() {
+            rows.push(settings_note_row(p, NOTHING_YET));
         }
         for change in list.iter().take(FIRST_SHOWN) {
             rows.push(self.agent_change_row(change, p, cx));

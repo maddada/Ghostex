@@ -28,7 +28,8 @@ use super::spaces::{
 };
 use super::view::{
     CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, MachineTabView, OrderItem,
-    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
+    OrderKind, SessionRow, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon,
+    SpaceView,
 };
 use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey};
 
@@ -41,6 +42,8 @@ pub(crate) struct AssembleInput<'a> {
     /// each with the group that lists its sessions.
     pub(crate) listed_in: &'a BTreeMap<String, String>,
     pub(crate) active_facts: &'a ActiveFacts,
+    /// The Ghostex AI chats its one row stands for, by its group (`chief.rs` `one_ghostex_ai_row`).
+    pub(crate) ghostex_ai_not_drawn: &'a [(String, std::sync::Arc<SessionRow>)],
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -272,9 +275,12 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 Stay::Passing => _ = passing.insert(owner.clone()),
                 Stay::No => {}
             }
+            let rows = build.store_rows.iter().map(|it| it.row.as_ref());
+            let not_drawn = input.ghostex_ai_not_drawn.iter();
+            let not_drawn = not_drawn.filter(|(group, _)| *group == plan.group_id);
             groups.push(ActiveGroup {
                 owner,
-                rows: build.store_rows.iter().map(|it| it.row.as_ref()).collect(),
+                rows: rows.chain(not_drawn.map(|(_, row)| row.as_ref())).collect(),
                 gbot: gbot_looks.get(plan.group_id.as_str()).copied(),
             });
         }
@@ -1174,6 +1180,9 @@ fn mark_projects_holding_active_session_group(groups: &mut [GroupView]) {
 ///
 /// CDXC:Projects 2026-12-29 DECISION:
 /// User: "when i click on project that has just 1 coordinataor we go and just show that coordiantor without expanding the project", "there's no indicator that this is what happened vs why sometimes we expand", "i think we just need to show crown and u hover says "Showing main coordinator"", "and we dont allow expanding it so chevron is dimmed basically". A click on a project opens its coordinator while that is the project's only chat (Q3451, 2026-12-28), the row shows the coordinator's crown, and it cannot be unfolded. This supersedes that day's "its arrow still folds the project". With other chats a click folds, as before. A coordinator with everything under it is one chat (own_rows.rs); a parked, snoozed or sleeping chat, a terminal, a browser tab and a chat in one of the project's session groups each count as another. Main Hub, No project, bots and GBots have no coordinator of their own and always fold.
+///
+/// CDXC:Projects 2026-12-31 DECISION:
+/// User: "remove the crown from here not needed anymore" (when a project has just 1 coordinator). The project's row no longer shows the coordinator's crown, nor its "Showing main coordinator" hover text; the click and the dimmed chevron stay. This supersedes the crown of 2026-12-29.
 ///
 /// CDXC:Projects 2026-12-29 WHY:
 /// What only the unfolded project shows must stay reachable, so the chevron still works while the coordinator has threads under it (its chat lists only those that work or need the user), while the project has a session group, and while a tag filter or a hidden computer leaves some of its chats out.

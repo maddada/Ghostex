@@ -331,6 +331,7 @@ async fn caller_picture_saving_policy_allows_real_viewers_and_blocks_agents_and_
         Principal::Peer {
             server_id: "S90".into(),
             name: "other".into(),
+            user_acted: None,
         },
         Principal::Extension {
             extension_id: "ext-1".into(),

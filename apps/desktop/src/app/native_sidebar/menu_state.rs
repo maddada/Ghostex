@@ -124,6 +124,12 @@ fn menu_left_centered(center: Pixels, area: Bounds<Pixels>, side: Pixels, width:
 /// The height of a searchable menu's field row above its rows, before the zoom.
 pub(crate) const SIDEBAR_MENU_SEARCH_HEIGHT: f32 = 40.0;
 
+/// The row of icon buttons above a menu's rows (`tools` on its first row, the Inbox's Projects
+/// menu), before the zoom. It stays in sight while the rows scroll.
+pub(crate) const SIDEBAR_MENU_TOOLS_HEIGHT: f32 = 36.0;
+/// One of those buttons, a square.
+pub(crate) const SIDEBAR_MENU_TOOL: f32 = 28.0;
+
 /// A sidebar menu row's height, before the zoom.
 pub(crate) const SIDEBAR_MENU_ROW_HEIGHT: f32 = 34.0;
 /// A searchable menu's row with a detail line under its label: the two lines and a little room.
@@ -269,6 +275,9 @@ pub(crate) type MenuTextWidth = std::rc::Rc<dyn Fn(&str, f32) -> f32>;
 pub(crate) const MENU_MIN_WIDTH: f32 = 178.0;
 /// The widest rows make a menu; a longer text ends in "…".
 pub(crate) const MENU_MAX_WIDTH: f32 = 400.0;
+/// The button that leaves only its row ticked (`only`): its word, and the room on either side.
+pub(crate) const ONLY_LABEL: &str = "Only";
+pub(crate) const ONLY_PADDING: f32 = 6.0;
 /// Between a row's parts, and the size of its icons at the end (an arrow, a tick, a pin).
 const ROW_GAP: f32 = 8.0;
 const ROW_END_ICON: f32 = 14.0;
@@ -283,6 +292,8 @@ pub(crate) struct SidebarMenuPanel {
     /// its row. `None` centres it across the sidebar.
     pub(crate) center_x: Option<Pixels>,
     pub(crate) selected: Option<usize>,
+    /// Which of the icon buttons on top the keyboard is on, while `selected` is their row.
+    pub(crate) tool: usize,
     pub(crate) pages: Vec<Vec<Value>>,
     /// Border-box height of the rendered rows, measured after layout.
     pub(crate) measured_height: Option<Pixels>,
@@ -397,6 +408,7 @@ impl SidebarMenuPanel {
             placement: SidebarMenuPlacement::Pointer,
             center_x: None,
             selected: None,
+            tool: 0,
             pages: vec![],
             measured_height: None,
             child_item: None,
@@ -474,7 +486,53 @@ impl SidebarMenuPanel {
                 && item["heading"] != true
                 && item["disabled"] != true
                 && item.get("quick").is_none()
+                && item.get("tools").is_none()
         });
+    }
+
+    /// The icon buttons above the rows.
+    pub(crate) fn tools(&self) -> Option<&[Value]> {
+        self.items.first()?["tools"].as_array().map(Vec::as_slice)
+    }
+
+    /// What stands above the rows and doesn't scroll with them, before the zoom.
+    pub(crate) fn head_height(&self) -> f32 {
+        if self.search.is_some() {
+            SIDEBAR_MENU_SEARCH_HEIGHT
+        } else if self.tools().is_some() {
+            SIDEBAR_MENU_TOOLS_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Moves the keyboard to the next icon button that works, `forward` or back; the first one
+    /// that works when it comes to their row.
+    pub(crate) fn move_tool(&mut self, forward: Option<bool>) {
+        let Some(tools) = self.tools() else { return };
+        let works = |at: &usize| tools[*at]["disabled"] != true;
+        let next = match forward {
+            None => (0..tools.len()).find(works),
+            Some(true) => (self.tool + 1..tools.len()).find(works),
+            Some(false) => (0..self.tool.min(tools.len())).rev().find(works),
+        };
+        if let Some(next) = next {
+            self.tool = next;
+        }
+    }
+
+    /// Swaps the rows for the same ones as they are now, under the pointer: the keyboard stays on
+    /// its row (by the rows' `id`), wherever that is, and the scroll where it was.
+    pub(crate) fn replace_items_in_place(&mut self, items: Vec<Value>) {
+        let id = (self.selected)
+            .and_then(|at| self.items.get(at))
+            .map(|item| item["id"].clone())
+            .filter(Value::is_string);
+        let selected = self.selected;
+        self.replace_items(items);
+        self.selected = id
+            .and_then(|id| self.items.iter().position(|item| item["id"] == id))
+            .or_else(|| selected.and_then(|selected| self.selectable_near(selected)));
     }
 
     /// A row's height, before the zoom: a separator's, a heading's, or a selectable row's.
@@ -486,6 +544,9 @@ impl SidebarMenuPanel {
             crate::app::window::snooze_picker::SNOOZE_PICKER_HEIGHT
         } else if item["separator"] == true {
             SIDEBAR_MENU_SEPARATOR_HEIGHT
+        } else if item["tools"].is_array() {
+            // Above the rows (`head_height`).
+            0.0
         } else if let Some(buttons) = item["quick"].as_array() {
             self.quick_row_height(buttons)
         } else if item["heading"] == true {
@@ -554,6 +615,7 @@ impl SidebarMenuPanel {
                 && item["heading"] != true
                 && item["disabled"] != true
                 && item.get("quick").is_none()
+                && item.get("tools").is_none()
         };
         let rows = || self.items.iter().enumerate();
         rows()
@@ -778,6 +840,10 @@ impl SidebarMenuPanel {
                     && let Some(children) = row["children"].as_array()
                 {
                     with_pages(children, out);
+                }
+                // The rows a folded one holds: the menu keeps its width as they unfold.
+                if let Some(folded) = row["folded"].as_array() {
+                    out.push(folded);
                 }
             }
         }
@@ -1017,7 +1083,15 @@ impl SidebarMenuPanel {
             });
         }
         let ticked = item["checked"] == true;
-        if ticked && !confirm {
+        // A row that can be ticked keeps the room for it, and for its "Only", in every state.
+        let picks = item["picks"] == true;
+        if (ticked && !confirm) || picks {
+            part(ROW_END_ICON);
+        }
+        if picks {
+            part(ONLY_PADDING * 2.0 + self.text_width(ONLY_LABEL, 11.0));
+        }
+        if item["fold"].is_boolean() {
             part(ROW_END_ICON);
         }
         // The arrow, or its column beside this row's key.
@@ -1061,10 +1135,7 @@ impl SidebarMenuPanel {
         } else {
             gpui::px(
                 (14.0
-                    + self
-                        .search
-                        .as_ref()
-                        .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT)
+                    + self.head_height()
                     + self.foot_padding()
                     + self
                         .items
@@ -1226,6 +1297,8 @@ impl SidebarMenuPanel {
                     && item["heading"] != true
                     && item["disabled"] != true
                     && item.get("quick").is_none()
+                    && (item["tools"].as_array())
+                        .is_none_or(|tools| tools.iter().any(|tool| tool["disabled"] != true))
             })
             .map(|(index, _)| index)
             .collect();
@@ -1243,9 +1316,14 @@ impl SidebarMenuPanel {
                 .unwrap_or(enabled.len() - 1),
             _ => current
                 .map(|index| (index + 1) % enabled.len())
-                .unwrap_or(0),
+                // The first Down goes to the first row, past the icon buttons.
+                .unwrap_or_else(|| {
+                    let row = |at: &usize| self.items[*at].get("tools").is_none();
+                    enabled.iter().position(row).unwrap_or(0)
+                }),
         };
         self.selected = Some(enabled[index]);
+        self.move_tool(None);
         self.scroll.scroll_to_item(enabled[index]);
     }
 }

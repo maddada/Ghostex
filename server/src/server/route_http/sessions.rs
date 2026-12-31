@@ -132,11 +132,7 @@ pub(super) async fn route_sessions_http(
                 // Only gxserver makes a box session (a box create, or reopening one from history).
                 let mut params = crate::agentbox::without_client_agentbox_record(params);
                 // Guard client-supplied `acpApprovalLevel` / `acceptAllMode` / raw launch plans.
-                params = crate::acp::approval::guard_create_session_params(
-                    &params,
-                    caller.is_user_device(),
-                    true,
-                )?;
+                params = crate::acp::approval::guard_create_from(&caller, &params, true)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -190,6 +186,7 @@ pub(super) async fn route_sessions_http(
                     &project_id,
                     &session_id,
                 )?;
+                crate::server::note_made_there(&caller, &session);
                 Ok(json!({ "session": session }))
             },
         ).await,
@@ -200,11 +197,7 @@ pub(super) async fn route_sessions_http(
             body_json,
             move |repository, db, params, _| {
                 // `--path <folder>` is added as a project first (gbots/project.rs).
-                let mut placed = crate::acp::approval::guard_create_session_params(
-                    params,
-                    caller.is_user_device(),
-                    false,
-                )?;
+                let mut placed = crate::acp::approval::guard_create_from(&caller, params, false)?;
                 crate::gbots::add_create_project_path(
                     &state,
                     db,
@@ -261,7 +254,7 @@ pub(super) async fn route_sessions_http(
                     &caller,
                 )?;
                 // A named account is checked against a current usage reading (launch.rs `requested_account`).
-                if params.contains_key("account") {
+                if crate::accounts::named_by::names_account(params) {
                     state.accounts.refresh(&state.paths.home_dir, false);
                 }
                 if params
@@ -782,12 +775,13 @@ pub(super) async fn route_sessions_http(
                     crate::acp::approval::global_accept_all_enabled_in_shared_settings(
                         &state.paths,
                     );
-                let params = crate::acp::approval::guard_update_session_params(
+                let mut params = crate::acp::approval::guard_update_session_params(
                     current_session.as_ref(),
                     &params,
                     caller.is_user_device(),
                     global_accept_all_enabled,
                 )?;
+                crate::accounts::named_by::keep_stored(current_session.as_ref(), &mut params);
                 let (session, project_id, session_id) = presentation_write(&state, db, |events| {
                     let session = repository.update_session(&params)?;
                     let project_id = value_text(&session, "projectId")?;

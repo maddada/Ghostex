@@ -2,8 +2,14 @@
 
 ## Unreleased
 
-### 💬 Chat
-
+- **Swipe between the pictures in What's New.** Two fingers sideways on the trackpad over a picture go to the next or previous one, one picture per swipe. A sideways mouse wheel works too, and up and down still scrolls the page.
+- **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
+- **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
+- **Agents can go on using this computer's screen while it is locked,** when you let them use it. Tried on Linux so far.
+- **Update all computers no longer stays on "Updating"** when the connection is lost on the way.
+- **No more crown on a project's row.** A project with just one coordinator now shows only its name, and a click still opens that coordinator. With several coordinators, unfold the project: the gold crown is on the main one's own row. To change it, right-click another one, or press `⋯` in its chat box, and choose **Coordinator > Make Main Coordinator**.
+- **The Inbox's projects menu is quicker.** It has buttons for **Select all**, **Deselect all** and **Invert**, and **Only** on each project when you point at it. Muted projects are folded at its end, and a click on one unmutes it.
+- **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
 - **Queue a message you just sent.** While the agent works, a clock stands beside Unsend: press it and the message waits in the queue until the agent or coordinator has finished its reply, then goes by itself. On the computer Tab does the same while the chat box is empty. On the phone too.
 
 ## 15.1.0 - 2026-12-31
@@ -13,6 +19,7 @@
 ### 🧭 Before you update
 
 - **Update all your connected computers together:** some actions between 15.0 and 15.1 ask for the update first.
+- **On Windows, updating ends running terminals and agents.** Your chats stay. 15.0.2 says there that agents keep running; that is wrong.
 - **Phones say "Bots mode" while computers on 15.0.2 still say "Gx Air".** It is the same thing under its new name.
 - **On Linux with several screens, Capture Screen now takes the screen your mouse is on, and a selected area stays within one screen, as on Mac and Windows.** One picture of all screens at once is no longer possible: take them one after the other, and the prompt box collects the pictures.
 
@@ -87,7 +94,7 @@
 - **Merges ask under Pings, and Review is only for looking.** A pull request you may merge has **Merge** and **Not yet**; a finished one has **Seen** ([#3467](https://github.com/maddada/Ghostex/issues/3467)).
 - **The Inbox beside your chat stays open while you click in it.** It shows everything, can be resized, and one button moves it above the chat box and back. The Columns view is gone: everyone gets the list.
 - **Search in the Inbox.** The magnifier finds open and already answered cards and pages by title.
-- **A suggestion's buttons say Reply and Handle it.**
+- **Catch up has four clear buttons:** Snooze, Reply, Open or Discard, and Seen or an arrow that goes on and leaves the item in your Inbox. Dismiss is now called **Discard**, and a suggestion's reply button is now **Add to Chat**, which puts it straight into the chat box.
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
@@ -101,6 +108,7 @@
 - **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
 - **Live pages don't ask again what you already answered,** thanks to @suatkocar.
 - **A note beside picked answers goes with them, and a snoozed question always comes back,** thanks to @suatkocar.
+- **The end of the Inbox shows whole titles,** in the chat box and in the panel. The last one could stand there cut in half.
 
 ### 🌊 Sidebar and Flow
 
@@ -109,6 +117,7 @@
 - **Spaces come in when you need them.** The sidebar no longer shows an empty Spaces row. At 6 projects, and once more at 10, a card suggests organizing related projects into Spaces, like separate profiles, and swiping between them. Name one and tick its projects right in the sidebar, or choose **New Space** in the sidebar's menu any time before your first. Spaces you already have stay as they are.
 - **One button folds or opens all projects.** **Add Project** is now the first row of the sidebar's menu ([#3382](https://github.com/maddada/Ghostex/issues/3382)).
 - **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
+- **Active projects also shows Ghostex AI** while you have a recent chat with it on any of your computers, beside your recent chats without a project and your recent GBots.
 - **A folder that only an agent's worker used is no project of its own** in the list.
 - **Drag a pane by the handle at the top of it.** In the top row, the rest of the bar moves the window.
 - **Flow's overview shows your real chats, terminals and pages** on Windows and Linux too.
@@ -140,6 +149,7 @@
 - **Queued messages are one line** that opens in the keyboard's place.
 - **Write notes on a Live page** in a box that floats over it, and tap a picture to open it large.
 - **All your computers are in one list.**
+- **Spaces on your phone match your computer:** the same order, Home in place, and Autopilot only where your computer keeps it in view. Active projects also shows Ghostex AI and chats without a project while they are recent.
 
 ### 🩹 Fixes
 
@@ -163,6 +173,9 @@
 - **A message kept for an agent's next turn isn't lost when sending fails.** This is about `ghostex agents send --with-next`.
 - **Agents can click and take pictures in a browser tab that isn't on screen.**
 - **Films on Live pages no longer stop while they play.**
+- **Your Inbox answers reach a working agent right away,** no longer only when its turn ends, thanks to @gvastethecreator ([#3611](https://github.com/maddada/Ghostex/issues/3611)).
+- **Notices such as Branch changed stand above the Inbox,** no longer between it and the chat box.
+- **Collab has an icon of its own,** three joined dots, so you can tell it from the workers at a glance.
 - **Videos made with OpenRouter arrive, and start from the picture you give them,** thanks to @samuelxiong630 ([#3610](https://github.com/maddada/Ghostex/pull/3610)).
 - **Feedback that can't go out now waits and sends itself.** Ghostex keeps the report, says when it goes out, and shows you the link in the bell. **Send Bug / Feedback** lists what waits, and you can cancel it there. An agent that sends feedback for you gets the same answer, so it needs no timer.
 - **Linux: windows come back on the right screen, at the right size,** when you use several ([#3243](https://github.com/maddada/Ghostex/issues/3243)).

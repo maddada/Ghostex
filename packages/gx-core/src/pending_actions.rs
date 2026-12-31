@@ -245,7 +245,7 @@ fn failed_default(kind: PendingActionKind) -> String {
         PendingActionKind::PageArchive => "Ghostex did not archive the page.",
         PendingActionKind::PageChange => "Ghostex did not take the change request.",
         PendingActionKind::ShareLink => "Ghostex could not create the link.",
-        PendingActionKind::PageDismiss => "Ghostex did not dismiss the page.",
+        PendingActionKind::PageDismiss => "Ghostex did not discard the page.",
         PendingActionKind::PageSnooze => "Ghostex did not snooze the page.",
     }
     .to_string()
@@ -354,8 +354,8 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
         (PendingActionKind::PageChange, true) => "Change request not sent",
         (PendingActionKind::ShareLink, false) => "Creating share link",
         (PendingActionKind::ShareLink, true) => "Share link not created",
-        (PendingActionKind::PageDismiss, false) => "Dismissing page",
-        (PendingActionKind::PageDismiss, true) => "Page not dismissed",
+        (PendingActionKind::PageDismiss, false) => "Discarding page",
+        (PendingActionKind::PageDismiss, true) => "Page not discarded",
         (PendingActionKind::PageSnooze, false) => "Snoozing page",
         (PendingActionKind::PageSnooze, true) => "Page not snoozed",
     };

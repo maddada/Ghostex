@@ -7,6 +7,7 @@ use crate::ghostex_cli::session_groups;
 use super::*;
 
 pub(super) fn create_gxserver_quick_terminal(payload: &Value, flags: &Flags) -> CliResult<Value> {
+    refuse_agents_command_elsewhere(payload, flags)?;
     let cwd = node_path_resolve(&match payload.get("cwd") {
         Some(value) if !value.is_null() => js_string(value),
         _ => cwd_string(),
@@ -58,6 +59,26 @@ pub(super) fn create_gxserver_quick_terminal(payload: &Value, flags: &Flags) -> 
     }
     require_started_quick_terminal(&created)?;
     Ok(created)
+}
+
+/// A terminal an agent wants on another computer with a command of its own, refused before it is
+/// made: its start is refused there, and from here the empty terminal could not be removed.
+fn refuse_agents_command_elsewhere(payload: &Value, flags: &Flags) -> CliResult<()> {
+    let command = payload.get("command").and_then(Value::as_str);
+    if command.is_none_or(|command| command.trim().is_empty())
+        || rpc::caller_session_from_env().is_none()
+    {
+        return Ok(());
+    }
+    let target = rpc::resolve_gxserver_server_target(flags, payload)?;
+    if target.kind != "computer" {
+        return Ok(());
+    }
+    let computer = flags.text("computer").or(target.server_id);
+    let computer = computer.as_deref().unwrap_or("that computer");
+    Err(CliError::Other(
+        crate::connected_computers::user_acted::agents_start_refusal(computer),
+    ))
 }
 
 /// Takes back the row of a terminal gxserver refused to start, so nothing ran in it.
@@ -289,6 +310,9 @@ pub(super) fn create_gxserver_session(payload: &Value, flags: &Flags) -> CliResu
         ));
     }
     require_create_group(&project_id, group_id.as_deref(), flags)?;
+    if start {
+        refuse_agents_command_elsewhere(payload, flags)?;
+    }
     let input = string_or_empty(payload.get("input")).trim().to_string();
     // CDXC:AgentLauncher 2026-11-03 WHY: `command` is the Terminal Action that `run-action` runs. It goes to the provider start as one-shot `startupText`, the way the desktop starts an Action's command in its command pane and on a remote project. It used to be stored as `launchSettings.startupCommand`, which nothing reads, so the session opened as a bare shell and the Action never ran. Kept out of the row, a later wake does not run it again. Without `start` nothing runs it (`ghostex terminal` always passes `start` since 2026-12-11).
     // SEE-ALSO: apps/desktop/src/app/helpers/remote/sidebar_hud.rs (`gpui_create_remote_command_terminal`), apps/desktop/src/app/helpers/project/attach_terminal.rs.

@@ -282,7 +282,10 @@ pub struct SwitchProgress {
     pub phase: String,
     pub account_ready: Option<bool>,
     pub from_account_id: Option<String>,
+    pub from_account_name: Option<String>,
     pub to_account_id: Option<String>,
+    /// True when the switch moves the chat onto this computer's own login (`useOwnLogin`).
+    pub to_own_login: bool,
     pub updated_at: String,
     pub reason: Option<String>,
     /// The agent would not exit to its shell, so gxserver restarted the session on the new account
@@ -316,7 +319,12 @@ impl SwitchProgress {
                 .get("accountReady")
                 .and_then(serde_json::Value::as_bool),
             from_account_id: text("fromAccountId"),
+            from_account_name: text("fromAccountName").filter(|name| !name.is_empty()),
             to_account_id: text("toAccountId"),
+            to_own_login: object
+                .get("toOwnLogin")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true),
             updated_at: text("updatedAt").unwrap_or_default(),
             reason: text("reason").filter(|reason| !reason.is_empty()),
             reloaded: object.get("reloaded").and_then(serde_json::Value::as_bool) == Some(true),
@@ -454,8 +462,9 @@ pub fn switch_card_presentation(
     };
     // A switch that only changes the model stays on the same account (model_fallback.rs). A retry
     // of a failed switch to the account the session already reached is still an account switch.
-    let same_account =
-        progress.from_account_id.is_some() && progress.from_account_id == progress.to_account_id;
+    let same_account = !progress.to_own_login
+        && progress.from_account_id.is_some()
+        && progress.from_account_id == progress.to_account_id;
     // CDXC:Autopilot 2026-12-05 DECISION: User (Q513 A, Q524 A): an Autopilot switch names Autopilot while it switches and after ("Autopilot is switching to Work", then "Autopilot switched to Work"), and continues like an automatic switch, so it never says "Send your next message" (server/src/accounts/autopilot.rs `switching`).
     let autopilot = progress.source == "autopilot";
     let automatic = autopilot || progress.source == "automatic";
@@ -487,17 +496,24 @@ pub fn switch_card_presentation(
                 .find(|account| account.id.as_deref() == Some(id.as_str()))
         })
     };
-    let to = switch_card_account(
+    let mut to = switch_card_account(
         find(progress.to_account_id.as_ref()),
         &progress.provider,
         if verified {
-            "Active account"
+            if progress.to_own_login {
+                "Active login"
+            } else {
+                "Active account"
+            }
         } else {
             "Switching to"
         },
         true,
         now_ms,
     );
+    if progress.to_own_login {
+        to.label = "This computer's login".to_string();
+    }
     let heading = if phase == "failed" {
         if verified {
             "Couldn\u{2019}t continue the session"
@@ -601,6 +617,24 @@ pub fn switch_card_presentation(
     } else {
         None
     };
+    let found_from = find(progress.from_account_id.as_ref());
+    let mut from = switch_card_account(
+        found_from,
+        &progress.provider,
+        if verified {
+            "Previous account"
+        } else {
+            "Current account"
+        },
+        false,
+        now_ms,
+    );
+    if found_from.is_none() && progress.from_account_id.is_some() {
+        from.label = progress
+            .from_account_name
+            .clone()
+            .unwrap_or_else(|| "Removed account".to_string());
+    }
     Some(SwitchCardPresentation {
         phase: if finishing {
             "finishing".to_string()
@@ -610,17 +644,7 @@ pub fn switch_card_presentation(
         heading,
         lede,
         verified,
-        from: switch_card_account(
-            find(progress.from_account_id.as_ref()),
-            &progress.provider,
-            if verified {
-                "Previous account"
-            } else {
-                "Current account"
-            },
-            false,
-            now_ms,
-        ),
+        from,
         to,
         steps,
         failure,

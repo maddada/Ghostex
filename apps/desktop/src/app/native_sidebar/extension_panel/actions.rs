@@ -447,7 +447,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(not(ghostex_web))]
-    fn add_to_native_panel_coordinator_draft(
+    pub(crate) fn add_to_native_panel_coordinator_draft(
         &mut self,
         session: &SessionKey,
         draft: &str,
@@ -471,7 +471,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(ghostex_web)]
-    fn add_to_native_panel_coordinator_draft(
+    pub(crate) fn add_to_native_panel_coordinator_draft(
         &mut self,
         session: &SessionKey,
         draft: &str,

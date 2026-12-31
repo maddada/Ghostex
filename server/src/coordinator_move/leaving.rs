@@ -74,7 +74,7 @@ pub(super) fn not_movable(db: &Connection, session: &Value, key: &Key) -> Result
     }
     match switch::keeps_its_agent(db, session) {
         Some(reason) => Err(refuse(reason)),
-        None => Ok(()),
+        None => crate::accounts::apart::leaving::refuse(db, session),
     }
 }
 

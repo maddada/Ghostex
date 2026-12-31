@@ -385,13 +385,16 @@ fn review_count<'a>(rows: impl Iterator<Item = &'a Value>) -> usize {
         .count()
 }
 
-/// Whether the run's item `id` is for review: as the Inbox has it now, else as it started.
+/// Whether the run's item `id` is for review: as the Inbox has it now, else as it last had it. A done
+/// one stays as it was, or the reader, who stands there, would move with it to another section.
 fn is_review(run: &CatchUpState, statuses: &[Value], id: &str) -> bool {
-    statuses
-        .iter()
-        .find(|row| status_id(row) == id)
-        .or_else(|| started_row(run, id))
-        .is_some_and(super::inbox_review::is_review)
+    let listed = || statuses.iter().find(|row| status_id(row) == id);
+    let row = if run.is_done(id) {
+        started_row(run, id).or_else(listed)
+    } else {
+        listed().or_else(|| started_row(run, id))
+    };
+    row.is_some_and(super::inbox_review::is_review)
 }
 
 /// Whether its button is a Merge (`inbox_review::merges`).
@@ -408,6 +411,13 @@ impl CatchUpState {
             .iter()
             .find(|(settled, _)| settled == id)
             .map(|(_, how)| how.as_str())
+    }
+
+    /// Whether something was done with `id` here.
+    fn is_done(&self, id: &str) -> bool {
+        self.settled_as(id).is_some()
+            || self.read.iter().any(|(read, _)| read == id)
+            || self.later.iter().chain(&self.kept).any(|kept| kept == id)
     }
 
     /// What is left of it once it closes: the answers still waiting or on their way.
@@ -839,9 +849,9 @@ fn drawn(
         (approved, "approved"),
         (read, "seen"),
         (answered + settled("answered"), "answered"),
-        (later + run.kept.len(), "for later"),
+        (later + run.kept.len(), "skipped"),
         (settled("snoozed"), "snoozed"),
-        (settled("dismissed"), "dismissed"),
+        (settled("dismissed"), "discarded"),
     ]);
     // Only an item opened further down can leave some above it when the list ends.
     if !now.left.is_empty() {
@@ -890,7 +900,7 @@ fn drawn(
         "title": if run.part == Part::Finished { "That was everything" } else { "All caught up" },
         "chips": chips,
         "kept": kept_rows,
-        "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
+        "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "What you skipped stays in your Inbox." },
         "back": { "label": "Back to the chat", "command": close },
         // The last answer can still be undone here, so the card waits for that first. One press that took many keeps its Undo as long as it does outside Catch up (CDXC:Inbox 2026-12-26 on `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
         "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
@@ -1462,7 +1472,7 @@ pub fn handle(
                 let run = &mut state.extras.panels.inbox_catch_up;
                 run.later.push(id.clone());
                 run.kept_rows.extend(kept);
-                let step = Step::new(Took::Later, vec![id], "Kept for later", &title);
+                let step = Step::new(Took::Later, vec![id], "Skipped", &title);
                 steps::note(state, context, step.from(on.clone()));
             } else {
                 // A section's own button clears that section only.
@@ -1599,7 +1609,7 @@ pub fn handle(
                 run.kept_rows.push(json!({ "id": key, "kind": "ask", "askKind": row["kind"], "title": row["title"], "at": row["at"], "age": row["age"] }));
                 run.stand_at(&key);
                 let title = text(&row, "title");
-                let step = Step::new(Took::AskLater, vec![key.clone()], "Kept for later", title);
+                let step = Step::new(Took::AskLater, vec![key.clone()], "Skipped", title);
                 steps::note(state, context, step.from(Some(key)));
             }
         }

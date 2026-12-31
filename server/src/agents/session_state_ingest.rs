@@ -700,7 +700,7 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
     // sitting on an AskUserQuestion produces no output, so title ticks keep
     // firing while the question waits).
     carry_session_chat_prompt(&session, &mut activity_update.activity);
-    // A coordinator's turn that ends while its threads still work is stored as seen
+    // A coordinator's turn that ends while its workers run is stored as seen
     // (CDXC:Notifications 2026-11-14 in coordinators/quiet_turn_end.rs).
     // The end of the turn Ghostex's own idle compaction started changes nothing the user sees
     // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
@@ -708,6 +708,9 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
         super::idle_compaction::quiet_compaction_turn_end(&session, &mut activity_update);
     let quiet_turn_end = !compaction_turn_end
         && crate::coordinators::quiet_turn_end(repository, &session, &mut activity_update);
+    let quiet_answer = quiet_turn_end
+        .then(|| crate::coordinators::answers_user(repository, &session))
+        .flatten();
     if !compaction_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&session, &mut activity_update, client_presence);
     }
@@ -781,6 +784,7 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
     });
     if quiet_turn_end {
         result["quietTurnEnd"] = json!(true);
+        result["quietAnswer"] = json!(quiet_answer);
     }
     let result_activity = result
         .get("activity")

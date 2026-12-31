@@ -118,19 +118,26 @@ pub(crate) fn is_user_send(
     session_id: &str,
     text: &str,
 ) -> bool {
-    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
-        return false;
-    };
+    crate::storage::open_gxserver_database(paths)
+        .is_ok_and(|db| is_user_send_in(&db, project_id, session_id, text))
+}
+
+/// [`is_user_send`] on the caller's connection, so a write transaction may ask. Before the first
+/// send is recorded there is no table, and no send of the user's either.
+pub(crate) fn is_user_send_in(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) -> bool {
     let now = chrono::Utc::now().timestamp_millis();
-    user_sends_table(&db).is_ok()
-        && db
-            .query_row(
-                "SELECT 1 FROM session_chat_user_sends
-                 WHERE projectId = ?1 AND sessionId = ?2 AND text = ?3 AND atMs >= ?4 LIMIT 1",
-                rusqlite::params![project_id, session_id, text.trim(), now - USER_SEND_TTL_MS],
-                |_| Ok(()),
-            )
-            .is_ok()
+    db.query_row(
+        "SELECT 1 FROM session_chat_user_sends
+         WHERE projectId = ?1 AND sessionId = ?2 AND text = ?3 AND atMs >= ?4 LIMIT 1",
+        rusqlite::params![project_id, session_id, text.trim(), now - USER_SEND_TTL_MS],
+        |_| Ok(()),
+    )
+    .is_ok()
 }
 
 /// Whether one of the user's own callers sent `text` to the session (and forgets that one send).
@@ -745,6 +752,7 @@ mod tests {
         let peer = Principal::Peer {
             server_id: "S2".into(),
             name: "Laptop".into(),
+            user_acted: None,
         };
         // What the route does: `prepare`, then the handler records the send it accepts.
         let accept = |caller: &Principal, body: &mut Value| {

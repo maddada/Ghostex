@@ -89,6 +89,10 @@ fn program_words(words: Vec<String>) -> Vec<String> {
 }
 
 fn store_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = tests::STORE.with_borrow(Clone::clone) {
+        return path;
+    }
     ghostex_paths::GhostexPaths::resolve()
         .gxserver_state_dir()
         .join("native-custom-agent-commands.json")
@@ -181,6 +185,22 @@ fn expand_home(token: &str) -> String {
     }
 }
 
+/// Leaves the permission mode of a chat below Full permissions to its level: takes the permission
+/// switches of a custom agent's own command out of `args`, its arguments. `asks` is
+/// `AcpLaunchProfile::custom_agent_asks`.
+///
+/// CDXC:NativeApprovals 2026-12-29 WHY: a chat's level and its agent's own mode decide how a Native agent starts, for a custom agent's own command as for the built-in agents (the decision of 2026-11-25 at `spec::owner_command_requests_full_access`). An agent that follows keeps its command as saved.
+pub(crate) fn keep_own_mode(family: &str, asks: bool, args: &mut Vec<String>) {
+    let mut index = 0;
+    while index < args.len() {
+        let next = args.get(index + 1).map(String::as_str);
+        match crate::agents::permission_switch_width(family, &args[index], next, asks) {
+            0 => index += 1,
+            width => drop(args.drain(index..index + width)),
+        }
+    }
+}
+
 /// The saved command of custom agent `id` as (variables, program, arguments).
 pub(crate) fn command_argv(id: &str) -> Option<(Vec<(String, String)>, String, Vec<String>)> {
     if !is_valid_custom_agent_id(id) {
@@ -214,8 +234,116 @@ fn command_parts(command: &str) -> Option<(Vec<(String, String)>, String, Vec<St
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{command_parts, runs_own_command};
+pub(crate) mod tests {
+    use super::{command_parts, keep_own_mode, runs_own_command};
+
+    thread_local! {
+        /// The store of the test on this thread, in place of this computer's.
+        pub(super) static STORE: std::cell::RefCell<Option<std::path::PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Saves `command` for the custom agent `id` in a store of this test's own, kept in the folder
+    /// it returns.
+    pub(crate) fn save(id: &str, command: &str) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().expect("tempdir");
+        STORE.set(Some(folder.path().join("commands.json")));
+        super::sync(id, command).expect("saved command");
+        folder
+    }
+
+    #[test]
+    fn an_agents_own_command_keeps_everything_but_its_permission_mode() {
+        let mut args = ["run", "work", "--", "--model", "opus"]
+            .into_iter()
+            .chain(["--dangerously-skip-permissions", "--verbose"])
+            .chain(["--permission-mode", "bypassPermissions"])
+            .chain(["--permission-mode=bypassPermissions", "--add-dir", "x"])
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        keep_own_mode("claude", false, &mut args);
+        assert_eq!(
+            args.join(" "),
+            "run work -- --model opus --verbose --add-dir x"
+        );
+        let mut args = vec!["--permission-mode".to_string(), "acceptEdits".to_string()];
+        keep_own_mode("claude", false, &mut args);
+        assert_eq!(args.join(" "), "--permission-mode acceptEdits");
+        keep_own_mode("claude", true, &mut args);
+        assert!(args.is_empty());
+    }
+
+    #[test]
+    fn a_switch_to_terminal_keeps_the_chats_level() {
+        use crate::acp::AcpApprovalLevel::{Ask, Auto, FullAccess};
+        let _store = save(
+            "custom-work",
+            "/opt/none/work --dangerously-skip-permissions --verbose",
+        );
+        let profile = crate::acp::spec::AcpLaunchProfile {
+            custom_agent: Some("custom-work".to_string()),
+            ..Default::default()
+        };
+        let switched = |level, read_only| {
+            let spec = crate::acp::spec::spec_for_family("claude").expect("claude");
+            crate::acp::spec::build_cli_switch_argv_with_options(
+                spec, None, None, level, read_only, &profile, None, None, None,
+            )
+            .2
+            .join(" ")
+        };
+        for (level, read_only) in [(Ask, false), (Auto, false), (FullAccess, true)] {
+            let args = switched(level, read_only);
+            assert!(args.starts_with("--verbose"), "{args}");
+            assert!(!args.contains("--dangerously"), "{args}");
+        }
+        assert!(switched(Auto, false).contains("--permission-mode auto"));
+        assert!(!switched(Ask, false).contains("--permission-mode"));
+        assert!(switched(FullAccess, false).contains("--dangerously-skip-permissions"));
+    }
+
+    #[test]
+    fn a_switch_to_terminal_keeps_the_ask_picked_in_the_chat() {
+        use crate::acp::AcpApprovalLevel::{Ask, Auto};
+        let _store = save("custom-work", "/opt/none/work --permission-mode auto");
+        let switched = |level, chat_asks| {
+            let spec = crate::acp::spec::spec_for_family("claude").expect("claude");
+            let profile = crate::acp::spec::AcpLaunchProfile {
+                custom_agent: Some("custom-work".to_string()),
+                chat_asks,
+                ..Default::default()
+            };
+            crate::acp::spec::build_cli_switch_argv_with_options(
+                spec, None, None, level, false, &profile, None, None, None,
+            )
+            .2
+            .join(" ")
+        };
+        // Claude goes by the last mode named.
+        let asks = switched(Ask, true);
+        let last = asks.rsplit("--permission-mode ").next();
+        assert!(
+            last.is_some_and(|mode| mode.starts_with("default")),
+            "{asks}"
+        );
+        let follows = switched(Ask, false);
+        assert!(follows.starts_with("--permission-mode auto"), "{follows}");
+        assert!(!follows.contains("--permission-mode default"), "{follows}");
+        assert!(!switched(Auto, true).contains("--permission-mode default"));
+
+        let chat = |settings: serde_json::Value| {
+            crate::acp::approval::chat_names_ask(
+                &serde_json::json!({ "runtimeSettings": settings }),
+            )
+        };
+        assert!(chat(
+            serde_json::json!({ "acpApprovalLevel": "ask", "acpApprovalLevelPicked": true })
+        ));
+        assert!(!chat(serde_json::json!({ "acpApprovalLevel": "ask" })));
+        assert!(!chat(
+            serde_json::json!({ "acpApprovalLevel": "auto", "acpApprovalLevelPicked": true })
+        ));
+    }
 
     #[test]
     fn claude_runs_own_command_only_for_another_program() {

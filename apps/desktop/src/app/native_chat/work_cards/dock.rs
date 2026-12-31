@@ -242,7 +242,9 @@ impl NativeChatView {
                 .overflow_x_hidden()
                 .rounded_b(px(12.0 * s - 1.0));
             let mut list = self.inbox_sections(&lists, limit, p, cx);
-            list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
+            list = list
+                .child(self.board.dock_opened.content_end(&self.board.dock_scroll))
+                .child(self.board.dock_end.element(&self.board.dock_scroll, 0.0));
             // What is kept is the height of what the list holds, so a low pane still cuts it.
             let kept = kept.map(|height| height.min(list_height));
             // What the search found stands in the list's place, at the same height.
@@ -527,7 +529,11 @@ impl NativeChatView {
         // the circle with the number of how many they have". A section header has no band fill of
         // its own (supersedes the blurred-art band of earlier today); its count badge sets it apart.
         let header = parts.remove(0);
-        super::sticky_section::sticky_section(header, parts, self.inbox_scroll_drawn())
+        let end = match self.board.drawing_panel.get() {
+            true => self.board.panel_end.clone(),
+            false => self.board.dock_end.clone(),
+        };
+        super::sticky_section::sticky_section(header, parts, self.inbox_scroll_drawn(), end)
             .into_any_element()
     }
 

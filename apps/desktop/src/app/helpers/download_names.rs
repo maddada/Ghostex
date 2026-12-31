@@ -1,11 +1,18 @@
-//! Names for files another computer sends here (the remote screen's shared files, Files' Download).
+//! Names for files another computer or a page sends here (the remote screen's shared files, Files'
+//! Download, a page's downloads).
 
 use std::path::{Path, PathBuf};
 
-/// The other computer names the file, so nothing in the name may lead out of the folder.
+/// The other side names the file, so nothing in the name may lead out of the folder, and no unseen
+/// character may make its ending read as another (`photo\u{202e}gpj.exe`).
+/// SEE-ALSO: `safe_name` in server/src/visual_pages/saves.rs.
 pub(crate) fn safe_file_name(name: &str) -> String {
     let name: String = name
         .chars()
+        .filter(|c| {
+            !matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{61c}')
+        })
         .map(|c| {
             if c.is_control() || "/\\:*?\"<>|".contains(c) {
                 '_'

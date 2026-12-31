@@ -1099,6 +1099,10 @@ pub(crate) async fn persist_approval_level(
                 super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY.to_string(),
                 json!(true),
             );
+            // The later pick counts, also over an earlier "Restart in Full permissions".
+            if level == super::AcpApprovalLevel::Ask {
+                runtime_settings.remove(crate::session_chat_mode_restart::START_IN_BYPASS_KEY);
+            }
         } else {
             runtime_settings.remove(super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
         }
@@ -1118,6 +1122,49 @@ pub(crate) async fn persist_approval_level(
     })??;
     invalidate_channel_state(project_id, session_id);
     Ok(())
+}
+
+/// [`super::approval::follow_again`] on the saved chat, when it runs in Terminal.
+pub(crate) async fn let_terminal_follow_again(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let pid = project_id.to_string();
+    let sid = session_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+        let repository = DomainRepository::new(&db, server_id.as_str());
+        let Some(session) = repository.get_session(&pid, &sid)? else {
+            return Ok(());
+        };
+        if super::session_is_acp(&session) {
+            return Ok(());
+        }
+        let settings = |key: &str| session.get(key).and_then(Value::as_object);
+        let mut runtime_settings = settings("runtimeSettings").cloned().unwrap_or_default();
+        if !super::approval::follow_again(&mut runtime_settings, settings("launchSettings")) {
+            return Ok(());
+        }
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(pid));
+        update.insert("sessionId".to_string(), json!(sid));
+        update.insert(
+            "runtimeSettings".to_string(),
+            Value::Object(runtime_settings),
+        );
+        repository.update_session(&update).map(|_| ())
+    })
+    .await
+    .map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("Could not save the chat's approval level: {error}"),
+    })?
 }
 
 /// Read the session's current ACP approval level (live channel first, then persisted SQLite value,
@@ -1161,24 +1208,29 @@ pub(crate) async fn current_approval_level(
     .unwrap_or_default()
 }
 
-/// Refuse any non-owner attempt to raise an ACP session's approval level.
+/// What a caller that may not raise a session's approval level hears.
+pub(crate) const RAISE_REFUSED: &str =
+    "Only your own devices can raise a session's approval level.";
+
+/// Refuse a raise of an ACP session's approval level with `raise_refusal`, which is `None` for a
+/// caller that may (`connected_computers::user_acted::raise_refusal`).
 pub(crate) async fn check_approval_level_change_allowed(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     target: super::AcpApprovalLevel,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<(), DomainStateError> {
-    if is_user_device {
+    let Some(refusal) = raise_refusal else {
         return Ok(());
-    }
+    };
     let current = current_approval_level(state, project_id, session_id).await;
     if super::AcpApprovalLevel::may_transition_without_owner(current, target) {
         return Ok(());
     }
     Err(DomainStateError {
         code: "forbidden",
-        message: "Only your own devices can raise a session's approval level.".to_string(),
+        message: refusal.to_string(),
     })
 }
 
@@ -1552,7 +1604,8 @@ pub(crate) async fn set_approval_level(
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
     crate::stop_asking::level_was_picked(project_id, session_id);
-    set_approval_level_locked(state, project_id, session_id, level, is_user_device).await
+    let raise_refusal = (!is_user_device).then_some(RAISE_REFUSED);
+    set_approval_level_locked(state, project_id, session_id, level, raise_refusal).await
 }
 
 /// Turns on Skip permissions for one chat after the user allowed one request on its card
@@ -1583,7 +1636,7 @@ pub(crate) async fn skip_permissions_from_card<Wanted: std::future::Future<Outpu
     let raised = FROM_ONE_CARD
         .scope(
             FromCard { follows },
-            set_approval_level_locked(state, project_id, session_id, level, true),
+            set_approval_level_locked(state, project_id, session_id, level, None),
         )
         .await;
     crate::stop_asking::settle_after_raise(state, project_id, session_id);
@@ -1606,9 +1659,9 @@ async fn set_approval_level_locked(
     project_id: &str,
     session_id: &str,
     level: super::AcpApprovalLevel,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<Value, DomainStateError> {
-    check_approval_level_change_allowed(state, project_id, session_id, level, is_user_device)
+    check_approval_level_change_allowed(state, project_id, session_id, level, raise_refusal)
         .await?;
 
     let (previous_level, previous_picked) = {
@@ -1638,8 +1691,12 @@ async fn set_approval_level_locked(
     };
 
     // Persist BEFORE pushing to `acp-host` so channel open/reconnect can never read a stale level.
-    // A chat that follows the computer keeps no pick of its own (`saved_level_counts`).
-    let picked = !FROM_ONE_CARD.try_with(|card| card.follows).unwrap_or(false);
+    // Only the user's own pick fixes a level for the chat. Anyone else's is what it runs on now,
+    // except Ask, and leaves a mark the user's pick set. A chat that follows the computer keeps no
+    // pick of its own (`saved_level_counts`).
+    let follows = FROM_ONE_CARD.try_with(|card| card.follows).unwrap_or(false);
+    let picked = !follows
+        && (raise_refusal.is_none() || level == super::AcpApprovalLevel::Ask || previous_picked);
     persist_approval_level(state, project_id, session_id, level, picked).await?;
 
     if live(project_id, session_id, "mode").is_some() {
@@ -1730,14 +1787,14 @@ pub(crate) async fn cycle_mode(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
     crate::stop_asking::level_was_picked(project_id, session_id);
     let current = current_approval_level(state, project_id, session_id).await;
     let next = current.next_in_cycle();
-    set_approval_level_locked(state, project_id, session_id, next, is_user_device).await
+    set_approval_level_locked(state, project_id, session_id, next, raise_refusal).await
 }
 
 /// Probe whether the session's `zmx`/`wmx` provider is confirmed missing on disk.
@@ -1758,6 +1815,25 @@ fn zmx_session_confirmed_missing(session: &Value) -> bool {
     )
     .map(|result| result.exit_code == 1)
     .unwrap_or(false)
+}
+
+/// [`super::approval::chat_names_ask`] by what is saved right now, for a switch that already holds
+/// the session's lock: a level picked while it waited counts. An unreadable row counts as naming it.
+async fn chat_names_ask_now(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let (project_id, session_id) = (project_id.to_string(), session_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        DomainRepository::new(&db, server_id.as_str())
+            .get_session(&project_id, &session_id)
+            .ok()
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_none_or(|session| super::approval::chat_names_ask(&session))
 }
 
 /// Switch a running ACP session in-place into its interactive CLI terminal inside the same `zmx` PTY.
@@ -1846,11 +1922,12 @@ pub(crate) async fn switch_to_cli(
     )
     .is_some()
     {
+        let chat_asks = chat_names_ask_now(state, project_id, session_id).await;
         let reply = request(
             project_id,
             session_id,
             "switch_to_cli",
-            json!({ "interrupt": interrupt }),
+            json!({ "interrupt": interrupt, "chatAsks": chat_asks }),
             Duration::from_secs(15),
         )
         .await

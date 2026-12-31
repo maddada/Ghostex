@@ -8,9 +8,10 @@
 use super::model::SettingsTabId;
 use super::store::SettingsStore;
 use super::tabs::general::muted;
+use super::tabs::security::agent_changes;
 use super::tabs::{
-    accounts, autopilot, cloud_boxes, coordinators, integrations, media_gen, projects, remote,
-    secrets, voice_agent, voice_dictate, workspaces,
+    accounts, autopilot, cloud_boxes, coordinators, integrations, media_gen, permissions, projects,
+    remote, secrets, voice_agent, voice_dictate, workspaces,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +60,34 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
             in_turn(answered, [("/api/managedTools", params)])
         },
         shape: |store, answered| rows(integrations::tool_rows_of(store, said(answered, 0))),
+    },
+    // GBots first: while they are off, that is an error and the rest isn't asked. The page then
+    // counts by the settings, which name every project with a level of its own.
+    FirstRead {
+        page: SettingsTabId::Permissions,
+        lists: &[permissions::EXCEPTIONS],
+        services: false,
+        next: |answered| {
+            let reads = [
+                ("/api/gbots", json!({ "op": "list" })),
+                ("/api/autopilot", json!({ "op": "read", "limit": 0 })),
+            ];
+            in_turn(answered, reads)
+        },
+        shape: |store, answered| {
+            let count = permissions::exception_rows_of(store, said(answered, 0), said(answered, 1));
+            rows([(permissions::EXCEPTIONS, count)])
+        },
+    },
+    FirstRead {
+        page: SettingsTabId::Permissions,
+        lists: &[agent_changes::LIST],
+        services: false,
+        next: |answered| in_turn(answered, [agent_changes::first_read()]),
+        shape: |_, answered| {
+            let count = agent_changes::rows_of(said(answered, 0));
+            rows(count.map(|count| (agent_changes::LIST, count)))
+        },
     },
     FirstRead {
         page: SettingsTabId::Workspaces,
@@ -293,6 +322,7 @@ mod tests {
                     "personal": { "workspaceId": "personal", "name": "Personal", "kind": "personal" },
                 },
             } }),
+            ("/api/agentControls", _) => json!({ "count": 0 }),
             (voice_agent::shape::SHAPE, _) => json!({ "keys": {} }),
             (coordinators::SHAPE, _) => json!({ "computers": 1 }),
             ("/api/autopilot", _) => json!({ "config": { "enabled": false } }),

@@ -457,6 +457,12 @@ impl WorkAsk {
         self.settled_at.is_none()
     }
 
+    /// Whether the coordinator's own `item ask` rang when it was asked: one that names a question
+    /// its chat or a page asked rings there, and a thread's rings from that thread.
+    pub(crate) fn rings_when_asked(&self) -> bool {
+        self.from_thread.is_none() && self.chat_question != Some(true)
+    }
+
     /// The whole answer as an agent reads it: what was picked, then the note beside it.
     pub fn answer_words(&self) -> String {
         answer_with_note(&self.answered, &self.answer_note)

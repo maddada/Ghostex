@@ -104,9 +104,17 @@ pub(crate) async fn relay(
     let Some((sid, path)) = uri.path().strip_prefix(PREFIX).and_then(split) else {
         return refuse(StatusCode::NOT_FOUND);
     };
+    // A download is kept and named here; only its recording comes from the other computer.
+    if super::saves::is_save_route(path) {
+        if computers::find(sid).is_none() {
+            return refuse(StatusCode::BAD_GATEWAY);
+        }
+        return super::saves::handle(method, uri.path(), uri.query(), headers, body).await;
+    }
     let Some(id) = allowed(&method, path) else {
         return refuse(StatusCode::NOT_FOUND);
     };
+    let in_app = super::saves::opened_in_app(headers);
     let limit = if method == Method::GET {
         0
     } else if path.ends_with("/image") {
@@ -126,6 +134,9 @@ pub(crate) async fn relay(
     let port = state.config.listeners.local.port;
     if super::is_video_route(path) {
         let url = format!("{}{PEER}{sid}{path}", computer.base_url);
+        if let Some(name) = super::saves::download_name(uri.query()) {
+            return download_video(computer, url, port, name).await;
+        }
         let range = headers.get(header::RANGE).cloned();
         return tokio::task::spawn_blocking(move || relay_video(&computer, &url, range, port))
             .await
@@ -156,10 +167,14 @@ pub(crate) async fn relay(
         let agent = crate::http_agent::answering_agent();
         let auth = format!("Bearer {}", computer.token());
         let mut answer = if method == Method::GET {
-            agent
+            let mut asked = agent
                 .get(&url)
                 .header("authorization", auth)
-                .header(PORT, port.to_string())
+                .header(PORT, port.to_string());
+            if in_app {
+                asked = asked.header(super::saves::APP_PAGE_HEADER, "1");
+            }
+            asked
                 .config()
                 .max_redirects(0)
                 .timeout_global(Some(Duration::from_secs(30)))
@@ -199,7 +214,7 @@ pub(crate) async fn relay(
         };
         let csp = policy
             .as_deref()
-            .map(|p| format!("sandbox allow-scripts allow-forms allow-popups; {p}"))
+            .map(|p| format!("{}; {p}", super::saves::sandbox(in_app)))
             .unwrap_or_else(|| "sandbox; default-src 'none'".into());
         let mut builder = axum::http::Response::builder()
             .status(status)
@@ -358,6 +373,83 @@ fn picture_type(sent: Option<&str>) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|kind| sent == Some(*kind))
+}
+
+/// The whole recording as a file to save, asked for one part at a time like a player would.
+async fn download_video(
+    computer: computers::ConnectedComputer,
+    url: String,
+    port: u16,
+    name: String,
+) -> RoutedResponse {
+    let computer = std::sync::Arc::new(computer);
+    let part = move |start: u64| {
+        let (computer, url) = (computer.clone(), url.clone());
+        async move {
+            let answer = tokio::task::spawn_blocking(move || {
+                let range = HeaderValue::from_str(&format!("bytes={start}-")).ok()?;
+                relay_video(&computer, &url, Some(range), port)
+            })
+            .await
+            .ok()??
+            .response;
+            let total = answer
+                .headers()
+                .get(header::CONTENT_RANGE)?
+                .to_str()
+                .ok()?
+                .strip_prefix(&format!("bytes {start}-"))?
+                .split_once('/')?
+                .1
+                .parse::<u64>()
+                .ok()?;
+            let bytes = to_bytes(answer.into_body(), VIDEO_RANGE_MAX_BYTES as usize)
+                .await
+                .ok()?;
+            Some((bytes, total))
+        }
+    };
+    let Some((first, total)) = part(0).await else {
+        return refuse(StatusCode::BAD_GATEWAY);
+    };
+    let sent = first.len() as u64;
+    let rest = futures_util::stream::try_unfold(sent, move |done| {
+        let next = part(done);
+        async move {
+            if done >= total {
+                return Ok(None);
+            }
+            match next.await {
+                Some((bytes, now)) if now == total && !bytes.is_empty() => {
+                    let done = done + bytes.len() as u64;
+                    Ok(Some((bytes, done)))
+                }
+                // An error ends the answer short of its length, so the browser says it failed.
+                _ => Err(std::io::Error::other(
+                    "The other computer stopped answering.",
+                )),
+            }
+        }
+    });
+    let first = futures_util::stream::once(async move { Ok::<_, std::io::Error>(first) });
+    let mut response = axum::http::Response::new(Body::from_stream(
+        futures_util::StreamExt::chain(first, rest),
+    ));
+    for (name, value) in [
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (header::CONTENT_LENGTH, total.to_string()),
+        (header::CACHE_CONTROL, "no-store".to_string()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+    ] {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    super::saves::as_download(&mut response, &name);
+    RoutedResponse {
+        endpoint_path: None,
+        response,
+    }
 }
 
 /// `bytes=<start>-` or `bytes=<start>-<end>`, cut to [`VIDEO_RANGE_MAX_BYTES`].

@@ -392,6 +392,55 @@ fn a_dropped_move_never_opens_and_leaves_nothing() {
     assert!(old.may_start(&here));
 }
 
+/// The other computer's Ghostex is older and doesn't know one of the records: it refuses before the
+/// key is out. Nothing is there then, all of it is still here, and it goes once that one is updated.
+#[test]
+fn a_computer_that_does_not_know_a_record_leaves_the_coordinator_whole() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let led = coordinators::list_open_threads(&old.db()).expect("workers");
+    coordinators::set_thread_observed_working(&old.db(), &led[0].project_id, &led[0].session_id)
+        .expect("works");
+    let kept = |on: &Computer, key: &Key| records::Records::read(&on.db(), key).expect("records");
+    let owes = |on: &Computer, key: &Key| {
+        let row = format!("coordinatorAllDoneOwed/{}/{}", key.0, key.1);
+        coordinators::read_metadata(&on.db(), &row).expect("note")["owed"] == true
+    };
+    let before = kept(&old, &here);
+    assert!(owes(&old, &here));
+
+    let mut parcel = old.pack(&here, &new);
+    let mut contents: Value = parcel.open().expect("contents");
+    let own = contents["records"]["own"].as_object_mut().expect("own");
+    own.insert("coordinatorNotKnownThere/{}".into(), json!("{}"));
+    let contents: parcel::Contents = serde_json::from_value(contents).expect("contents");
+    parcel.fill(&contents).expect("filled");
+    for _ in 0..2 {
+        let refused = new.receive(&parcel).expect_err("refused");
+        assert!(refused.message.starts_with("Update Ghostex"), "{refused:?}");
+    }
+    arriving::drop_it(&new.state, &new.db(), &parcel.move_id).expect("dropped");
+    let there: i64 = new
+        .db()
+        .query_row("SELECT COUNT(*) FROM coordinators", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(there, 0);
+
+    assert!(durable::write(&old.db(), |step| ledger::end(step, &parcel.move_id)).expect("ended"));
+    assert!(old.may_start(&here) && old.has(&here) && owes(&old, &here));
+    assert_eq!(kept(&old, &here), before);
+    assert_eq!(old.queued(&here), ["What about the door?"]);
+    let still = coordinators::list_open_threads(&old.db()).expect("workers");
+    assert_eq!(still.len(), 1);
+    assert!(still[0].observed_working);
+
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    assert!(owes(&new, &key(&there)));
+}
+
 #[test]
 fn a_file_that_got_lost_is_sent_again() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
@@ -896,6 +945,29 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
 }
 
 #[test]
+fn a_coordinator_whose_account_keeps_its_chats_apart_stays() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let db = old.db();
+    let look = || look::about(&old.state, &db, &here).expect("look").0["refused"].clone();
+    let mut runtime = crate::agents::object_field(
+        &look::about(&old.state, &db, &here).unwrap().1,
+        "runtimeSettings",
+    );
+    runtime.insert("accountId".into(), json!("claude-2"));
+    DomainRepository::new(&db, old.id())
+        .update_session(&params(json!({
+            "projectId": here.0, "sessionId": here.1, "runtimeSettings": runtime,
+        })))
+        .expect("account");
+    assert_eq!(look(), Value::Null);
+    crate::accounts::apart::save(&db, "claude-2", true).expect("kept apart");
+    let words = look();
+    let words = words.as_str().expect("refused");
+    assert!(words.contains("keeps its chats apart"), "{words}");
+}
+
+#[test]
 fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();
@@ -1280,13 +1352,13 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         );
     }
 
-    // Another switch stays in the command, so it is refused in words.
+    // A mode switch steps back too when the move starts it asking (accept_all.rs `with_own_mode`),
+    // so it starts there asking as it did.
     let edits = "/opt/team/start-claude --permission-mode acceptEdits";
-    let refused = there(edits, &asked);
-    let words = refused["refused"].as_str().expect("refused");
-    assert!(
-        words.contains("Team Claude") && words.contains("Laptop"),
-        "{words}"
+    let fine = there(edits, &asked);
+    assert_eq!(
+        (&fine["refused"], &fine["approval"]),
+        (&Value::Null, &asked)
     );
     // One that did as much already does nothing more there.
     let same = json!({ "chat": "ask", "command": AcpApprovalLevel::AutoEdits });

@@ -639,7 +639,7 @@ pub(super) fn ask_card(
         "key": key,
         "item": reference,
         "ask": tag,
-        "label": "Dismissed",
+        "label": "Discarded",
     });
     // Mark answered in its ⋯ menu: answered in the chat box already, so it closes as a Reply
     // does, with words that say where (the CDXC:Coordinators 2026-11-16 DECISION on
