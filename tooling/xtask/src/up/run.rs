@@ -307,8 +307,8 @@ pub fn replacing() -> bool {
     file("replacing").exists()
 }
 
-/// Runs a start with its output in the build log, and ends it with everything it started when the user presses Ctrl+C.
-pub fn build(command: &mut Command) -> Res<i32> {
+/// Runs a start with its output in the build log, and ends it with everything it started when the user presses Ctrl+C. Returns its exit code and how long it worked, without the wait for its turn.
+pub fn build(command: &mut Command) -> Res<(i32, Duration)> {
     let log = OpenOptions::new()
         .create(true)
         .append(true)
@@ -319,22 +319,32 @@ pub fn build(command: &mut Command) -> Res<i32> {
         .stdout(log)
         .spawn()
         .map_err(|error| crate::util::spawn_error(command, error))?;
-    let mut waiting = false;
+    let mut began = Instant::now();
+    // None: not looked at yet, or it never had to wait.
+    let mut waiting = None;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status.code().unwrap_or(1));
+            return Ok((status.code().unwrap_or(1), began.elapsed()));
         }
         if cancelled() && !replacing() {
             end_tree(child.id());
             let _ = child.wait();
             bail!("{STOPPED}");
         }
-        if !waiting
-            && cfg!(target_os = "linux")
-            && build_log().contains("test-slot: waiting to start")
-        {
-            waiting = true;
-            say("Other heavy work runs on this computer. This one is next and starts by itself.");
+        if cfg!(target_os = "linux") && waiting != Some(false) {
+            let log = build_log();
+            if waiting.is_none() && log.contains("test-slot: waiting to start") {
+                waiting = Some(true);
+                say("Other heavy work runs on this computer. This one is next and starts by itself.");
+            }
+            // The start's own first line.
+            if log.contains("\n[1] ") || log.starts_with("[1] ") {
+                if waiting == Some(true) {
+                    say("Its turn has come, building now.");
+                    began = Instant::now();
+                }
+                waiting = Some(false);
+            }
         }
         sleep_ms(500);
     }

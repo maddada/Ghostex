@@ -8,7 +8,6 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
 
 use crate::rebuild::{self, health};
 use crate::util::{self, acquire_start_lock, format_duration, root, Res};
@@ -182,7 +181,6 @@ fn build_and_install(opts: &Options) -> Res<i32> {
     ));
     let marks = health::LogMarks::now();
     let output = store::BuildOutput::before();
-    let began = Instant::now();
     // macOS builds and installs in one start: its installed bundle alone may claim documents in Finder, so a --build-only one is not the same app.
     let one_start = cfg!(target_os = "macos") && !opts.build_only;
     let prepare = |command: &mut Command| {
@@ -206,14 +204,14 @@ fn build_and_install(opts: &Options) -> Res<i32> {
         machine::in_turn(&own, &["start", "--build-only"])
     };
     prepare(&mut build);
-    let mut code = run::build(&mut build)?;
+    let (mut code, mut took) = run::build(&mut build)?;
     if code != 0 && !run::replacing() {
         if let Some(why) = rebuild::kache_retry(&mut build, &run::build_log()) {
             run::say(&format!("Trying once more, {why}."));
-            code = run::build(&mut build)?;
+            (code, took) = run::build(&mut build)?;
         }
     }
-    output.after(began.elapsed());
+    output.after(took);
     if code != 0 {
         return Ok(failed(code));
     }
@@ -222,18 +220,18 @@ fn build_and_install(opts: &Options) -> Res<i32> {
         run::say(&format!(
             "Built {} in {}. Nothing was installed.",
             get::name(&commit),
-            format_duration(began.elapsed())
+            format_duration(took)
         ));
         return Ok(0);
     }
     if !one_start {
-        run::say(&format!("Built in {}.", format_duration(began.elapsed())));
+        run::say(&format!("Built in {}.", format_duration(took)));
         let mut install = util::command(&own);
         install
             .args(["start", "--install-only"])
             .env(INSTALL_ENV, "1");
         prepare(&mut install);
-        code = run::build(&mut install)?;
+        code = run::build(&mut install)?.0;
         if code != 0 {
             return Ok(failed(code));
         }
@@ -257,7 +255,7 @@ fn go_back() -> Res<i32> {
         .arg("start")
         .arg(format!("--install-only={}", previous.app.display()))
         .env(INSTALL_ENV, "back");
-    let code = run::build(&mut install)?;
+    let (code, _) = run::build(&mut install)?;
     if code != 0 {
         return Ok(failed(code));
     }
