@@ -182,6 +182,10 @@ impl AccountsTab {
         match state["state"].as_str() {
             Some("waiting" | "checking") => {
                 // A newer sign-in (Try again in the chat) is the one to follow.
+                let newer = flow.sign_in_id.is_some() && flow.sign_in_id != id;
+                // Kept for when it fails: a failed one no longer says it was a switch, and one
+                // started elsewhere wasn't pressed here.
+                flow.switch = state["switching"] == true || (flow.switch && !newer);
                 flow.sign_in_id = id;
                 flow.failed = None;
                 let url = state["url"]
