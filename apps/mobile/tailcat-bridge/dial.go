@@ -30,9 +30,11 @@ type Dial struct {
 	id        string
 	addresses []string
 	stagger   time.Duration
-	ctx       context.Context
-	cancel    context.CancelFunc
-	turn      int
+	// patience is how long a tunnel that is there already may take to answer.
+	patience time.Duration
+	ctx      context.Context
+	cancel   context.CancelFunc
+	turn     int
 
 	mu      sync.Mutex
 	address int
@@ -42,7 +44,7 @@ type Dial struct {
 // NewDial prepares an attempt to reach machine id. From here on StopForward ends it, started or not.
 func NewDial(id string) *Dial {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Dial{id: id, stagger: defaultStagger, ctx: ctx, cancel: cancel}
+	d := &Dial{id: id, stagger: defaultStagger, patience: reachabilityTimeout, ctx: ctx, cancel: cancel}
 	mu.Lock()
 	defer mu.Unlock()
 	lastTurn++
@@ -258,12 +260,15 @@ func (d *Dial) acquire(address string, remotePort int) lane {
 			log.Printf("tailcat[%s]: waiting for the tunnel already connecting", id)
 		} else {
 			f.leave()
-			_, err := f.check(ctx, false, 1)
+			err := d.reuse(f)
 			if err == nil {
 				return lane{f: f, port: port, reused: true}
 			}
 			if ctx.Err() != nil {
 				return lane{err: errCalledOff}
+			}
+			if errors.Is(err, errSilent) && f.carriesSSH() {
+				return lane{err: fmt.Errorf("tailcat: cannot reach paired machine: %w", err)}
 			}
 			stopForwardIf(id, f)
 			if attempt == 0 {
@@ -284,6 +289,24 @@ func (d *Dial) acquire(address string, remotePort int) lane {
 			return lane{err: f.readyErr}
 		}
 		return lane{f: f, port: port}
+	}
+}
+
+// reuse checks a tunnel that is there already and repairs it in place.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// The app dials beside an SSH connection that went silent. A tunnel that stayed silent over one repair was stopped, 3 to 6 s after the dial began, and the connection in it with it, although it would have gone on by itself once the network was back. While nothing at all comes from the computer a new tunnel gets no further either: it goes the same way, and one relay serves only the newest of two tunnels with one key. So a tunnel with an SSH connection in it is repaired until it answers or the dial's time is over, and it stays after that too: the connection's own watch decides when it is lost.
+func (d *Dial) reuse(f *forward) error {
+	ctx, cancel := context.WithTimeout(d.ctx, d.patience)
+	defer cancel()
+	for {
+		_, err := f.check(ctx, false, 1)
+		if err != nil && ctx.Err() != nil {
+			return errSilent
+		}
+		if !errors.Is(err, errSilent) || !f.carriesSSH() {
+			return err
+		}
 	}
 }
 

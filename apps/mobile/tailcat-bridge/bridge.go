@@ -849,6 +849,12 @@ func (f *forward) staysBeside(address string) bool {
 	return f.ssh > 0 && relayName(f.token) != relayName(address)
 }
 
+func (f *forward) carriesSSH() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return f.ssh > 0
+}
+
 // sshEndedLocked follows the end of f's last SSH connection: the machine's
 // tunnel is the one that still carries one, and f goes unless it is in use.
 func sshEndedLocked(f *forward) {
