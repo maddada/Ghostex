@@ -778,22 +778,15 @@ fn locale_date_time(value: &str, context: &crate::ChatContext) -> String {
             &context.clock_format,
         );
     }
-    let iso = crate::menus::time::iso_from_millis(millis);
-    // `M/D/YYYY, h:mm:ss AM` from the ISO parts, which are UTC; the host's offset is not applied
-    // because the engine's own answer here is already environment dependent.
-    let (date, time) = iso.split_at(10);
-    let year: i64 = date[0..4].parse().unwrap_or_default();
-    let month: u32 = date[5..7].parse().unwrap_or_default();
-    let day: u32 = date[8..10].parse().unwrap_or_default();
-    let hour: u32 = time[1..3].parse().unwrap_or_default();
-    let minute = &time[4..6];
-    let second = &time[7..9];
-    let meridiem = if hour < 12 { "AM" } else { "PM" };
-    let clock = match hour % 12 {
-        0 => 12,
-        other => other,
-    };
-    format!("{month}/{day}/{year}, {clock}:{minute}:{second} {meridiem}")
+    // `M/D/YYYY, h:mm:ss AM`, local too: since every user starts on `1:30 PM`, a host that passed
+    // its format can look like one that passed none.
+    let at = crate::transcript::message_time::civil(millis, context.utc_offset_minutes);
+    let second =
+        (millis + i64::from(context.utc_offset_minutes) * 60_000).rem_euclid(60_000) / 1_000;
+    let clock = context
+        .clock_format
+        .clock_with_seconds(at.hour, at.minute, second as u32);
+    format!("{}/{}/{}, {clock}", at.month, at.day, at.year)
 }
 
 #[cfg(test)]

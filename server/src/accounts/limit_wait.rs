@@ -1093,7 +1093,7 @@ fn pool_body(wait: &Value) -> String {
 fn local_clock_short(at: DateTime<Utc>) -> String {
     let local = at.with_timezone(&chrono::Local);
     let today = chrono::Local::now().date_naive();
-    let clock = local.format("%-I:%M %p");
+    let clock = crate::clock_text::moment(&local, "{time}");
     if local.date_naive() == today {
         format!("{clock}")
     } else if Some(local.date_naive()) == today.succ_opt() {

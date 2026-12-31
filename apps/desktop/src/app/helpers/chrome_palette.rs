@@ -32,11 +32,13 @@ pub(crate) fn chrome_uses_light_appearance() -> bool {
 /// User: the theme also colours the Docs, Kanban and Automate views. The event now carries the
 /// resolved chrome colour and the content colour (the chat's step off it) next to the appearance,
 /// and the pages publish them as `--app-chrome-background` / `--app-background`. `glass` says
-/// whether the page is a card on window glass, which the pages publish as `data-window-glass`.
+/// whether the page is a card on window glass, which the pages publish as `data-window-glass`, and
+/// `hour24` how Settings writes times (CDXC:TimeFormat 2026-12-31 in packages/i18n/src/clock.rs).
 pub(crate) fn workarea_theme_script(light: bool, chrome: u32, content: u32, glass: bool) -> String {
     let theme = if light { "light" } else { "dark" };
+    let hour24 = ghostex_i18n::clock::hour24();
     format!(
-        "window.ghostexGpui = window.ghostexGpui || {{}}; window.ghostexGpui.workareaTheme = '{theme}'; window.ghostexGpui.workareaChrome = '#{chrome:06x}'; window.ghostexGpui.workareaContent = '#{content:06x}'; window.ghostexGpui.workareaGlass = {glass}; window.dispatchEvent(new CustomEvent('ghostex-workarea-theme-changed', {{detail: {{theme: '{theme}', chrome: '#{chrome:06x}', content: '#{content:06x}', glass: {glass}}}}}));"
+        "window.ghostexGpui = window.ghostexGpui || {{}}; window.ghostexGpui.hour24 = {hour24}; window.ghostexGpui.workareaTheme = '{theme}'; window.ghostexGpui.workareaChrome = '#{chrome:06x}'; window.ghostexGpui.workareaContent = '#{content:06x}'; window.ghostexGpui.workareaGlass = {glass}; window.dispatchEvent(new CustomEvent('ghostex-workarea-theme-changed', {{detail: {{theme: '{theme}', chrome: '#{chrome:06x}', content: '#{content:06x}', glass: {glass}}}}}));"
     )
 }
 

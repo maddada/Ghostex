@@ -406,6 +406,17 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "polish",
             "turkish",
         ],
+        "timeFormat" => &[
+            "am",
+            "pm",
+            "am/pm",
+            "clock",
+            "12-hour",
+            "12 hour",
+            "24-hour",
+            "24 hour",
+            "military time",
+        ],
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
         // General's size rows (the Size & Zoom page until 2026-12-28).
         "interfaceScalePercent"

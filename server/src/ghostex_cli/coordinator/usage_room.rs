@@ -405,7 +405,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
 }
 
 fn local(at: &str) -> Option<String> {
-    parse_time(at).map(|at| at.with_timezone(&Local).format("%b %-d %H:%M").to_string())
+    parse_time(at).map(|at| crate::clock_text::moment(&at.with_timezone(&Local), "%b %-d {time}"))
 }
 
 /// "you + 2 threads", as the compact snapshot names who runs on an agent.

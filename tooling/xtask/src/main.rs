@@ -3,6 +3,7 @@
 
 mod agentation;
 mod agents_md;
+mod clock_times;
 mod codesign;
 mod coordinator_versions;
 mod format;

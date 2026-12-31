@@ -258,7 +258,7 @@ fn usage_text(row: &Value) -> String {
             {
                 part.push_str(&format!(
                     " (resets {})",
-                    at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+                    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
                 ));
             }
             part
@@ -267,10 +267,10 @@ fn usage_text(row: &Value) -> String {
         .join(" · ")
 }
 
-/// "Sign-in ends Jan 21 09:00", with what to do in its last week.
+/// "Sign-in ends Jan 21 9:00 AM", with what to do in its last week.
 fn sign_in_ends_line(row: &Value) -> Option<String> {
     let ends = chrono::DateTime::parse_from_rfc3339(row["signInEndsAt"].as_str()?).ok()?;
-    let day = ends.with_timezone(&chrono::Local).format("%b %-d %H:%M");
+    let day = crate::clock_text::moment(&ends.with_timezone(&chrono::Local), "%b %-d {time}");
     Some(if row["signInEndsSoon"] == true {
         format!("Sign-in ends {day}: sign in again in Settings > Accounts before then")
     } else {
@@ -394,7 +394,7 @@ fn resets_line(row: &Value) -> Option<String> {
     if let Some(at) = soonest {
         notes.push(format!(
             "soonest expires {}",
-            at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+            crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
         ));
     }
     let mut line = format!("Limit resets: {count} left");
@@ -450,9 +450,7 @@ fn print_status(roster: &Value, json_output: bool, refresh: bool) -> CliResult<(
             .filter(|at| *at > now)
             .max()
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%b %-d %H:%M")
-                    .to_string()
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
             });
         let automatic = row
             .get("autoSwitchable")
@@ -885,9 +883,7 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%b %-d %H:%M")
-                    .to_string()
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
             });
         any_expiry |= local.is_some();
         let mut part = local.unwrap_or_else(|| "no expiry".to_string());
@@ -939,7 +935,7 @@ pub(crate) fn format_windows_json(windows: &[Value]) -> String {
             {
                 part.push_str(&format!(
                     " (resets {})",
-                    at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+                    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%b %-d {time}")
                 ));
             }
             part

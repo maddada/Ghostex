@@ -1571,13 +1571,13 @@ fn announce(state: &AppState, db: &Connection, account: &SavedAccount, ended_at:
     }
 }
 
-/// "at 03:12", with the day when that wasn't today.
+/// "at 3:12 AM", with the day when that wasn't today.
 fn at(time: DateTime<Utc>) -> String {
     let time = time.with_timezone(&Local);
     if time.date_naive() == Local::now().date_naive() {
-        time.format("at %H:%M").to_string()
+        crate::clock_text::moment(&time, "at {time}")
     } else {
-        time.format("on %a %-d %b, %H:%M").to_string()
+        crate::clock_text::moment(&time, "on %a %-d %b, {time}")
     }
 }
 

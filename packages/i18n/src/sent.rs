@@ -1370,7 +1370,7 @@ fn one_sent(message: &str, place: &impl Fn(&str, &str) -> String) -> String {
         .map(|(sentence, filled)| {
             let filled: Vec<(&str, String)> = filled
                 .into_iter()
-                .map(|(name, words)| (name, place(name, words)))
+                .map(|(name, words)| (name, crate::clock::in_language(&place(name, words))))
                 .collect();
             let args: Vec<(&str, &str)> = filled
                 .iter()

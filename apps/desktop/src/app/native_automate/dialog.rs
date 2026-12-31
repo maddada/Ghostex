@@ -135,15 +135,18 @@ impl DialogField {
         }
     }
 
-    fn placeholder(self) -> &'static str {
-        match self {
-            Self::ScheduleTime => "HH:MM",
-            Self::RunAt | Self::ExpiresAt => "YYYY-MM-DD HH:MM",
+    fn placeholder(self) -> String {
+        let text = match self {
+            Self::ScheduleTime => return ghostex_i18n::clock::time(9, 0),
+            Self::RunAt | Self::ExpiresAt => {
+                return format!("YYYY-MM-DD {}", ghostex_i18n::clock::time(9, 0));
+            }
             Self::Cron => "*/15 * * * *",
             Self::SetupCommand => "Use project worktree command",
             Self::Cooldown => "5",
             _ => "",
-        }
+        };
+        text.to_string()
     }
 }
 

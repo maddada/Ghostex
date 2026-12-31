@@ -16,6 +16,19 @@ export function relativeTime(iso: string | undefined | null, now = Date.now()): 
   return `${Math.round(days / 7)}w`;
 }
 
+/** A date and time as Settings > General > Time format says: "12/31/2026, 1:30 PM" or "…, 13:30".
+ * The host sends `hour24` with the page's look (`workarea_theme_script`, chrome_palette.rs). */
+export function dateAndTime(ms: number): string {
+  const at = new Date(ms);
+  const hour24 = (window as Window & { ghostexGpui?: { hour24?: boolean } }).ghostexGpui?.hour24 === true;
+  const minutes = String(at.getMinutes()).padStart(2, '0');
+  const hours = at.getHours();
+  const time = hour24
+    ? `${String(hours).padStart(2, '0')}:${minutes}`
+    : `${hours % 12 || 12}:${minutes} ${hours < 12 ? 'AM' : 'PM'}`;
+  return `${at.toLocaleDateString()}, ${time}`;
+}
+
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null || seconds < 0) return '—';
   const minutes = Math.floor(seconds / 60);

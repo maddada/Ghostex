@@ -327,6 +327,9 @@ pub struct ProjectionInputs {
     /// The screen mask (`transcript::screen_mask::mask_key`); a change throws the cached
     /// projections away, as the settled turns were built under the other one.
     pub screen_mask: Option<u64>,
+    /// How times and dates are written; a change throws them away too, so Settings > General >
+    /// Time format reaches the rows an open chat already drew.
+    pub clock_format: crate::ClockFormat,
 }
 
 impl Default for TranscriptViewState {

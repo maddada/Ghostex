@@ -46,7 +46,7 @@ const AMOUNT_DIGITS: usize = 4;
 const FOLLOW_CLOCK_EVERY: Duration = Duration::from_secs(15);
 
 const AMOUNT_ERROR: &str = "Type a number.";
-const TIME_ERROR: &str = "Type a time like 09:00.";
+const TIME_ERROR: &str = "Type a time like 1:30 PM or 13:30.";
 
 /// The menu's colours and zoom.
 #[derive(Clone, Copy)]
@@ -164,7 +164,7 @@ impl SnoozePicker {
             && let Ok(end) = self.end(cx)
         {
             self.day = end.date_naive();
-            let time = end.format("%H:%M").to_string();
+            let time = crate::app::helpers::clock::moment(&end, "{time}");
             if self.time.read(cx).value().as_ref() != time {
                 self.time
                     .update(cx, |input, cx| input.set_value(time, window, cx));
@@ -484,7 +484,7 @@ impl SnoozePicker {
                                 cx.notify();
                             })),
                     )
-                    .child(self.input(&self.time, 66.0, "Time", window, cx)),
+                    .child(self.input(&self.time, time_width(), "Time", window, cx)),
             )
             .child(div().flex_1())
             .child(
@@ -639,14 +639,26 @@ fn end_after(amount: &str, unit: SnoozeUnit, now: DateTime<Local>) -> Option<Dat
     }
 }
 
-/// `9:00`, `09:00`, `0900` or `9`, on the 24-hour clock.
+/// `9:00`, `13:30` or `1:30 PM`, and `0900` or `9` on the 24-hour clock.
 fn parse_time(text: &str) -> Option<NaiveTime> {
+    if let Some((hours, minutes)) = ghostex_i18n::clock::parse(text) {
+        return NaiveTime::from_hms_opt(hours, minutes, 0);
+    }
     let (hours, minutes) = match text.split_once([':', '.']) {
         Some((hours, minutes)) => (hours, minutes),
         None if text.len() > 2 && text.is_ascii() => text.split_at(text.len() - 2),
         None => (text, "0"),
     };
     NaiveTime::from_hms_opt(hours.parse().ok()?, minutes.parse().ok()?, 0)
+}
+
+/// How wide the time field is: "12:30 PM", in any language, needs more than "12:30".
+fn time_width() -> f32 {
+    if ghostex_i18n::clock::hour24() {
+        66.0
+    } else {
+        88.0
+    }
 }
 
 fn unit_named(letter: char) -> Option<SnoozeUnit> {
@@ -669,12 +681,12 @@ fn day_label(day: NaiveDate, this_year: i32) -> String {
     day.format(format).to_string()
 }
 
-/// "Thu 24 Dec, 09:00".
+/// "Thu 24 Dec, 9:00 AM".
 fn back_when(end: DateTime<Local>, this_year: i32) -> String {
     format!(
         "{}, {}",
         day_label(end.date_naive(), this_year),
-        end.format("%H:%M")
+        crate::app::helpers::clock::moment(&end, "{time}")
     )
 }
 
@@ -697,12 +709,12 @@ mod tests {
         let back = |amount, unit| end_after(amount, unit, now).map(|end| back_when(end, 2026));
         assert_eq!(
             back("90", SnoozeUnit::Minutes).unwrap(),
-            "Tue 22 Dec, 10:30"
+            "Tue 22 Dec, 10:30 AM"
         );
-        assert_eq!(back("2", SnoozeUnit::Days).unwrap(), "Thu 24 Dec, 09:00");
+        assert_eq!(back("2", SnoozeUnit::Days).unwrap(), "Thu 24 Dec, 9:00 AM");
         assert_eq!(
             back("2", SnoozeUnit::Weeks).unwrap(),
-            "Tue 5 Jan 2027, 09:00"
+            "Tue 5 Jan 2027, 9:00 AM"
         );
         assert!(back("0", SnoozeUnit::Hours).is_none());
         assert!(back("", SnoozeUnit::Hours).is_none());

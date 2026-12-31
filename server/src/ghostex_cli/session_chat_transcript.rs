@@ -401,6 +401,7 @@ fn parse_local_time(flag: &str, value: &str) -> CliResult<i64> {
     if let Ok(instant) = chrono::DateTime::parse_from_rfc3339(value) {
         return Ok(instant.timestamp_millis());
     }
+    // machine-time: what `--since` and `--until` take.
     let local = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M"))
         .or_else(|_| {
@@ -564,7 +565,7 @@ fn format_timestamp(message: &Value) -> String {
         .get("timestamp")
         .and_then(Value::as_i64)
         .and_then(|ms| chrono::Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format("%Y-%m-%d %H:%M").to_string())
+        .map(|time| crate::clock_text::moment(&time, "%Y-%m-%d {time}"))
         .unwrap_or_else(|| "(no time)".to_string())
 }
 

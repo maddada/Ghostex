@@ -54,6 +54,7 @@ pub(crate) mod terminal_only;
 pub mod terminal_title;
 #[cfg(test)]
 mod tests;
+pub(crate) mod time_rule;
 pub mod title_reconcile;
 pub mod turn_create_cap;
 pub(crate) mod worker_folders;

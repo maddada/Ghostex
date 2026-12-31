@@ -861,12 +861,17 @@ fn coordinator_session_start_context_for_key(
                 super::picture_rule::picture_line_at_start(repository.connection(), &paths, &key)
             })
             .flatten();
+        // How to write times of day for the user (agents/time_rule.rs), kept by the same sources.
+        let time_line = (!matches!(source.as_str(), "resume" | "fork"))
+            .then(|| super::time_rule::time_line_at_start(repository.connection(), &key))
+            .flatten();
         let combined = [
             side_chat_note.as_deref(),
             base_context.as_deref(),
             codex_workspace_note.as_deref(),
             repos_note.as_deref(),
             picture_line,
+            time_line,
         ]
         .into_iter()
         .flatten()

@@ -95,15 +95,12 @@ pub(super) fn quickjs_locale_string(epoch_ms: i64, utc_offset_minutes: i32) -> S
     let days = local.div_euclid(86_400_000);
     let time_of_day = local.rem_euclid(86_400_000);
     let (year, month, day) = civil_from_days(days);
-    let hour24 = time_of_day / 3_600_000;
-    let minute = (time_of_day / 60_000) % 60;
-    let second = (time_of_day / 1_000) % 60;
-    let suffix = if hour24 < 12 { "AM" } else { "PM" };
-    let hour12 = match hour24 % 12 {
-        0 => 12,
-        hour => hour,
-    };
-    format!("{month:02}/{day:02}/{year}, {hour12:02}:{minute:02}:{second:02} {suffix}")
+    let clock = ghostex_i18n::clock::time_with_seconds(
+        (time_of_day / 3_600_000) as u32,
+        (time_of_day / 60_000 % 60) as u32,
+        (time_of_day / 1_000 % 60) as u32,
+    );
+    format!("{month:02}/{day:02}/{year}, {clock}")
 }
 
 /// `new Date(ms).toISOString()`: `YYYY-MM-DDTHH:MM:SS.sssZ`.

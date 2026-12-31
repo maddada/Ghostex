@@ -73,19 +73,33 @@ pub(crate) struct PictureNote {
     told: String,
 }
 
-fn metadata_key(key: &SessionKey) -> String {
-    format!("{METADATA_PREFIX}{}:{}", key.0, key.1)
+fn metadata_key(prefix: &str, key: &SessionKey) -> String {
+    format!("{prefix}{}:{}", key.0, key.1)
 }
 
 /// What the chat was last told: the rule's id, and the compaction it was told after (agents whose
-/// hook can't hand it back only).
-fn read_told(db: &Connection, key: &SessionKey) -> Option<String> {
+/// hook can't hand it back only). `prefix` names the rule, as time_rule.rs is told the same way.
+pub(super) fn read_told(db: &Connection, prefix: &str, key: &SessionKey) -> Option<String> {
     db.query_row(
         "SELECT value FROM metadata WHERE key = ?1",
-        [metadata_key(key)],
+        [metadata_key(prefix, key)],
         |row| row.get(0),
     )
     .ok()
+}
+
+/// What a chat told `rule` now is recorded as: the rule's id, with the newest compaction for agents
+/// whose hook can't hand the line back after one.
+pub(super) fn told_after(rule: &str, session: &Value) -> String {
+    let compaction = if super::standing_role::hook_hands_role_back(session) {
+        None
+    } else {
+        crate::coordinators::newest_compaction_for_session(session)
+    };
+    match compaction {
+        Some(compaction) => format!("{rule}|{compaction}"),
+        None => rule.to_string(),
+    }
 }
 
 /// The line that goes with this chat's next message; `None` when it already knows.
@@ -100,22 +114,14 @@ pub(crate) fn picture_note_due(
         return None;
     }
     let rule = PictureRule::now(paths);
-    let told = read_told(db, key);
+    let told = read_told(db, METADATA_PREFIX, key);
     let told_rule = told
         .as_deref()
         .map(|told| told.split_once('|').map_or(told, |(rule, _)| rule));
     if rule == PictureRule::Broadcasting && told_rule != Some(PictureRule::AsTheyAre.id()) {
         return None;
     }
-    let compaction = if super::standing_role::hook_hands_role_back(session) {
-        None
-    } else {
-        crate::coordinators::newest_compaction_for_session(session)
-    };
-    let now = match compaction {
-        Some(compaction) => format!("{}|{compaction}", rule.id()),
-        None => rule.id().to_string(),
-    };
+    let now = told_after(rule.id(), session);
     (told.as_deref() != Some(now.as_str())).then(|| PictureNote {
         line: rule.line(),
         told: now,
@@ -135,22 +141,29 @@ pub(crate) fn picture_line_at_start(
     let rule = PictureRule::now(paths);
     if rule == PictureRule::Broadcasting {
         // Its new context holds no earlier line to take back.
-        let _ = db.execute("DELETE FROM metadata WHERE key = ?1", [metadata_key(key)]);
+        let _ = db.execute(
+            "DELETE FROM metadata WHERE key = ?1",
+            [metadata_key(METADATA_PREFIX, key)],
+        );
         return None;
     }
-    record_told(db, key, rule.id());
+    record_told(db, METADATA_PREFIX, key, rule.id());
     Some(rule.line())
 }
 
 /// Records that `note` reached the chat.
 pub(crate) fn record_picture_note(db: &Connection, key: &SessionKey, note: &PictureNote) {
-    record_told(db, key, &note.told);
+    record_told(db, METADATA_PREFIX, key, &note.told);
 }
 
-fn record_told(db: &Connection, key: &SessionKey, told: &str) {
+pub(super) fn record_told(db: &Connection, prefix: &str, key: &SessionKey, told: &str) {
     let _ = db.execute(
         "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
-        params![metadata_key(key), told, chrono::Utc::now().to_rfc3339()],
+        params![
+            metadata_key(prefix, key),
+            told,
+            chrono::Utc::now().to_rfc3339()
+        ],
     );
 }

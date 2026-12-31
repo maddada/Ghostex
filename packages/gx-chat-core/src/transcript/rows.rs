@@ -121,17 +121,21 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         sent_texts_revision: state.transcript_view.sent_texts.revision,
         worked_line_shown: worked_line_shown(state, context),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
+        clock_format: context.clock_format,
     };
     if state.transcript_view.projection_inputs.as_ref() == Some(&inputs) {
         return;
     }
     // Broadcast mode turned on or off (or new private values while on): the settled turns and
-    // every kept row were built under the other mask.
+    // every kept row were built under the other mask. The same for another time format.
     if state
         .transcript_view
         .projection_inputs
         .as_ref()
-        .is_some_and(|previous| previous.screen_mask != inputs.screen_mask)
+        .is_some_and(|previous| {
+            previous.screen_mask != inputs.screen_mask
+                || previous.clock_format != inputs.clock_format
+        })
     {
         state.transcript_view.invalidate();
     }

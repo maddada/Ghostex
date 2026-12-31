@@ -8,6 +8,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Languages 2026-12-03 DECISION: the user picked "English until you pick one" (Q5831):
     // Ghostex starts in English whatever the computer's language is (packages/i18n).
     ("language", J::Str("en")),
+    // CDXC:TimeFormat 2026-12-31 SEE-ALSO: `1:30 PM` for everyone until they pick `13:30`
+    // (packages/i18n/src/clock.rs, where the user's decision is).
+    ("timeFormat", J::Str("12h")),
     ("gpuiTitlebarActionCommandByProject", J::Obj(&[])),
     ("gpuiTitlebarOpenTargetByProject", J::Obj(&[])),
     // CDXC:GhostexCapture 2026-09-30 WHY:

@@ -535,7 +535,7 @@ function setup(root){
         outsideBanner.setAttribute("role","status");
       }
       var when="";
-      try{when=entry.answeredAt?" on "+new Date(entry.answeredAt).toLocaleString():"";}catch(e){}
+      try{var at=entry.answeredAt?new Date(entry.answeredAt):null;when=at?" on "+at.toLocaleDateString()+", "+__gxClock(at):"";}catch(e){}
       outsideBanner.textContent="";folk.tint(outsideBanner,entry.by);outsideBanner.append(folk.face(entry.by));
       outsideBanner.append(el("span",null,"Viewing "+entry.by+"'s answers (read-only) \u00b7 submitted via share link"+when+". Press Back to return to your page."));
       var failure=entry.deliveryId&&ghostex.deliveryFailure&&ghostex.deliveryFailure(entry.deliveryId);

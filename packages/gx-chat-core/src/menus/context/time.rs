@@ -58,12 +58,8 @@ pub fn to_locale_string(epoch_ms: f64, utc_offset_minutes: i32, format: &ClockFo
             format,
         );
     }
-    let suffix = if hour24 < 12 { "AM" } else { "PM" };
-    let hour12 = match hour24 % 12 {
-        0 => 12,
-        hour => hour,
-    };
-    format!("{month}/{day}/{year}, {hour12}:{minute:0>2}:{second:0>2} {suffix}")
+    let clock = format.clock_with_seconds(hour24 as u32, minute as u32, second as u32);
+    format!("{month}/{day}/{year}, {clock}")
 }
 
 /// A full date and time in the user's format: `12/04/2026, 20:13:05` or `04.12.2026, 8:13:05 PM`.
@@ -76,12 +72,7 @@ pub fn locale_date_time(
     second: u32,
     format: &ClockFormat,
 ) -> String {
-    let clock = format.clock(hour, minute);
-    // The seconds go after the minutes, before any AM/PM.
-    let clock = match clock.split_once(' ') {
-        Some((time, meridiem)) => format!("{time}:{second:02} {meridiem}"),
-        None => format!("{clock}:{second:02}"),
-    };
+    let clock = format.clock_with_seconds(hour, minute, second);
     format!("{}, {clock}", format.date_with_year(year, month, day))
 }
 

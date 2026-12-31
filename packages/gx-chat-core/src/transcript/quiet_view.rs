@@ -2003,7 +2003,11 @@ fn time_range(first: Option<i64>, last: Option<i64>, context: &ChatContext) -> S
     if from == to || from.is_empty() {
         return to;
     }
-    for suffix in [" AM", " PM"] {
+    for afternoon in [false, true] {
+        let (_, suffix) = context.clock_format.meridiem.around(afternoon);
+        if suffix.is_empty() {
+            continue;
+        }
         if let (Some(from), true) = (from.strip_suffix(suffix), to.ends_with(suffix)) {
             if !from.contains(' ') {
                 return format!("{from} to {to}");

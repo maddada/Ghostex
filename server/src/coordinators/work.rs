@@ -2621,11 +2621,11 @@ fn ask_value(ask: &WorkAsk) -> Value {
             // Only apps from before snoozes with no end show it, after "Snoozed until".
             "you bring it back".to_string()
         } else if days_away == 0 {
-            at.format("%-I:%M %p").to_string()
+            crate::clock_text::moment(&at, "{time}")
         } else if days_away < 6 {
-            at.format("%a %-I:%M %p").to_string()
+            crate::clock_text::moment(&at, "%a {time}")
         } else {
-            at.format("%a %b %-d, %-I:%M %p").to_string()
+            crate::clock_text::moment(&at, "%a %b %-d, {time}")
         };
         out["snoozedUntilLabel"] = json!(label);
     }

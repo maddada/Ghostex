@@ -12,6 +12,8 @@ name = "ghostex_gx_chat_core"
 path = "src/lib.rs"
 
 [dependencies]
+# Only its `clock` module, which writes a time of day (CDXC:TimeFormat 2026-12-31 there).
+ghostex-i18n = { path = "../i18n" }
 ghostex-gx-protocol = { path = "../gx-protocol" }
 # Plain data and its lookups (the agents with a Native mode): no I/O, already in every build that
 # embeds this crate.

@@ -865,11 +865,12 @@ pub(super) fn dim_pending(body: Vec<AnyElement>, pending: bool) -> Vec<AnyElemen
 /// gxserver: CDXC:SessionChat 2026-11-08 in server/src/session_chat_claude_permission.rs), as one
 /// still line with the clock time: the card never re-renders for a ticking timer.
 pub(super) fn auto_block_line(at: &str, p: &ChatAppearance) -> Option<AnyElement> {
-    let time = chrono::DateTime::parse_from_rfc3339(at)
-        .ok()?
-        .with_timezone(&chrono::Local)
-        .format("%-I:%M %p")
-        .to_string();
+    let time = crate::app::helpers::clock::moment(
+        &chrono::DateTime::parse_from_rfc3339(at)
+            .ok()?
+            .with_timezone(&chrono::Local),
+        "{time}",
+    );
     let s = p.scale;
     Some(
         div()

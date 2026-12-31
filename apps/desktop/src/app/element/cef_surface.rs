@@ -111,7 +111,8 @@ pub(crate) struct CefSurface {
     visible: bool,
     /// When the page last went off screen, for the idle sweep (`app/web_page_sleep.rs`).
     hidden_since: Option<std::time::Instant>,
-    workarea_theme: Option<(bool, u32, u32, bool)>,
+    /// Light, chrome, content, glass and 24-hour times, as the page last heard them.
+    workarea_theme: Option<(bool, u32, u32, bool, bool)>,
     /// What the page asked of the computer, waiting for an answer (`site_prompt`).
     site_prompts: site_prompt::SitePromptQueue,
     /// The id the DevTools endpoint lists this page under, once asked (`learn_devtools_target_id`).
@@ -827,10 +828,11 @@ impl CefSurface {
             light,
         );
         let glass = crate::app::helpers::window_glass_active();
-        if self.workarea_theme != Some((light, chrome, content, glass))
+        let look = Some((light, chrome, content, glass, ghostex_i18n::clock::hour24()));
+        if self.workarea_theme != look
             && self.execute_app_owned_script(&workarea_theme_script(light, chrome, content, glass))
         {
-            self.workarea_theme = Some((light, chrome, content, glass));
+            self.workarea_theme = look;
             self.background = gpui::rgb(content).into();
         }
     }

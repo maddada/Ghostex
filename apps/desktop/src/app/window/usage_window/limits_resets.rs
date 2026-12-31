@@ -341,9 +341,10 @@ pub(super) fn resets_left(count: u64) -> String {
 /// "Tue, Dec 8, 9:00 PM" in this computer's time zone.
 fn local_date(at: &str) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(at).ok().map(|date| {
-        date.with_timezone(&chrono::Local)
-            .format("%a, %b %-d, %-I:%M %p")
-            .to_string()
+        crate::app::helpers::clock::moment(
+            &date.with_timezone(&chrono::Local),
+            "%a, %b %-d, {time}",
+        )
     })
 }
 
