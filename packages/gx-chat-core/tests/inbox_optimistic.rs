@@ -2893,11 +2893,25 @@ fn a_suggestion_can_be_queued_paused() {
     let row = |id: &str| json!(format!("queueing:{}", id.to_ascii_lowercase()));
     assert_eq!(shown, [(row(other), false), (row(&id), true)]);
     let request = host.pending_rpcs[0].0;
-    host.settle_rpc_ok(request, json!({ "item": id, "seen": true }));
+    host.settle_rpc_err(request, Some("unreachable"), "No answer");
+    let waits = queue_prompts(&host).pop().unwrap();
+    assert_eq!((&waits["id"], &waits["paused"]), (&row(&id), &json!(true)));
+}
+
+/// Handle it goes to gxserver without a word about a pause.
+#[test]
+fn handle_it_after_a_paused_one_is_not_paused() {
+    let mut host = host_with_suggestions();
+    host.action(json!({
+        "type": "inboxStatuses", "op": "answer", "id": "S1", "answer": "do", "paused": true,
+    }));
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": "S2", "answer": "do" }));
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(request, json!({ "item": "S1", "seen": true }));
     let handled = &host.pending_rpcs.last().unwrap().2;
     assert_eq!(
         (&handled["item"], &handled["paused"]),
-        (&json!(other), &Value::Null)
+        (&json!("S2"), &Value::Null)
     );
 }
 

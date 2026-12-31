@@ -58,7 +58,10 @@ pub(super) fn pause(state: &ChatState, id: &str) -> Value {
 
 /// Whether suggestion `id` (lowercased) was just queued here to wait paused.
 fn asked_paused(state: &ChatState, id: &str) -> bool {
-    (state.extras.panels.board_answer_calls.values())
+    let panels = &state.extras.panels;
+    // One gxserver never answered waits there to go again.
+    let again = (panels.board_changes_waiting.iter()).map(|(_, call, _)| call);
+    (panels.board_answer_calls.values().chain(again))
         .any(|call| call["paused"] == true && text(call, "item").eq_ignore_ascii_case(id))
 }
 

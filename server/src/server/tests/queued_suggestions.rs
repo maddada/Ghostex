@@ -284,6 +284,9 @@ async fn a_paused_one_is_never_sent_on_its_own_and_goes_out_once() {
     // The same press again, by a client that never heard of the first.
     board(&chat, pause);
     board(&chat, json!({ "item": "S2", "op": "do" }));
+    // Handle it on one device, Queue and pause on another that had not heard of it.
+    board(&chat, json!({ "item": "S3", "op": "do" }));
+    board(&chat, json!({ "item": "S3", "op": "do", "paused": true }));
     let waiting = |chat: &Chat| -> Vec<(String, bool)> {
         (chat.waiting().iter())
             .map(|row| {
@@ -293,7 +296,12 @@ async fn a_paused_one_is_never_sent_on_its_own_and_goes_out_once() {
             .collect()
     };
     let is = |id: &str, paused: bool| (id.to_string(), paused);
-    let all = [is("Mine first", false), is("S2", false), is("S1", true)];
+    let all = [
+        is("Mine first", false),
+        is("S2", false),
+        is("S1", true),
+        is("S3", true),
+    ];
     assert_eq!(waiting(&chat), all);
     starts_again(&chat);
     assert_eq!(waiting(&chat), all);
@@ -303,7 +311,7 @@ async fn a_paused_one_is_never_sent_on_its_own_and_goes_out_once() {
     all_taken(&host, &["Mine first", &second]).await;
     // The agent is free now, and the paused one still waits.
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    assert_eq!(waiting(&chat), [is("S1", true)]);
+    assert_eq!(waiting(&chat), [is("S1", true), is("S3", true)]);
     assert_eq!(note(&chat, "S1")["answer"], "Queued");
 
     let row = chat.waiting()[0].id.clone();
@@ -311,6 +319,6 @@ async fn a_paused_one_is_never_sent_on_its_own_and_goes_out_once() {
     queue_call(&chat, path, json!({ "promptId": row, "paused": false }));
     let first = message("S1", THREE[0].1, THREE[0].2);
     all_taken(&host, &["Mine first", &second, &first]).await;
-    assert!(chat.waiting().is_empty());
+    assert_eq!(waiting(&chat), [is("S3", true)]);
     assert_eq!(note(&chat, "S1")["answer"], "Sent");
 }

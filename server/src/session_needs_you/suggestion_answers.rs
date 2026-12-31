@@ -37,6 +37,7 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
+use crate::session_chat_queue::set_prompt_paused;
 
 use super::api::{bad, changed, session_of};
 use super::store::{self, AnswerDelivery, NeedsYouRecord, StatusNote, RUNTIME_KEY};
@@ -182,6 +183,14 @@ pub(super) fn answer(
                     None => reply_message(note, &id, &words, &format!("{project_id}:{session_id}")),
                 });
             } else {
+                // Queued by Handle it on another device meanwhile: the user wants it kept.
+                if params.get("paused").and_then(Value::as_bool) == Some(true)
+                    && !note.queued_in.is_empty()
+                {
+                    let row = note.queued_in.clone();
+                    set_prompt_paused(db, &project_id, &session_id, &row, true)?;
+                    changed(state, db, repository, &project_id, &session_id, &record);
+                }
                 suggestion_queue::with_queue(&mut answer, db, (&project_id, &session_id));
             }
             return Ok(answer);
