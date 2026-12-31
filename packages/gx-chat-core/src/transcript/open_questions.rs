@@ -519,11 +519,16 @@ pub fn asker_entries<'a>(
 /// question was asked, not a quoted line, not a thread's report. Supersedes, in part, the
 /// SessionStatus 2026-10-20 rule (server/src/session_chat_open_questions/) that only a form's,
 /// a page's or queued answers, a withdrawal or the same tags asked again clear a question.
+///
+/// CDXC:SessionStatus 2026-12-31 WHY:
+/// A page with two open questions left the user's Inbox as answered, twice, and nobody had answered: its thread's report listed them ("- Q12: Which colour? I recommend blue."), and gxserver had put its `<ghostex-system>` note under the report, so the text no longer ended in the sender block that marks another agent's message. Whose message it is, and what it answers, is read without Ghostex's notes.
 pub fn said_in(message: &ChatMessage) -> Vec<String> {
     if crate::transcript::page_answers::is_unsent_or_failed(message) {
         return Vec::new();
     }
-    let text = prose_markdown(&message.blocks);
+    let sent = prose_markdown(&message.blocks);
+    let text = crate::session::appended_notes::without_added_notes(&sent);
+    let from_agent = crate::transcript::turns::is_agent_conversation(message);
     let (envelopes, around) = crate::transcript::page_answers::split_all_page_answers(&text);
     if !envelopes.is_empty() {
         let all = envelopes.len();
@@ -534,18 +539,16 @@ pub fn said_in(message: &ChatMessage) -> Vec<String> {
         let mut tags = tags_answered_in_envelopes(&user_envelopes);
         // Answers collected in the chat box go with a card's in one message, as pills under it
         // (`questions/box_answers.rs`). Not when another agent passes such a message on.
-        if user_envelopes.len() == all
-            && crate::transcript::agent_message::parse_inter_agent_message(&text).is_none()
-        {
+        if user_envelopes.len() == all && !from_agent {
             tags.extend(crate::questions::answer_pills::answered_tags(&around));
             tags.sort();
             tags.dedup();
         }
         return tags;
     }
-    if !text.bytes().any(|byte| byte.is_ascii_digit())
-        || text.trim_start().starts_with('<')
-        || crate::transcript::agent_message::parse_inter_agent_message(&text).is_some()
+    if from_agent
+        || sent.trim_start().starts_with('<')
+        || !text.bytes().any(|byte| byte.is_ascii_digit())
     {
         return Vec::new();
     }
