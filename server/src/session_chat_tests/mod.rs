@@ -20,6 +20,7 @@ mod claude_compact_offer;
 mod claude_plan_dialog;
 mod codex_hooks_review;
 mod decoders;
+mod expected_rows;
 mod omp_input_rows;
 pub(crate) mod omp_tool_approval;
 mod pictures;

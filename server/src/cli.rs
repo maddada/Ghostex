@@ -237,7 +237,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 36] = [
+const ENDPOINT_CAPABILITIES: [&str; 38] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -249,6 +249,10 @@ const ENDPOINT_CAPABILITIES: [&str; 36] = [
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_MODEL_CATALOG_REVISION,
     // `resume` on a chat subscribe gets only the missed frames (server/src/session_chat_stream.rs).
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_CHAT_RESUME,
+    // The socket's request brings its first messages (server/src/server/ws.rs).
+    ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_FIRST_MESSAGES,
+    // A phone that comes back gets what changed (server/src/server/sessions_list_history.rs).
+    ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_SESSIONS_LIST_RESUME,
     // The Cloud Boxes list rides the sessions list stream (server/src/server/sessions_list_stream.rs).
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_CLOUD_BOXES_PUSH,
     // Long tool outputs cut when asked, read back whole (server/src/session_chat_tool_outputs.rs).
@@ -1486,6 +1490,8 @@ mod tests {
                 Value::from("linkCompression"),
                 Value::from("modelCatalogRevision"),
                 Value::from("chatResume"),
+                Value::from("firstMessages"),
+                Value::from("sessionsListResume"),
                 Value::from("cloudBoxesPush"),
                 Value::from("toolOutputCut"),
                 Value::from("pushNotifications"),

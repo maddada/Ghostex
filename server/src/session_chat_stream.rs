@@ -38,6 +38,8 @@ pub struct SessionChatStream {
     /// (`emit_sequenced_if_active`), so a sleeping session's one-shot snapshot task immediately
     /// follows `(epoch, 1)` with a fresh state frame carrying the concurrent mutation.
     dirty_before_snapshot: AtomicBool,
+    /// What the follower expects of the conversation file after a send.
+    expected: crate::session_chat_follower::ExpectedRows,
 }
 
 /// CDXC:SessionChat 2026-11-12 DECISION:
@@ -73,7 +75,12 @@ impl SessionChatStream {
             emit_order: std::sync::Mutex::new(()),
             recent: std::sync::Mutex::new(RecentFrames::default()),
             dirty_before_snapshot: AtomicBool::new(false),
+            expected: crate::session_chat_follower::ExpectedRows::new(),
         }
+    }
+
+    pub(crate) fn expected(&self) -> &crate::session_chat_follower::ExpectedRows {
+        &self.expected
     }
 
     fn lock_recent(&self) -> std::sync::MutexGuard<'_, RecentFrames> {

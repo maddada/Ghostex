@@ -4,6 +4,8 @@ pub(crate) mod desktop_session;
 #[cfg(windows)]
 mod desktop_shell;
 pub(crate) mod disk_space;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod file_watch;
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod folder_watch;
 #[cfg(target_os = "macos")]
