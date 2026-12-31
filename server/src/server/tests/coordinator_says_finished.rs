@@ -1,6 +1,7 @@
-//! When a coordinator's ended turn may say Finished (W1663, asked for several times): never while
-//! its work goes on, whatever questions are open, and a question alerts once by itself. The rule is
-//! server/src/coordinators/still_open.rs.
+//! When a coordinator's ended turn says Finished (W1663, asked for several times): never while a
+//! worker runs, whatever questions are open, once when the last one is done, and for the user's own
+//! message. A question rings once by itself. The rule is `quiet_coordinator_turn_end` in
+//! server/src/coordinators/quiet_turn_end.rs.
 
 use super::*;
 
@@ -116,9 +117,19 @@ impl Shop {
         result
     }
 
-    /// One turn of the coordinator; whether its end says Finished.
-    fn turn_says_finished(&self) -> bool {
+    /// One turn of the coordinator that `asked` opened; whether its end says Finished.
+    fn turn(&self, asked: &str) -> bool {
+        self.turn_with(asked, 0)
+    }
+
+    /// The same with `calls` rows of work between the message and the answer.
+    fn turn_with(&self, asked: &str, calls: usize) -> bool {
         self.activity(&self.coordinator, "working");
+        self.chat(asked, calls);
+        self.turn_ends()
+    }
+
+    fn turn_ends(&self) -> bool {
         let result = self.activity(&self.coordinator, "attention");
         let entered = result["enteredAttention"] == true;
         assert_eq!(entered, result["quietTurnEnd"] != true);
@@ -152,157 +163,37 @@ impl Shop {
         );
     }
 
-    /// The coordinator's chat: a message, and what it answered.
-    fn chat(&self, asked: &str, answered: &str) {
+    /// The coordinator's chat, written now: a message, `calls` rows of work, and the answer.
+    fn chat(&self, asked: &str, calls: usize) {
         let path = self.state.paths.home_dir.join("coordinator.jsonl");
         std::fs::create_dir_all(&self.state.paths.home_dir).expect("home");
-        let text = [
-            json!({ "type": "user", "uuid": "u1", "timestamp": "2026-12-30T12:00:00.000Z",
-                "message": { "role": "user", "content": asked } }),
-            json!({ "type": "assistant", "uuid": "a1", "parentUuid": "u1",
-                "timestamp": "2026-12-30T12:00:05.000Z",
-                "message": { "id": "m1", "role": "assistant", "stop_reason": "end_turn",
-                    "content": [{ "type": "text", "text": answered }] } }),
-        ]
-        .map(|row| format!("{row}\n"))
-        .concat();
+        let at = crate::presentation::now_iso();
+        let says = |id: String, text: &str, stop: &str| {
+            json!({ "type": "assistant", "uuid": id, "timestamp": at,
+                "message": { "id": id, "role": "assistant", "stop_reason": stop,
+                    "content": [{ "type": "text", "text": text }] } })
+        };
+        let mut rows = vec![json!({ "type": "user", "uuid": "u1", "timestamp": at,
+            "message": { "role": "user", "content": asked } })];
+        rows.extend((0..calls).map(|at| says(format!("w{at}"), "Looking.", "tool_use")));
+        rows.push(says(
+            "a1".into(),
+            "Two of three checks are done.",
+            "end_turn",
+        ));
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
         std::fs::write(&path, text).expect("transcript");
         self.setting(&self.coordinator, "agentSessionPath", json!(path));
     }
-}
 
-/// The user's case: an open question switched the quiet rule off, and every turn after it rang.
-#[tokio::test(flavor = "multi_thread")]
-async fn ten_turns_with_a_working_thread_and_an_open_question_stay_quiet() {
-    let shop = Shop::new();
-    shop.activity(&shop.worker, "working");
-    for turn in 0..10 {
-        if turn % 2 == 1 {
-            shop.asks_a_question();
-        }
-        assert!(!shop.turn_says_finished(), "turn {turn}");
-    }
-    assert_eq!(rows(&shop, "finished"), (0, 0));
-    assert_eq!(rows(&shop, "needsInput"), (0, 0));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn finished_is_said_once_nothing_is_open() {
-    let shop = Shop::new();
-    shop.activity(&shop.worker, "working");
-    assert!(!shop.turn_says_finished());
-    // Its worker's own turn ends without a word, and the coordinator's next one may speak.
-    shop.activity(&shop.worker, "attention");
-    assert!(shop.turn_says_finished());
-    assert_eq!(rows(&shop, "finished"), (1, 1));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_coordinator_without_threads_or_items_finishes() {
-    let shop = Shop::new();
-    shop.sql("DELETE FROM coordinator_threads", []);
-    assert!(shop.turn_says_finished());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_chat_that_is_no_coordinator_finishes_with_a_question_open() {
-    let shop = Shop::new();
-    shop.sql("DELETE FROM coordinator_threads", []);
-    shop.sql("DELETE FROM coordinators", []);
-    shop.asks_a_question();
-    assert!(shop.turn_says_finished());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_item_that_waits_on_a_date_keeps_it_quiet() {
-    let date =
-        json!([{ "on": "date", "until": "2099-01-01", "since": "2026-12-30T12:00:00.000Z" }]);
-    let shop = Shop::new();
-    shop.item("waiting", date.clone());
-    assert!(!shop.turn_says_finished());
-    // Finished, set aside or picked up by nobody, it holds nothing.
-    for status in ["later", "moving"] {
-        let shop = Shop::new();
-        shop.item(status, date.clone());
-        assert!(shop.turn_says_finished(), "{status}");
-    }
-    shop.sql(
-        "UPDATE coordinator_work_items SET finishedAt = '2026-12-30T13:00:00.000Z', status = 'finished'",
-        [],
-    );
-    assert!(shop.turn_says_finished());
-}
-
-/// Right after a start the hooks read idle and the supervisor has not looked at the threads yet.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_restart_does_not_make_a_working_thread_look_done() {
-    let shop = Shop::new();
-    shop.sql("UPDATE coordinator_threads SET observedWorking = 1", []);
-    assert!(!shop.turn_says_finished());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thread_on_another_computer_counts() {
-    let shop = Shop::new();
-    shop.sql(
-        "INSERT INTO coordinator_remote_threads(serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, lastState, createdAt, updatedAt) \
-         VALUES ('S9zzz', 'P9', 'G9', ?1, ?2, 'Mac tests', 'Mac tests', 'working', '2026-12-30T12:00:00.000Z', '2026-12-30T12:00:00.000Z')",
-        rusqlite::params![shop.project, shop.coordinator],
-    );
-    assert!(!shop.turn_says_finished());
-    shop.sql(
-        "UPDATE coordinator_remote_threads SET lastState = 'finished'",
-        [],
-    );
-    assert!(shop.turn_says_finished());
-}
-
-/// With only a question left, a report's turn is no news, and an answer to the user is.
-#[tokio::test(flavor = "multi_thread")]
-async fn only_a_question_left_finishes_only_for_the_users_message() {
-    let shop = Shop::new();
-    shop.asks_a_question();
-    shop.chat(
-        "<ghostex-system>\nA thread finished.\n</ghostex-system>",
-        "The billing checks are done.",
-    );
-    assert!(!shop.turn_says_finished());
-    shop.chat("How is it going?", "Everything is done but your question.");
-    assert!(shop.turn_says_finished());
-}
-
-/// While work goes on, the answer to the user is listed, already read: nothing rings for it.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_answer_to_the_user_is_listed_without_an_alert() {
-    let shop = Shop::new();
-    shop.activity(&shop.worker, "working");
-    shop.chat("How is it going?", "Two of three checks are done.");
-    assert!(!shop.turn_says_finished());
-    assert_eq!(rows(&shop, "custom"), (0, 1));
-    shop.chat(
-        "<ghostex-system>\nA thread finished.\n</ghostex-system>",
-        "Two of three checks are done.",
-    );
-    assert!(!shop.turn_says_finished());
-    assert_eq!(rows(&shop, "custom"), (0, 1));
-    assert_eq!(rows(&shop, "finished"), (0, 0));
-}
-
-/// The coordinator's own ask alerts when it is asked, once, and not again when its turn ends.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_coordinators_own_ask_alerts_exactly_once() {
-    let shop = Shop::new();
-    shop.activity(&shop.worker, "working");
-    shop.item("moving", json!([]));
-    shop.activity(&shop.coordinator, "working");
-    for request in ["ask", "asked-again"] {
+    async fn ask(&self, request: &str) {
         let ask = route_http(
-            shop.state.clone(),
+            self.state.clone(),
             rpc_request(
                 "/api/coordinatorWork",
-                &shop.state.auth_token,
+                &self.state.auth_token,
                 json!({ "params": {
-                    "projectId": shop.project, "sessionId": shop.coordinator, "op": "ask",
+                    "projectId": self.project, "sessionId": self.coordinator, "op": "ask",
                     "item": "W1", "text": "Which region launches first?", "answers": "EU*,US",
                     "detail": "Both regions are ready. The one you pick opens tomorrow morning.",
                     "holds": true,
@@ -313,9 +204,199 @@ async fn a_coordinators_own_ask_alerts_exactly_once() {
         .await;
         assert_eq!(ask.response.status(), StatusCode::OK);
     }
-    assert_eq!(rows(&shop, "needsInput"), (1, 1));
-    let end = shop.activity(&shop.coordinator, "attention");
-    assert_eq!(end["quietTurnEnd"], true);
-    assert_eq!(rows(&shop, "needsInput").1, 1);
+}
+
+const REPORT: &str = "<ghostex-system>\nA thread finished.\n</ghostex-system>";
+const MINE: &str = "How is it going?";
+
+/// The user's case: an open question switched the quiet rule off, and every turn after it rang.
+#[tokio::test(flavor = "multi_thread")]
+async fn ten_turns_with_a_working_thread_and_an_open_question_stay_quiet() {
+    let shop = Shop::new();
+    shop.activity(&shop.worker, "working");
+    for turn in 0..10 {
+        if turn == 4 {
+            shop.asks_a_question();
+        }
+        assert!(
+            !shop.turn(if turn % 2 == 0 { REPORT } else { MINE }),
+            "{turn}"
+        );
+    }
     assert_eq!(rows(&shop, "finished"), (0, 0));
+    assert_eq!(rows(&shop, "needsInput"), (0, 0));
+}
+
+/// The last report is a turn nobody but Ghostex started, and it is the one that says all is done.
+/// Reports after it, of a worker that ended at the same time or of a timer, say nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn all_done_is_said_once() {
+    let shop = Shop::new();
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(MINE));
+    shop.activity(&shop.worker, "attention");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+    assert_eq!(rows(&shop, "finished").1, 1);
+    // Work again, and again one word at its end.
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    shop.activity(&shop.worker, "attention");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_workers_only_the_users_own_message_finishes() {
+    let shop = Shop::new();
+    shop.sql("DELETE FROM coordinator_threads", []);
+    assert!(!shop.turn(REPORT));
+    assert!(shop.turn(MINE));
+    // A question that is still open changes nothing about either.
+    shop.asks_a_question();
+    assert!(!shop.turn(REPORT));
+    assert!(shop.turn(MINE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_is_no_coordinator_finishes_as_before() {
+    let shop = Shop::new();
+    shop.sql("DELETE FROM coordinator_threads", []);
+    shop.sql("DELETE FROM coordinators", []);
+    shop.asks_a_question();
+    assert!(shop.turn(REPORT));
+}
+
+/// A date, a weekly item, an item on hold: none of them may silence the coordinator for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn items_that_wait_do_not_hold_finished_back() {
+    let since = "2026-12-30T12:00:00.000Z";
+    for waits in [
+        json!([{ "on": "date", "until": "2099-01-01", "since": since }]),
+        json!([{ "on": "date", "until": "2099-01-01", "every": "7d", "since": since }]),
+        json!([]),
+    ] {
+        let shop = Shop::new();
+        shop.item("waiting", waits.clone());
+        assert!(shop.turn(MINE), "{waits}");
+        shop.activity(&shop.worker, "working");
+        assert!(!shop.turn(REPORT), "{waits}");
+        shop.activity(&shop.worker, "attention");
+        assert!(shop.turn(REPORT), "{waits}");
+    }
+}
+
+/// A worker that ended its turn and left a dev server running is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dev_server_left_running_does_not_hold_finished_back() {
+    let shop = Shop::new();
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    shop.setting(
+        &shop.worker,
+        "agentActivity.backgroundOnlySince",
+        json!(crate::presentation::now_iso()),
+    );
+    assert!(shop.turn(REPORT));
+}
+
+/// Right after a start the hooks read idle and the supervisor has not looked at the threads yet.
+/// What was still to be said is in the database.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_neither_loses_nor_invents_all_done() {
+    let shop = Shop::new();
+    shop.sql("UPDATE coordinator_threads SET observedWorking = 1", []);
+    crate::coordinators::note_coordinator_threads_written();
+    assert!(!shop.turn(REPORT));
+    shop.sql("UPDATE coordinator_threads SET observedWorking = 0", []);
+    crate::coordinators::note_coordinator_threads_written();
+    let (home, paths) = (&shop._home, shop.state.paths.clone());
+    let again = Shop {
+        state: test_app_state(paths),
+        _home: tempfile::tempdir_in(home.path()).expect("folder"),
+        project: shop.project.clone(),
+        coordinator: shop.coordinator.clone(),
+        worker: shop.worker.clone(),
+    };
+    assert!(again.turn(REPORT));
+    assert!(!again.turn(REPORT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_on_another_computer_counts() {
+    let shop = Shop::new();
+    shop.sql(
+        "INSERT INTO coordinator_remote_threads(serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, lastState, createdAt, updatedAt) \
+         VALUES ('S9zzz', 'P9', 'G9', ?1, ?2, 'Mac tests', 'Mac tests', 'working', '2026-12-30T12:00:00.000Z', '2026-12-30T12:00:00.000Z')",
+        rusqlite::params![shop.project, shop.coordinator],
+    );
+    crate::coordinators::note_remote_threads_written();
+    assert!(!shop.turn(MINE));
+    shop.sql(
+        "UPDATE coordinator_remote_threads SET lastState = 'finished'",
+        [],
+    );
+    crate::coordinators::note_remote_threads_written();
+    assert!(shop.turn(REPORT));
+}
+
+/// Whose turn it was cannot be told: the message stands more than 400 rows back, the file still ends
+/// at the turn before, or there is none. Then it is the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_cannot_be_told_is_the_users() {
+    let shop = Shop::new();
+    assert!(shop.turn_with(MINE, 450), "a long turn");
+    shop.activity(&shop.coordinator, "working");
+    std::thread::sleep(Duration::from_millis(5));
+    shop.chat(REPORT, 0);
+    assert!(!shop.turn_ends());
+    std::thread::sleep(Duration::from_millis(5));
+    shop.activity(&shop.coordinator, "working");
+    assert!(shop.turn_ends(), "the file ends at the turn before");
+    shop.setting(&shop.coordinator, "agentSessionPath", Value::Null);
+    std::fs::remove_file(shop.state.paths.home_dir.join("coordinator.jsonl")).expect("file");
+    shop.activity(&shop.coordinator, "working");
+    assert!(shop.turn_ends(), "no file");
+}
+
+/// While workers run, the answer to the user is listed, already read: nothing rings for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_to_the_user_is_listed_without_an_alert() {
+    let shop = Shop::new();
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    assert_eq!(rows(&shop, "custom"), (0, 0));
+    assert!(!shop.turn(MINE));
+    assert_eq!(rows(&shop, "custom"), (0, 1));
+    // One that cannot be told is listed too, and the same words are not listed twice.
+    assert!(!shop.turn_with(MINE, 450));
+    assert_eq!(rows(&shop, "custom"), (0, 1));
+    assert_eq!(rows(&shop, "finished"), (0, 0));
+}
+
+/// The coordinator's own ask rings when it is asked, and the end of that turn adds nothing: with a
+/// worker running, in the user's turn without one, and in the turn that would say all is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coordinators_own_ask_rings_exactly_once() {
+    for (worker, opened_by) in [(true, REPORT), (false, MINE), (false, REPORT)] {
+        let shop = Shop::new();
+        shop.item("moving", json!([]));
+        shop.activity(&shop.worker, "working");
+        assert!(!shop.turn(REPORT));
+        if !worker {
+            shop.activity(&shop.worker, "attention");
+        }
+        shop.activity(&shop.coordinator, "working");
+        shop.ask("ask").await;
+        shop.ask("asked-again").await;
+        assert_eq!(rows(&shop, "needsInput"), (1, 1));
+        shop.chat(opened_by, 0);
+        assert!(!shop.turn_ends(), "{worker} {opened_by}");
+        assert_eq!(rows(&shop, "needsInput").1, 1);
+        assert_eq!(rows(&shop, "finished"), (0, 0));
+        assert!(!shop.turn_ends(), "a second signal of the same end");
+        // Answering the user in the next turn is news again.
+        assert_eq!(shop.turn(MINE), !worker);
+    }
 }

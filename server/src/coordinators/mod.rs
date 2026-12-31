@@ -96,7 +96,6 @@ pub(crate) mod standing_rules;
 mod state;
 pub(crate) mod stays_here;
 mod step_lines;
-mod still_open;
 mod stop_guard;
 mod stopped_by_restart;
 mod subagent_output;
@@ -124,6 +123,7 @@ mod work_reports;
 mod work_requests;
 mod worker_question_ping;
 mod worker_words;
+mod workers_run;
 
 pub use active_pipeline::*;
 pub use answer_change::*;

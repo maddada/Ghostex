@@ -1,19 +1,15 @@
-//! A coordinator's turn that ends while its work goes on is stored as already seen: no dot, no
-//! unread Notifications row, no sound, banner or push, on any client. Decided once, where the turn
-//! end is stored, so a later thread finishing never raises it after the fact. What "goes on" means
-//! is in still_open.rs, the one place that answers it.
+//! When a coordinator's ended turn says Finished. It is decided once, where the turn end is stored:
+//! a quiet one is stored as already seen, so it has no dot, no unread Notifications row, no sound,
+//! banner or push, on any client. Whether workers run is answered in workers_run.rs.
 //!
 //! CDXC:Notifications 2026-11-14 DECISION:
 //! User: "please don't show the blue dot on any coordinator while it has workers still working. ur
 //! spamming me with notifications this is annoying af. only 1 notification when u send me when all
 //! done and no running workers. dont put blue dot on sidebar if not all workers done under the
 //! coordinator". So:
-//! - A coordinator's turn that ends while its work goes on stays quiet: it enters no attention (the
-//!   acknowledged idle a sidebar click leaves), so no blue dot and no notification. When the last
-//!   thread finishes later, nothing is raised then either: the thread's report wakes the
-//!   coordinator, and its next turn end decides.
-//! - A coordinator's turn that ends with nothing open gets the dot and one notification (the alert
-//!   rule's `Coordinator` finished turn, packages/gx-core/src/alert_rule.rs, under Alert me for).
+//! - A coordinator's turn that ends while a worker runs stays quiet.
+//! - Once the last worker is done, the coordinator's next turn end says Finished (the alert rule's
+//!   `Coordinator` finished turn, packages/gx-core/src/alert_rule.rs, under Alert me for).
 //!   Supersedes the part of the 2026-11-13 decision there that kept every plain finished
 //!   coordinator turn quiet.
 //!
@@ -21,15 +17,17 @@
 //! User: "I just got a notification about "Finished" on my GhostX PM, even though it still has
 //! workers under it. ... We should show the notification based on the actual pings and blockers that
 //! come in, not on this." This rule stepped aside while the coordinator had an open question, so
-//! every turn after one said Finished until the user answered it. What needs the user never goes
-//! through a finished turn now: a question form, page or to-do raises Needs input once
-//! (session_chat_open_questions/tell_user.rs, also after a quiet turn end), an `item ask` alerts
-//! when it is asked (server/coordinator_runtime/board_http.rs), and approvals, question cards and
-//! red dots are no finished turns.
-//! The coordinator's answer to the user's own message, given while its work goes on, is listed in
-//! Notifications already read, without a dot, sound or push (`answers_the_user`,
-//! notification_feed/producer.rs). With nothing open but a question that waits on the user, such an
-//! answer finishes like any chat's.
+//! every turn after one said Finished until the user answered it. Now:
+//! - "All done" is said once, by the first turn end after the last worker is done
+//!   (`all_done_is_owed`). Later turns that Ghostex or another agent started (reports, timers) stay
+//!   quiet.
+//! - An answer to the user's own message is never lost. With no worker running it finishes like any
+//!   chat's; while workers run it is listed in Notifications already read, without a dot, sound or
+//!   push (notification_feed/producer.rs). A turn that cannot be told is taken for the user's.
+//! - One question rings once. A question form, page or to-do raises Needs input
+//!   (session_chat_open_questions/tell_user.rs, also after a quiet turn end). An `item ask` rings
+//!   when it is asked (server/coordinator_runtime/board_http.rs), so the turn that asked it does not
+//!   say Finished as well. Approvals, question cards and red dots are no finished turns.
 //!
 //! CDXC:Notifications 2026-11-14 DECISION:
 //! User (Q3241 on the worker-notifications page): a thread's finished turn leaves nothing, no
@@ -51,14 +49,14 @@
 use serde_json::Value;
 
 use super::records::{read_coordinator, SessionKey};
-use super::still_open::{still_open, StillOpen};
+use super::workers_run::{a_report_is_due, all_done_is_owed, owe_all_done, workers_run};
 use crate::domain::DomainRepository;
 use crate::session_status::{
     settle_entered_turn_end_as_seen, update_enters_turn_complete_attention, ActivityUpdate,
 };
 
 /// Stores a finished turn as already seen when nobody should hear of it: a Ghostex background
-/// session's (`quiet_background_turn_end`), a coordinator's while its work goes on
+/// session's (`quiet_background_turn_end`), a coordinator's that has nothing to say
 /// (`quiet_coordinator_turn_end`), or a thread's while Workers is Off (`quiet_thread_turn_end`).
 /// Returns whether it did (`quietTurnEnd` on the endpoint's result).
 pub(crate) fn quiet_turn_end(
@@ -137,11 +135,12 @@ pub(crate) fn quiet_thread_turn_end(
     true
 }
 
-/// Stores the coordinator's finished turn `update` enters as already seen while its work goes on
-/// (still_open.rs), OR when the coordinator ended an internal wake/report turn with a bare quiet
-/// acknowledgement (`ok`/`noted`) (CDXC:Coordinators 2026-12-18 Q1125 `hide-internal-turns`).
-/// Returns whether it did, so the caller can tell the turn-end observers (`quietTurnEnd` on the
-/// endpoint's result).
+/// Stores the coordinator's finished turn `update` enters as already seen while its workers run,
+/// when it is no news for the user (a report's or a timer's turn, unless it is the one that says all
+/// is done), when the question it asked has rung, OR when the coordinator ended an internal
+/// wake/report turn with a bare quiet acknowledgement (`ok`/`noted`) (CDXC:Coordinators 2026-12-18
+/// Q1125 `hide-internal-turns`). Returns whether it did, so the caller can tell the turn-end
+/// observers (`quietTurnEnd` on the endpoint's result).
 pub(crate) fn quiet_coordinator_turn_end(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -160,11 +159,18 @@ pub(crate) fn quiet_coordinator_turn_end(
     // An internal wake/report turn ending in bare `ok` / `noted` must always settle quietly even
     // while unrelated Live pages or Pings wait in Inbox; otherwise every internal wake with an
     // open page bypassed `is_quiet_internal_ack_turn` and wrote an `"ok"` Finished feed row.
-    if !is_quiet_internal_ack_turn(session, update) {
-        match still_open(repository, &key, session) {
-            None => return false,
-            Some(StillOpen::WaitsOnUser) if answers_the_user(session) => return false,
-            Some(_) => {}
+    let ack = is_quiet_internal_ack_turn(session, update);
+    let db = repository.connection();
+    if workers_run(repository, &key) {
+        owe_all_done(db, &key, true);
+    } else if !ack {
+        let users = turn_is_users(session);
+        let says_finished =
+            (users || all_done_is_owed(db, &key)) && !its_ask_rang(db, &key, session);
+        // A worker that ended during the user's turn has yet to report: that turn says all is done.
+        owe_all_done(db, &key, users && a_report_is_due(db, &key));
+        if says_finished {
+            return false;
         }
     }
     settle_entered_turn_end_as_seen(update);
@@ -180,32 +186,69 @@ fn coordinator_key(repository: &DomainRepository<'_>, session: &Value) -> Option
         .then_some(key)
 }
 
-/// Whether the turn a coordinator just ended quietly answered the user's own message, which its
-/// Notifications list keeps although nothing alerts.
-pub(crate) fn quiet_answer_to_user(repository: &DomainRepository<'_>, session: &Value) -> bool {
-    coordinator_key(repository, session).is_some() && answers_the_user(session)
+/// Whether the turn `session`, a coordinator, is ending answers the user (`quietAnswer` on the
+/// endpoint's result): its Notifications list keeps the answer although nothing alerts. `session` is
+/// the one stored before the turn end, which still knows when the turn began.
+pub(crate) fn answers_user(repository: &DomainRepository<'_>, session: &Value) -> bool {
+    coordinator_key(repository, session).is_some() && turn_is_users(session)
 }
 
-/// Whether the chat's newest turn is the user's: a message of theirs opened it, or reached the
-/// agent while it worked. Unknown (no transcript yet) reads as no.
-fn answers_the_user(session: &Value) -> bool {
+fn turn_started_ms(session: &Value) -> Option<i64> {
+    crate::session_status::working_started_ms(session.pointer("/runtimeSettings/agentActivity"))
+}
+
+/// Whether the turn that ends is the user's: a message of theirs opened it, or reached the agent
+/// while it worked. Only a turn known to be a report's or a note's is not: without a transcript, with
+/// one that still ends at the turn before, or when the turn began before the rows read here, it is
+/// taken for the user's.
+fn turn_is_users(session: &Value) -> bool {
     use crate::notification_feed::body::{tail_messages_and_more_local, EARLIER_TURNS_SCAN_LIMIT};
-    let since = crate::session_status::working_started_ms(
-        session.pointer("/runtimeSettings/agentActivity"),
-    );
-    tail_messages_and_more_local(session, EARLIER_TURNS_SCAN_LIMIT).is_some_and(
-        |(rows, more_before)| {
-            crate::session_chat_joined_report::turn_before_ack(
-                &rows,
-                rows.len(),
-                since,
-                more_before,
-                is_internal_coordinator_wake_text,
-            )
-            .asked
-            .is_some()
-        },
+    let since = turn_started_ms(session);
+    let Some((rows, more_before)) = tail_messages_and_more_local(session, EARLIER_TURNS_SCAN_LIMIT)
+    else {
+        return true;
+    };
+    let Some(newest) = rows.iter().rev().find(|row| !row.queued) else {
+        return true;
+    };
+    if since
+        .zip(newest.timestamp)
+        .is_some_and(|(since, written)| written < since)
+    {
+        return true;
+    }
+    crate::session_chat_joined_report::turn_before_ack(
+        &rows,
+        rows.len(),
+        since,
+        more_before,
+        is_internal_coordinator_wake_text,
     )
+    .users
+}
+
+/// How long after a turn's end another signal of the same end may still come.
+const LATE_TURN_END_MS: i64 = 60_000;
+
+/// Whether the coordinator asked the user something on its board in the turn that ends, which rang
+/// then and is still open.
+fn its_ask_rang(db: &rusqlite::Connection, key: &SessionKey, session: &Value) -> bool {
+    // A second signal of the same turn end no longer knows when the turn began.
+    let since = turn_started_ms(session)
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis() - LATE_TURN_END_MS);
+    !super::is_v1_silenced(db, key)
+        && super::work::list_work_items(db, key).is_ok_and(|items| {
+            items
+                .iter()
+                .filter(|item| item.dropped_at.is_none())
+                .flat_map(|item| &item.asks)
+                .any(|ask| {
+                    ask.is_open()
+                        && ask.rings_when_asked()
+                        && crate::session_status::parse_iso_ms(&ask.asked_at)
+                            .is_some_and(|at| at >= since)
+                })
+        })
 }
 
 /// Shared classifier for a coordinator's bare quiet acknowledgement (`ok`, `ok.`, `okay`, `noted`,
