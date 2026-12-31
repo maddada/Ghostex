@@ -246,6 +246,7 @@ pub fn keep_unsent(
             state.pending.sends.remove(at)
         }
     };
+    let paused = crate::composer::queue_early::is_paused(state, &submission);
     push_failed_unsent_row(
         state,
         UnsentSend {
@@ -256,6 +257,7 @@ pub fn keep_unsent(
             image_paths: submission.image_paths.clone(),
             send_request_id: submission.send_request_id.clone(),
             interrupt: submission.interrupt,
+            paused,
         },
         message,
         code,
@@ -292,6 +294,7 @@ pub(crate) fn keep_failed_combined_send(
             image_paths: Vec::new(),
             send_request_id,
             interrupt: false,
+            paused: false,
         },
         message,
         code,
@@ -345,6 +348,8 @@ pub(crate) struct KeptUnsent {
     send_request_id: Option<String>,
     #[serde(default)]
     interrupt: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
     /// The row's own words for why.
     error: String,
 }
@@ -358,6 +363,7 @@ impl KeptUnsent {
             image_paths: unsent.image_paths.clone(),
             send_request_id: unsent.send_request_id.clone(),
             interrupt: unsent.interrupt,
+            paused: unsent.paused,
             error: unsent
                 .echo
                 .startup_delivery
@@ -397,6 +403,7 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         image_paths: kept.image_paths,
         send_request_id: kept.send_request_id,
         interrupt: kept.interrupt,
+        paused: kept.paused,
     });
     state.messages.new_composition_identity();
     state.core.request_publish();
@@ -431,6 +438,7 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 image_paths: echo.image_paths.clone(),
                 send_request_id: None,
                 interrupt: false,
+                paused: false,
                 echo,
             }
         }
@@ -450,6 +458,9 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         .send_request_id
         .clone()
         .or_else(|| (context.random_ids[0] != 0).then(|| context.random_id(0)));
+    if let (true, Some(id)) = (unsent.paused, send_request_id.as_deref()) {
+        crate::composer::queue_early::pause_waiting(state, id);
+    }
     let (phase, pending_id) = match unsent.mode {
         SubmissionMode::Queue => (SendPhase::QueueText, None),
         _ => {
@@ -487,7 +498,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         slow: false,
         resend: true,
         unsend: None,
-        start_paused: false,
+        start_paused: unsent.paused,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);

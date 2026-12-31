@@ -2,9 +2,11 @@
 //! the first frame, and a message pressed away or paused before gxserver had it never reaches the
 //! agent (`composer/queue_early.rs`). gxserver is a stand-in whose answers the test hands out.
 
+use ghostex_gx_chat_core::composer::delivery::unsent_rows;
 use ghostex_gx_chat_core::composer::document::queue;
 use ghostex_gx_chat_core::composer::side_chat::starts_side_chat;
 use ghostex_gx_chat_core::composer::upload_tokens::{strip_upload_tokens, upload_path};
+use ghostex_gx_chat_core::session::computer::SessionComputer;
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatRpcMethod, Effect, Event, QueuedPrompt, RpcOutcome, StorageKey,
     UserAction,
@@ -20,6 +22,8 @@ struct Host {
     slow_draft: bool,
     toasts: Vec<String>,
     host_actions: Vec<(String, Value)>,
+    /// This device's record of the messages that are not delivered yet.
+    record: Option<(StorageKey, String)>,
 }
 
 fn row(id: &str, text: &str, paused: bool) -> Value {
@@ -40,6 +44,7 @@ impl Host {
             slow_draft: false,
             toasts: Vec::new(),
             host_actions: Vec::new(),
+            record: None,
         }
     }
 
@@ -58,7 +63,10 @@ impl Host {
             let context = self.context();
             for effect in self.core.handle(event, context) {
                 match effect {
-                    Effect::WriteStorage { key, .. } => {
+                    Effect::WriteStorage { key, value, .. } => {
+                        if let Some(value) = value.filter(|value| value.contains("untilMs")) {
+                            self.record = Some((key.clone(), value));
+                        }
                         events.push(Event::StorageWritten { key, error: None });
                     }
                     Effect::FlushStorage { store } => events.push(Event::StorageWritten {
@@ -541,4 +549,65 @@ fn editing_a_row_with_pictures_restores_them_into_the_chat_box() {
         content.contains("[Image #1](/tmp/i/returned/q1/1-shot.png)"),
         "{content}"
     );
+}
+
+/// Stashed on a new chat; gxserver refuses the call with `code`.
+fn stashed_and_refused(offline: bool, code: &str) -> Host {
+    let mut host = Host::new(Vec::new());
+    host.core.state_mut().session.queue_paused = true;
+    host.act(
+        json!({ "type": "queue", "paused": true, "text": "check later",
+        "sendRequestId": "m1", "draftVersion": { "draftId": "d1", "revision": 1 } }),
+    );
+    assert_eq!(host.call(QUEUE).expect("it leaves")["paused"], true);
+    host.drive(Event::ComputerChanged(Some(SessionComputer {
+        name: "Windows PC".into(),
+        remote: true,
+        offline,
+        ..Default::default()
+    })));
+    host.answer(
+        QUEUE,
+        RpcOutcome::Err {
+            code: Some(code.into()),
+            message: "none".into(),
+            endpoint: None,
+        },
+    );
+    host
+}
+
+/// Retry on the row of the message that was not sent; the queue call it makes.
+fn retried(host: &mut Host) -> Value {
+    let rows = unsent_rows(host.core.state());
+    assert_eq!(rows.len(), 1);
+    let row = rows[0].startup_delivery.as_ref().expect("it says why");
+    host.act(json!({ "type": "retryQueue", "promptId": row.prompt_id }));
+    host.call(QUEUE).expect("it goes again").clone()
+}
+
+/// "It stays here until you press Retry, and is paused there then": also after the app was closed.
+#[test]
+fn a_stashed_message_that_was_not_sent_stays_paused_after_the_app_was_closed() {
+    let host = stashed_and_refused(true, "unreachable");
+    let row = &unsent_rows(host.core.state())[0];
+    let why = row.startup_delivery.as_ref().unwrap().error_message.clone();
+    assert!(why.unwrap().contains("is paused there then"));
+    let (key, record) = host.record.expect("the device keeps it");
+    let mut again = Host::new(Vec::new());
+    again.drive(Event::StorageLoaded {
+        key,
+        value: Some(record),
+    });
+    assert_eq!(retried(&mut again)["paused"], true);
+}
+
+/// Ghostex on the computer was restarted while it stored the message and can't tell what became of
+/// it, so a Retry goes under a new id: still paused.
+#[test]
+fn a_stashed_message_nobody_can_tell_about_stays_paused_on_retry() {
+    let mut host = stashed_and_refused(false, "sendOutcomeUnknown");
+    let again = retried(&mut host);
+    assert_ne!(again["sendRequestId"], "m1");
+    assert_eq!(again["paused"], true);
 }

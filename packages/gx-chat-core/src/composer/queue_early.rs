@@ -149,6 +149,13 @@ pub(crate) fn draw(state: &ChatState, row: &mut QueuedPrompt) -> bool {
     true
 }
 
+/// Whether a message is to be paused in the queue: by the newest press on it, or as it was queued.
+pub(crate) fn is_paused(state: &ChatState, message: &Submission) -> bool {
+    (message.send_request_id.as_deref())
+        .and_then(|name| press_on(state, name))
+        .map_or(message.start_paused, |press| press == Press::Paused(true))
+}
+
 fn remember(state: &mut ChatState, name: &str, press: Press) {
     let presses = &mut state.composer.queue_early.presses;
     match presses.iter_mut().find(|early| early.name == name) {
