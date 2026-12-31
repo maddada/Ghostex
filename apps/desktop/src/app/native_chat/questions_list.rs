@@ -138,8 +138,22 @@ pub(super) struct QuestionList {
     /// The tallest the rows were since the list opened, unscaled: searching keeps that height, so
     /// the field stays where it is while the results shrink under it.
     held: std::cell::Cell<f32>,
+    /// Every listed row and how far down it starts (unscaled), and the scale, as last drawn.
+    rows_at: std::cell::RefCell<Vec<(String, f32)>>,
+    scale: std::cell::Cell<f32>,
+    /// What was open in the list when it closed, until it is drawn again.
+    left: std::cell::RefCell<Option<LeftAt>>,
+    /// The row marked "Last opened" as the reader last saw it or clicked it.
+    opened_seen: std::cell::RefCell<Option<String>>,
     /// The filter dropdown's trigger, in screen space, which its pick list opens below.
     filter_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+}
+
+/// The place a closed list goes back to: the first row in view and how far it was scrolled past, so
+/// rows that arrive on top meanwhile don't move the ones being read. No row at the very top, where
+/// a list opened again shows what is new.
+struct LeftAt {
+    row: Option<(String, f32)>,
 }
 
 /// The search field above the rows, and the gap under it.
@@ -313,15 +327,132 @@ impl NativeChatView {
         self.question_list.held.set(0.0);
         self.question_list.auto_more.set(false);
         self.question_list.auto_asked_at.set(None);
-        // Reopening starts again from the top and from one page (the core's `questionListReset`).
-        //
-        // CDXC:SessionChat 2026-12-24 WHY: the list kept the place it was left at, so it opened in
-        // the middle of the older rows: "why do i see these sorted the wrong way" was rows 25 to 30
-        // with the newer ones above, out of sight.
-        self.question_list
-            .scroll
-            .set_offset(gpui::point(px(0.0), px(0.0)));
-        self.invoke(json!({"type": "questionListReset"}), cx);
+        // CDXC:SessionChat 2027-01-01 WHY: a list that only kept its place opened in the middle of
+        // the older rows, and "why do i see these sorted the wrong way" (2026-12-24) was rows 25 to
+        // 30 with the newer ones above, out of sight. So it started at the top until the user asked
+        // for the place back (the DECISION on gx-chat-core's `reset_pages`): now the last opened row
+        // is marked and the header offers Newest while newer rows are out of sight.
+        let scale = self.question_list.scale.get().max(0.1);
+        let past = -f32::from(self.question_list.scroll.offset().y) / scale;
+        let row = (past > 1.0)
+            .then(|| {
+                let rows = self.question_list.rows_at.borrow();
+                rows.iter()
+                    .rfind(|(_, top)| *top <= past)
+                    .or_else(|| rows.first())
+                    .map(|(id, top)| (id.clone(), past - top))
+            })
+            .flatten();
+        *self.question_list.left.borrow_mut() = Some(LeftAt { row });
+        cx.notify();
+    }
+
+    /// Puts a list opened again where it was left, or to the row last opened when a page's
+    /// Previous or Next moved on since (`stepPage`).
+    fn restore_question_list_place(&self, last_opened: Option<&str>, height: f32, s: f32) {
+        let list = &self.question_list;
+        let moved_on = last_opened != list.opened_seen.borrow().as_deref();
+        *list.opened_seen.borrow_mut() = last_opened.map(str::to_string);
+        let Some(left) = list.left.borrow_mut().take() else {
+            return;
+        };
+        let rows = list.rows_at.borrow();
+        let top_of = |id: &str| rows.iter().find(|(row, _)| row == id).map(|(_, top)| *top);
+        let mut past = left
+            .row
+            .and_then(|(id, over)| Some(top_of(&id)? + over))
+            .unwrap_or(0.0);
+        let shown = height.min(LIST_MAX);
+        if moved_on
+            && let Some(top) = last_opened.and_then(top_of)
+            && (top < past || top + ROW_HEIGHT > past + shown)
+        {
+            past = top - (shown - ROW_HEIGHT) / 2.0;
+        }
+        let past = past.clamp(0.0, (height - shown).max(0.0));
+        list.scroll.set_offset(gpui::point(px(0.0), px(-past * s)));
+    }
+
+    /// Back to the newest rows, in the header while the list is scrolled away from them.
+    fn question_newest_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> Option<AnyElement> {
+        let s = p.scale;
+        if self.question_list.scroll.offset().y > px(-ROW_HEIGHT * s) {
+            return None;
+        }
+        Some(
+            div()
+                .id("chat-questions-newest")
+                .role(gpui::Role::Button)
+                .aria_label("Go to the newest")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.0 * s))
+                .h(px(24.0 * s))
+                .px(px(6.0 * s))
+                .rounded(px(5.0 * s))
+                .text_size(px(13.0 * s))
+                .text_color(p.card_muted)
+                .chat_cursor_pointer()
+                .hover(|style| {
+                    style
+                        .bg(p.foreground.opacity(0.06))
+                        .text_color(p.foreground)
+                })
+                .child(
+                    svg()
+                        .path("titlebar/arrow-up.svg")
+                        .size(px(13.0 * s))
+                        .text_color(p.card_muted),
+                )
+                .child("Newest")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.question_list
+                        .scroll
+                        .set_offset(gpui::point(px(0.0), px(0.0)));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Empties the search field, at its right end while something is typed.
+    fn question_search_clear(
+        &self,
+        input: &Entity<InputState>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let input = input.clone();
+        div()
+            .id("chat-questions-search-clear")
+            .role(gpui::Role::Button)
+            .aria_label("Clear search")
+            .flex_shrink_0()
+            .size(px(BUTTON_SIZE * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.1)))
+            .child(
+                svg()
+                    .path("titlebar/x.svg")
+                    .size(px(13.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+                this.invoke(json!({"type": "questionListSearch", "text": ""}), cx);
+            }))
+            .into_any_element()
     }
 
     fn toggle_question_section(&mut self, section: String, cx: &mut Context<Self>) {
@@ -476,7 +607,8 @@ impl NativeChatView {
             state.set_value(query, window, cx);
             state
         });
-        input.update(cx, |state, cx| state.focus(window, cx));
+        // Words kept from last time come back selected, so typing starts a new search.
+        crate::app::native_docs::actions::focus_and_select_all(&input, window);
         let subscription =
             cx.subscribe_in(&input, window, |chat, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -502,7 +634,13 @@ impl NativeChatView {
         }
         let s = p.scale;
         let input = self.question_search_input(window, cx);
-        let trigger = self.question_list_filter_trigger(open, p, cx);
+        let trigger = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .children(self.question_newest_button(p, cx))
+            .child(self.question_list_filter_trigger(open, p, cx))
+            .into_any_element();
         let header = super::chat_pills::pill_menu_header(
             "titlebar/question-mark.svg",
             "Chat Resources",
@@ -533,6 +671,7 @@ impl NativeChatView {
         let mut tops: Vec<f32> = Vec::new();
         let mut heights: Vec<f32> = Vec::new();
         let mut y = 0.0f32;
+        let mut rows_at: Vec<(String, f32)> = Vec::new();
         if let Some(sections) = sections {
             for (section_idx, section) in sections.iter().enumerate() {
                 let folded = self.question_list.section_folded(section);
@@ -549,6 +688,7 @@ impl NativeChatView {
                 if !folded {
                     let row_count = section["rows"].as_array().map_or(0, Vec::len);
                     for row_idx in 0..row_count {
+                        rows_at.push((text(&section["rows"][row_idx], "id"), y));
                         entries.push(QuestionListEntry::Row {
                             section_idx,
                             row_idx,
@@ -571,6 +711,10 @@ impl NativeChatView {
                 }
             }
         }
+        *self.question_list.rows_at.borrow_mut() = rows_at;
+        self.question_list.scale.set(s);
+        self.restore_question_list_place(open["lastOpened"].as_str(), y, s);
+        let clear = searching.then(|| self.question_search_clear(&input, p, cx));
         let mut list = div()
             .id("chat-questions-list")
             .flex()
@@ -722,7 +866,7 @@ impl NativeChatView {
                             .flex()
                             .flex_col()
                             .gap(px((SEARCH_SPACE - SEARCH_HEIGHT) * s))
-                            .child(question_search_field(&input, p))
+                            .child(question_search_field(&input, p).children(clear))
                             .child(list)
                             .into_any_element(),
                     ),
@@ -882,6 +1026,7 @@ impl NativeChatView {
         id: &str,
         status: &str,
         starred: bool,
+        last_opened: bool,
         age: &str,
         buttons: Vec<(&'static str, Value, &'static str)>,
         group: SharedString,
@@ -905,6 +1050,18 @@ impl NativeChatView {
             .gap(px(8.0 * s))
             .min_w(px(slot * s))
             .h_full()
+            .when(last_opened, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(13.0 * s))
+                        .text_color(p.card_muted)
+                        .when(hide_for_buttons, |this| {
+                            this.group_hover(group.clone(), |style| style.opacity(0.0))
+                        })
+                        .child("Last opened"),
+                )
+            })
             .when_some(status_label(status), |this, label| {
                 this.child(
                     div()
@@ -976,6 +1133,7 @@ impl NativeChatView {
         let kind = text(row, "kind");
         let status = text(row, "status");
         let starred = row["starred"] == true;
+        let last_opened = self.snapshot["openQuestions"]["lastOpened"] == row["id"];
         let mut buttons: Vec<(&'static str, Value, &'static str)> = Vec::new();
         // A page stars from its row (gx-chat-core questions/later.rs `starred_page_ids`).
         if kind == "page" {
@@ -1008,7 +1166,6 @@ impl NativeChatView {
         let tooltip = row_tooltip(row);
         let thread = text(row, "thread");
         let jump = id.clone();
-        let opens_in_modal = matches!(kind.as_str(), "form" | "chart");
         div()
             .id(SharedString::from(format!("chat-questions-row:{id}")))
             .group(group.clone())
@@ -1026,6 +1183,7 @@ impl NativeChatView {
             .rounded(px(5.0 * s))
             .text_size(px(13.0 * s))
             .chat_cursor_pointer()
+            .when(last_opened, |row| row.bg(p.foreground.opacity(0.08)))
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .tooltip(move |window, cx| {
                 crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
@@ -1057,17 +1215,26 @@ impl NativeChatView {
                         .child(thread),
                 )
             })
-            .child(self.row_trailing(&id, &status, starred, &age, buttons, group, p, cx))
+            .child(self.row_trailing(
+                &id,
+                &status,
+                starred,
+                last_opened,
+                &age,
+                buttons,
+                group,
+                p,
+                cx,
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                // A form or chart opens in the floating modal and the chat stays where it is; a
-                // page opens as it always did.
-                let action = if opens_in_modal {
-                    json!({"type": "openResource", "id": jump})
-                } else {
-                    json!({"type": "jumpToQuestion", "id": jump})
-                };
-                this.invoke(action, cx);
+                // Both open it where it is; the core marks it as the list's last opened one, and
+                // gives a page its Previous and Next (`open_from_list`).
+                *this.question_list.opened_seen.borrow_mut() = Some(jump.clone());
+                this.invoke(
+                    json!({"type": "jumpToQuestion", "id": jump, "list": true}),
+                    cx,
+                );
                 this.close_pill_menu(cx);
             }))
             .into_any_element()

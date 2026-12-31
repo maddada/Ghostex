@@ -394,6 +394,7 @@ pub fn project_with(
         query: query.to_string(),
         sections,
         remaining,
+        last_opened: state.questions.open_questions.last_opened.clone(),
     }
 }
 
@@ -1393,6 +1394,56 @@ mod tests {
         let modal = state.questions.resource_modal.as_ref().unwrap();
         assert_eq!((modal.id.as_str(), modal.loading), ("old-form", true));
         assert!(state.questions.resource_go.is_none(), "nothing scrolls");
+    }
+
+    /// A page opened from the list steps through the pages the list showed, in its order and past
+    /// its "Show all", and the list opens again with the last one marked.
+    #[test]
+    fn an_opened_page_steps_through_the_list_as_it_was_searched() {
+        let mut state = ChatState::default();
+        let titled = |id: String, title: &str, at: i64| {
+            let mut entry = indexed(&id, "page", "other", at);
+            entry["title"] = title.into();
+            entry
+        };
+        *state.session.resource_index = (0..80)
+            .map(|at| {
+                let title = if at % 2 == 0 { "Shop" } else { "Other" };
+                titled(format!("p{at}"), title, at)
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let context = ChatContext::default();
+        let place = |effects: Vec<Effect>| {
+            effects.into_iter().find_map(|effect| match effect {
+                Effect::Open(crate::effect::OpenTarget::Url { step, .. }) => {
+                    step.map(|step| (step.at, step.of))
+                }
+                _ => None,
+            })
+        };
+        search(&mut state, "shop");
+        // Newest first: p78, p76, … p0.
+        let opened = open_from_list(&mut state, &context, "p78");
+        assert_eq!(place(opened), Some((1, 40)));
+        assert!(step_page(&mut state, &context, "p78", true).is_empty());
+        let next = step_page(&mut state, &context, "p78", false);
+        assert_eq!(place(next), Some((2, 40)));
+        assert_eq!(
+            project(&state, &context).last_opened.as_deref(),
+            Some("p76")
+        );
+        // Row 31 is behind "Show all".
+        step_page(&mut state, &context, "p20", false);
+        let list = project(&state, &context);
+        assert_eq!(list.last_opened.as_deref(), Some("p18"));
+        assert_eq!((list.query.as_str(), list.remaining), ("shop", 0));
+        assert!(step_page(&mut state, &context, "p0", false).is_empty());
+        // A page the searched list didn't show steps through all of them.
+        let all = step_page(&mut state, &context, "p79", false);
+        assert_eq!(place(all), Some((2, 80)));
+        // Opened from anywhere else, a page has no place.
+        assert_eq!(place(jump_to_id(&mut state, &context, "p1")), None);
     }
 
     /// A record of a reply the transcript gxserver reads no longer holds: it has no place.

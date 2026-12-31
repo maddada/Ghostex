@@ -24,6 +24,7 @@ use crate::cef;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::web_bridge_types::AppModalHostBridgeEvent;
+use ghostex_gx_chat_core::PageStep;
 
 /// Where a session's Live page address resolves on this computer, shared by every surface that
 /// opens, embeds, exports or pictures one (page cards, Inbox, Pop out, Catch up, background
@@ -502,6 +503,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        let step = serde_json::from_value::<PageStep>(message["step"].clone()).ok();
         let place = self.gx_air_page_place(message);
         if self.gx_air_page_already_beside(&url, &place, cx) {
             visual_page_modal::open_timing::finish("shownAgain");
@@ -515,6 +517,14 @@ impl GhostexGpuiApp {
         } else if let Some(key) = self.hidden_visual_page_showing(&url, cx) {
             visual_page_modal::open_timing::finish("shownAgain");
             self.show_hidden_visual_page(key, cx);
+            if step.is_some() {
+                let _ = self.update_native_app_modal(
+                    GpuiAppModalKind::VisualPage,
+                    cx,
+                    |modal: &mut GpuiVisualPageModalWindow, _, cx| modal.set_step(step, cx),
+                );
+                self.close_stepped_visual_pages(cx);
+            }
             return;
         }
         // The page shown now is opened again in a new window, as before, not put aside twice.
@@ -555,7 +565,7 @@ impl GhostexGpuiApp {
         let owner = owner_chat.clone();
         let build = move |window: &mut Window, cx: &mut gpui::App| {
             cx.new(|cx| {
-                GpuiVisualPageModalWindow::new(
+                let mut page = GpuiVisualPageModalWindow::new(
                     url,
                     title,
                     palette,
@@ -567,7 +577,9 @@ impl GhostexGpuiApp {
                     place,
                     window,
                     cx,
-                )
+                );
+                page.set_step(step, cx);
+                page
             })
         };
         if let Some(area) = beside {
@@ -575,11 +587,44 @@ impl GhostexGpuiApp {
         } else {
             let (width, height) = self.chat_preview_modal_size(cx);
             self.open_native_app_modal(GpuiAppModalKind::VisualPage, width, height, build, cx);
+            if step.is_some() {
+                self.close_stepped_visual_pages(cx);
+            }
         }
         visual_page_modal::open_timing::mark("windowOpened");
         if !web_runtime_ready {
             self.request_cef_runtime(cx);
         }
+    }
+
+    /// Previous or Next on a page: its chat opens the neighbour in its Chat Resources list
+    /// (gx-chat-core `step_page`), by the way a click on that row takes.
+    fn step_visual_page(
+        &mut self,
+        owner: PageOwnerChat,
+        from: String,
+        back: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let chat = self
+            .native_chat_views
+            .values()
+            .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
+            .find(|view| PageOwnerChat::of_chat(&view.read(cx).config).as_ref() == Some(&owner))
+            .cloned();
+        let Some(chat) = chat else {
+            self.dispatch_gpui_app_modal_toast(
+                "info",
+                "This page's chat is closed",
+                "Open the chat, then go through its pages.",
+                cx,
+            );
+            return;
+        };
+        let action = serde_json::json!({ "type": "stepPage", "from": from, "back": back });
+        // The page's window is busy with the press, and the open needs the main one.
+        cx.defer(move |cx| chat.update(cx, |chat, cx| chat.invoke(action, cx)));
     }
 
     /// The web runtime changed (`refresh_web_runtime_views`): a page window opened before it was
@@ -677,6 +722,10 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        if let VisualPageModalCommand::Step { owner, from, back } = command {
+            self.step_visual_page(owner, from, back, cx);
+            return;
+        }
         let beside = self.gx_air_page_key() == Some(key);
         if matches!(command, VisualPageModalCommand::MovePlace) {
             if beside || self.shown_visual_page_key(cx) == Some(key) {
@@ -725,6 +774,7 @@ impl GhostexGpuiApp {
         }
         let url = match command {
             VisualPageModalCommand::TabChanged
+            | VisualPageModalCommand::Step { .. }
             | VisualPageModalCommand::MovePlace
             | VisualPageModalCommand::KeepOpen { .. }
             | VisualPageModalCommand::Zoomed { .. }
