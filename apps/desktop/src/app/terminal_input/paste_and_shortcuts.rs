@@ -460,6 +460,14 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The question is gone without an answer, which is a Cancel.
+    pub(crate) fn drop_terminal_paste_question(&mut self, cx: &mut gpui::Context<Self>) {
+        self.terminal_paste_confirmation_dialog_open = false;
+        if let Some(pending) = self.pending_terminal_paste_confirmation.take() {
+            self.early_paste_was_answered(&pending.view, false, cx);
+        }
+    }
+
     fn handle_terminal_paste_confirmation_modal_command(
         &mut self,
         command: TerminalPasteConfirmModalCommand,

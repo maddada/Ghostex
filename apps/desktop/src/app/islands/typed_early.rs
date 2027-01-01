@@ -40,6 +40,10 @@ pub(super) struct TypedEarly {
 
 impl TypedEarly {
     fn push(&mut self, input: Input) {
+        // That was about the terminal before this one.
+        if self.asks {
+            self.clear();
+        }
         if self.inputs.is_empty() {
             self.since = Some(Instant::now());
         }

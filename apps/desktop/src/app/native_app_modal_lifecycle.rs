@@ -800,8 +800,7 @@ impl GhostexGpuiApp {
         }
         // A paste confirmation replaced by another modal is a cancel.
         if modal.kind == GpuiAppModalKind::TerminalPasteConfirm {
-            self.pending_terminal_paste_confirmation = None;
-            self.terminal_paste_confirmation_dialog_open = false;
+            self.drop_terminal_paste_question(cx);
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
