@@ -228,6 +228,10 @@ fn page_colour([r, g, b]: [u8; 3], light: bool) -> String {
     format!("#{:02x}{:02x}{:02x}", part(r), part(g), part(b))
 }
 
+fn is_bright([r, g, b]: [u8; 3]) -> bool {
+    u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 128_000
+}
+
 /// A page that shows its cover.
 const PAGE: &str = "html[data-gx-cover]:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-floating],[data-gx-app],[data-gx-thumbnail],[data-gx-glass],[data-gx-read-paint])";
 
@@ -244,9 +248,16 @@ pub(super) fn with_cover(html: String, cover: Cover, reader: Reader) -> String {
         let colour = page_colour(picture.colour, theme == "light");
         let (left, _) = focus(id);
         let address = &picture.address;
+        // A bright artwork on a dark page, or a dark one on a light page, ends above the title:
+        // the small text there has the picture's own shade.
+        let fade = if is_bright(picture.colour) == (theme == "light") {
+            ""
+        } else {
+            "--gx-cover-fade:linear-gradient(#000 22%,rgba(0,0,0,.3) 36%,rgba(0,0,0,.08) 46%,transparent 62%);"
+        };
         let this = format!("{PAGE}[data-gx-theme={theme}]");
         looks.push_str(&format!(
-            "{this}{{--gx-backdrop:none;--gx-backdrop-top:{colour};--background:{colour};--gx-bg:{colour};--gx-muted:{muted};box-sizing:border-box;padding-top:calc(var(--gx-cover-height)*.4)}}\
+            "{this}{{--gx-backdrop:none;--gx-backdrop-top:{colour};--background:{colour};--gx-bg:{colour};--gx-muted:{muted};{fade}box-sizing:border-box;padding-top:calc(var(--gx-cover-height)*.4)}}\
 {this}::before{{content:\"\";position:absolute;z-index:-1;top:0;left:0;right:0;height:var(--gx-cover-height);pointer-events:none;background:url({address}) {left}% 50%/cover no-repeat;\
 -webkit-mask-image:var(--gx-cover-fade);mask-image:var(--gx-cover-fade)}}\
 {this}[data-gx-bar=top] body>.gx-send{{background:none!important}}\
