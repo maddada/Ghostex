@@ -989,12 +989,16 @@ fn accounts_note(pages: &SpacePages, kind: AccountKind, on: bool) -> String {
 /// The paused accounts that are not picked, so they need no row.
 fn paused_line(accounts: &HeldList<ShownAccount>) -> Option<String> {
     let paused = accounts.rows().iter();
-    let names: Vec<&str> = paused
+    let mut names: Vec<&str> = paused
         .filter(|account| account.paused && !account.on)
         .map(|account| account.name.as_str())
         .collect();
+    let count = names.len();
+    // One person's Claude and Codex accounts often have the same name.
+    names.sort_unstable();
+    names.dedup();
     let args = [("names", &*names.join(", "))];
-    match names.len() {
+    match count {
         0 => None,
         1 => Some(tr_args("Paused, so no chat uses it: {names}", &args)),
         _ => Some(tr_args("Paused, so no chat uses them: {names}", &args)),
