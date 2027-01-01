@@ -77,6 +77,11 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "programStatus", &[p("programStatus")]);
     insert_js(&mut map, "createdAt", &[p("createdAt"), s("createdAt")]);
     insert_js(&mut map, "forkedFromSessionId", &[p("forkedFromSessionId")]);
+    insert_non_null(
+        &mut map,
+        crate::side_chats::PARENT_KEY,
+        p(crate::side_chats::PARENT_KEY),
+    );
     insert_js(&mut map, "isDraft", &[p("isDraft")]);
     insert_js(&mut map, "globalRef", &[s("globalRef")]);
     // The refs it had before a move to another project, which a selector still names
