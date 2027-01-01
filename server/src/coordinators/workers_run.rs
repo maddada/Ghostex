@@ -244,7 +244,8 @@ pub(crate) fn worker_failure_still_open(
                             ThreadProgress::of(&thread),
                             &super::records::now_iso(),
                         );
-                        worker_failed(&session, state)
+                        crate::accounts::api_errors::failed_turn_since(&session).is_some()
+                            || worker_failed(&session, state)
                     })
                 })
         })
@@ -253,12 +254,12 @@ pub(crate) fn worker_failure_still_open(
             thread.is_some_and(|thread| {
                 thread.resolved_at.is_none()
                     && thread.coordinator_key() == *coordinator
-                    && matches!(
-                        thread.last_state.as_deref(),
-                        Some("waiting" | "unreachable")
-                    )
-                    && super::remote_thread_read(worker)
-                        .is_none_or(|read| read["failedSince"].is_string())
+                    && match thread.last_state.as_deref() {
+                        Some("working" | "unreachable") => true,
+                        Some("waiting") => super::remote_thread_read(worker)
+                            .is_none_or(|read| read["failedSince"].is_string()),
+                        _ => false,
+                    }
             })
         })
     };

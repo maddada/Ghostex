@@ -693,10 +693,26 @@ async fn a_short_successful_retry_ends_the_failure_and_can_report() {
 
     shop.activity(&shop.worker, "working");
     assert!(!shop.turn(REPORT));
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
     assert_eq!(
-        shop.activity(&shop.worker, "attention")["quietTurnEnd"],
-        true
+        rows(&shop, "needsInput"),
+        (1, 1),
+        "the alert stays during a retry"
     );
+    shop.activity(&shop.worker, "idle");
+    assert!(!shop.turn(REPORT));
+    tell(&shop);
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(
+        rows(&shop, "needsInput"),
+        (1, 1),
+        "a failed retry leaves the same alert"
+    );
+
+    shop.activity(&shop.worker, "working");
+    // A title first puts the worker in attention. Its Stop then confirms the retry succeeded.
+    shop.activity(&shop.worker, "waits");
+    shop.activity(&shop.worker, "attention");
     assert!(crate::accounts::api_errors::failed_turn_since(&worker()).is_none());
     assert!(crate::coordinators::waiting_prompt(&worker()).is_none());
     crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
@@ -750,6 +766,11 @@ async fn a_failed_worker_on_another_computer_alerts_and_can_be_resolved() {
 
     let db = open_gxserver_database(&shop.state.paths).expect("db");
     let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    crate::coordinators::record_remote_thread_progress(&db, &key, true, "working")
+        .expect("worker retrying");
+    crate::coordinators::note_remote_thread_read(&key, None);
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
     crate::coordinators::record_remote_thread_progress(&db, &key, false, "finished")
         .expect("worker finished");
     crate::coordinators::note_remote_thread_read(&key, None);

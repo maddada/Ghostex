@@ -244,12 +244,8 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
                     .map(str::to_string),
             },
         );
-    let failed_since = (state == ThreadState::Waiting)
-        .then(|| {
-            super::state::worker_failure_since(session)
-                .or_else(|| gave_up.and_then(super::iso_from_ms))
-        })
-        .flatten();
+    let failed_since = super::state::worker_failure_since(session)
+        .or_else(|| gave_up.and_then(super::iso_from_ms));
     json!({
         "state": state.as_str(),
         "failedSince": failed_since,

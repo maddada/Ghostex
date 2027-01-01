@@ -561,13 +561,7 @@ pub(crate) fn failed_turn_since(session: &Value) -> Option<&str> {
     if runtime["accountRecoverySuppressed"] == true {
         return None;
     }
-    let since = runtime["accountRecovery"][FAILURE_NOTIFIED_AT].as_str()?;
-    let started = crate::session_status::working_started_ms(runtime.get("agentActivity"));
-    let failed = crate::session_status::parse_iso_ms(since);
-    (!started
-        .zip(failed)
-        .is_some_and(|(started, failed)| started > failed))
-    .then_some(since)
+    runtime["accountRecovery"][FAILURE_NOTIFIED_AT].as_str()
 }
 
 /// A successful turn after a retry ends that error episode even if the turn was short.
@@ -575,16 +569,20 @@ pub(crate) fn turn_recovers_failure(
     session: &Value,
     update: &crate::session_status::ActivityUpdate,
 ) -> bool {
-    if update.previous_activity != "working"
-        || !crate::session_status::update_enters_turn_complete_attention(update)
+    let runtime = &session["runtimeSettings"];
+    let before = runtime.get("agentActivity");
+    // A terminal title can enter attention first. The Stop hook then changes its source
+    // without entering it a second time, but it still confirms that the retry ended.
+    if !matches!(update.previous_activity.as_str(), "working" | "attention")
+        || !crate::session_status::is_turn_complete_attention(Some(&update.activity))
+        || crate::session_status::is_turn_complete_attention(before)
     {
         return false;
     }
-    let runtime = &session["runtimeSettings"];
     let failed = runtime["accountRecovery"][FAILURE_NOTIFIED_AT]
         .as_str()
         .and_then(crate::session_status::parse_iso_ms);
-    let started = crate::session_status::working_started_ms(runtime.get("agentActivity"));
+    let started = crate::session_status::working_started_ms(before);
     started
         .zip(failed)
         .is_some_and(|(started, failed)| started > failed)

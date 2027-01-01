@@ -475,6 +475,8 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
                 && super::command_turns::quiet_no_model_turn_end(params, &mut update);
             let recovered = !compaction_turn_end
                 && !no_model_turn_end
+                && params.get(crate::hookless_activity::CODEX_TURN_FAILED_PARAM)
+                    != Some(&Value::Bool(true))
                 && crate::accounts::api_errors::turn_recovers_failure(&session, &update);
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
