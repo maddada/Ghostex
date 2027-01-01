@@ -35,6 +35,9 @@ HTML) means a Live page, "ask me in a gx form" a Ghostex form, "show it as
 gx visuals" a ```visual block.
 
 - Prefer Ghostex visuals for charts, tables, stats and text layouts.
+- One question with two to four short choices is a card with buttons
+  (`ghostex needs-you add`), not a page: `ghostex show` turns such a page into
+  that card by itself, with a link to its pictures.
 - Ask questions in a Ghostex form: the chat shows a ```questions block as a
   form.
 - Use a Live page only for what a block cannot express: UI mockups, small

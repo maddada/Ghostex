@@ -45,8 +45,8 @@ pub fn has_items(state: &ChatState) -> bool {
 /// The description an opened row shows: the agent's detail (the command itself is rendered in its
 /// own command strip under the detail with Copy and Run it).
 fn body(item: &Value) -> String {
-    let detail = text(item, "detail").trim();
-    crate::transcript::native_markdown::ask_markdown(detail)
+    let detail = super::work_cards::without_live_page_line(text(item, "detail").trim());
+    crate::transcript::native_markdown::ask_markdown(&detail)
 }
 
 /// The live and snoozed rows, each with when it was asked (or when its snooze ends).
@@ -205,10 +205,9 @@ pub fn rows_split(
         // If a to-do (e.g. from an older server) links a Live page that is not already open in
         // Pings, expose the floating card's native "Open Live page" button in its footer
         // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
-        if let Some(url) = super::work_cards::first_live_page_url(text(item, "detail"))
-            .or_else(|| super::work_cards::first_live_page_url(title))
+        if let Some((label, url)) = super::work_cards::live_page_button(text(item, "detail"), title)
         {
-            row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+            row["statusAction"] = super::inbox_statuses::status_action(&label, &url);
         }
         // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock
         // (`work_cards::reminder_of`).
