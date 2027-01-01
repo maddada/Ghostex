@@ -1736,6 +1736,10 @@ impl Render for ModelPickerField {
                     }),
             )
             .child(settings_icon(icon::CHEVRON_DOWN, 16.0, p.muted).flex_shrink_0());
+        if open && self.trigger.get().is_none() {
+            // Opened before it was ever drawn (`open_now`): the card needs the button's place.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         let popover = open
             .then(|| self.trigger.get())
             .flatten()
