@@ -190,8 +190,18 @@ fn delete_what_goes(folder: &Path) {
     let _ = fs::remove_dir(folder);
 }
 
+/// The first argument with which gxserver.exe does this for the small `Ghostex.exe`, whose hooks
+/// Update.exe runs. Then `KEEP` or `END`, and the install folder.
+///
+/// CDXC:Updates 2027-01-01 WHY:
+/// `Ghostex.exe` only starts the app, and gxserver is the program that starts, watches and ends session programs, so the work is done there.
+/// SEE-ALSO: server/src/main.rs (the command), apps/desktop/src/windows_updater.rs (the hooks).
+pub const SESSION_PROGRAMS_COMMAND: &str = "__session-programs";
+pub const KEEP: &str = "keep";
+pub const END: &str = "end";
+
 #[cfg(windows)]
-pub use windows::{delete_unused, end_and_delete_all, keep_running, update_keeps_sessions};
+pub use windows::{delete_unused, keep_running, run_command, update_keeps_sessions};
 
 #[cfg(not(windows))]
 pub fn keep_running(_install_root: &Path) -> Vec<String> {
@@ -281,10 +291,17 @@ mod windows {
         let deadline = Instant::now() + MOVE_TIME;
         let mut log = Vec::new();
         let kept = comparable(&kept_root);
-        for program in programs() {
+        let programs_now = programs();
+        // The hook of `Ghostex.exe` that waits for this. Update.exe goes on once it ends.
+        let waiting = programs_now
+            .iter()
+            .find(|program| program.pid == std::process::id())
+            .map(|program| program.parent);
+        for program in programs_now {
             // After an update that failed, a new gxserver can run as the file that moved out.
             if (is_inside(&program.image, &root) || is_inside(&program.image, &kept))
                 && program.pid != std::process::id()
+                && Some(program.pid) != waiting
                 && program.ends_with_update()
             {
                 let ended = end(&program, deadline);
@@ -429,15 +446,35 @@ mod windows {
         })
     }
 
+    /// The process of [`super::SESSION_PROGRAMS_COMMAND`]; answers its exit code.
+    pub fn run_command(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> i32 {
+        let action = arguments.next().unwrap_or_default();
+        let Some(install_root) = arguments.next().map(PathBuf::from) else {
+            return 2;
+        };
+        if action == super::KEEP {
+            let log = keep_running(&install_root);
+            let _ = fs::write(
+                install_root.join("Logs").join("update-sessions.log"),
+                log.join("\r\n"),
+            );
+        } else if action == super::END {
+            end_and_delete_all(&install_root);
+        } else {
+            return 2;
+        }
+        0
+    }
+
     /// Uninstalling: ends what still runs from the kept folders and deletes them.
-    pub fn end_and_delete_all(install_root: &Path) {
+    fn end_and_delete_all(install_root: &Path) {
         let Some(kept_root) = kept_root(install_root).filter(|root| root.is_dir()) else {
             return;
         };
         let path = comparable(&kept_root);
         for _ in 0..20 {
             for program in programs() {
-                if is_inside(&program.image, &path) {
+                if is_inside(&program.image, &path) && program.pid != std::process::id() {
                     end(&program, Instant::now() + Duration::from_secs(3));
                 }
             }

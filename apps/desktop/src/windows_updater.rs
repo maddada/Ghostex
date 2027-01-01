@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::sync::mpsc::Sender;
 
+use ghostex_paths::windows_running_programs;
 use velopack::sources::GithubSource;
 use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackApp, VelopackAsset};
 
@@ -38,20 +39,10 @@ pub(crate) fn run_startup_hooks() {
         .set_auto_apply_on_startup(false)
         .on_after_install_fast_callback(|_| crate::windows_cli_link::link_installed_cli())
         .on_after_update_fast_callback(|_| crate::windows_cli_link::link_installed_cli())
-        .on_before_update_fast_callback(|_| {
-            if let Some(root) = install_root() {
-                let log = ghostex_paths::windows_running_programs::keep_running(&root);
-                let _ = std::fs::write(
-                    root.join("Logs").join("update-sessions.log"),
-                    log.join("\r\n"),
-                );
-            }
-        })
+        .on_before_update_fast_callback(|_| session_programs(windows_running_programs::KEEP))
         .on_before_uninstall_fast_callback(|_| {
             crate::windows_url_scheme::unregister_if_ours();
-            if let Some(root) = install_root() {
-                ghostex_paths::windows_running_programs::end_and_delete_all(&root);
-            }
+            session_programs(windows_running_programs::END);
         })
         .run();
     crate::windows_cli_link::link_installed_cli();
@@ -66,15 +57,32 @@ pub(crate) fn run_startup_hooks() {
     }
 }
 
-/// The folder Update.exe works on: the one that holds `current`.
-fn install_root() -> Option<std::path::PathBuf> {
-    Some(
-        std::env::current_exe()
-            .ok()?
-            .parent()?
-            .parent()?
-            .to_path_buf(),
-    )
+/// Lets gxserver keep or end the programs of running sessions, and waits for it
+/// (packages/paths/src/windows_running_programs.rs).
+fn session_programs(action: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let Some(app_dir) = executable.parent() else {
+        return;
+    };
+    let Some(install_root) = app_dir.parent() else {
+        return;
+    };
+    let server = app_dir
+        .join("resources")
+        .join("native")
+        .join("gxserver.exe");
+    let ran = std::process::Command::new(&server)
+        .args([windows_running_programs::SESSION_PROGRAMS_COMMAND, action])
+        .arg(install_root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+    if let Err(error) = ran {
+        eprintln!("Ghostex could not start {}: {error}", server.display());
+    }
 }
 
 /// The id `VelopackApp::run` gives a release install (`velopack.<packId>`, packId Ghostex), which its Start Menu shortcut carries.
