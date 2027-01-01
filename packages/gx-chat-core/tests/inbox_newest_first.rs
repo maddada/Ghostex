@@ -44,7 +44,8 @@ fn pings_and_blocked_are_newest_first() {
             "title": title, "status": "blocked", "at": at, "asks": [], "threads": [], "history": [],
         })
     };
-    *state.session.session_work = Some(json!({ "enabled": true, "work": { "threads": [], "items": [
+    *state.session.session_work =
+        Some(json!({ "enabled": true, "work": { "threads": [], "items": [
         blocked(1, "blocked for three hours", "2026-12-31T09:00:00Z"),
         blocked(2, "blocked for two hours", "2026-12-31T10:00:00Z"),
     ] } }));
