@@ -1,3 +1,5 @@
+
+$env:GHOSTEX_HOME='C:\rye-home'; New-Item -ItemType Directory -Force C:\rye-home | Out-Null
 # How does the newer Notepad behave when a file is opened while it already runs? Only looks at its own files
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @"
@@ -45,10 +47,10 @@ Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyCon
 function Shot($t){ $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); try { $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$t.png") } catch { "      no picture: $_" }; "      in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })" }
 function Front($h){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr][long]$h); Start-Sleep -Milliseconds 700 }
 function Tree($id,$in='        '){ Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" | Where-Object Name -ne 'conhost.exe' | ForEach-Object { "$in$($_.ProcessId) $($_.Name) since $($_.CreationDate.ToString('HH:mm:ss.fff'))"; Tree $_.ProcessId "$in  " } }
-function Try-Key($n,$way){ $f="$env:TEMP\rye-$n.md"
+function Try-Key($n,$way){ $f="$env:GHOSTEX_HOME\rye-$n.md"
   Set-Content "$D\$n-profile.ps1" @"
 `$env:VISUAL='"C:\harness\release\harness.exe" prompt-editor'
-Set-PSReadLineKeyHandler -Chord Ctrl+g -ScriptBlock { `$l=`$null;`$c=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]`$l,[ref]`$c); `$f=Join-Path `$env:TEMP rye-$n.md; Set-Content `$f `$l; Start-Sleep 0; cmd /c (`$env:VISUAL + [char]32 + `$f); Copy-Item `$f (`$f + [char]46 + [char]98) }
+Set-PSReadLineKeyHandler -Chord Ctrl+g -ScriptBlock { `$l=`$null;`$c=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]`$l,[ref]`$c); `$f=Join-Path $env:GHOSTEX_HOME rye-$n.md; Set-Content `$f `$l; Start-Sleep 0; cmd /c (`$env:VISUAL + [char]32 + `$f); Copy-Item `$f (`$f + [char]46 + [char]98); Set-Content (`$f + [char]46 + [char]116) `$env:TEMP }
 `$Host.UI.RawUI.WindowTitle='RYE $n'
 "@
   $p=Start-Process conhost.exe -ArgumentList 'powershell.exe','-NoLogo','-NoExit','-ExecutionPolicy','Bypass','-File',"$D\$n-profile.ps1" -PassThru; Start-Sleep 5
