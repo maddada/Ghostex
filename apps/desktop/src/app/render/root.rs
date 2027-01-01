@@ -559,7 +559,12 @@ impl Render for GhostexGpuiApp {
                         div()
                             .absolute()
                             .size_0()
-                            .track_focus(&self.root_action_focus_handle),
+                            .track_focus(&self.root_action_focus_handle)
+                            // The keyboard waits here for a terminal that wakes up: Paste and the
+                            // rest have the keys they have in a terminal, and Ctrl+W is its own.
+                            .when(self.waking_island_terminal().is_some(), |this| {
+                                this.key_context(crate::terminal_element::TERMINAL_KEY_CONTEXT)
+                            }),
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
