@@ -15,6 +15,7 @@ use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::sidebar_hud::*;
 use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::command_pane_action_run::*;
@@ -406,6 +407,7 @@ impl GhostexGpuiApp {
                         &prepare_reference,
                         true,
                         true,
+                        GpuiRemoteTerminalSignIn::Ready,
                     )
                 })
                 .await;
@@ -502,6 +504,9 @@ impl GhostexGpuiApp {
         self.persist_shell_layout_state();
         self.command_terminal_launch_payload_source
             .insert_explicit_payload_for_mount_slot(current_slot_id, payload);
+        if let Some(sign_in) = plan.sign_in {
+            sign_in.leave_to_the_terminal();
+        }
         cx.notify();
         true
     }

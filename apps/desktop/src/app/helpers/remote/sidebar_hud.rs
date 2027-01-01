@@ -12,6 +12,7 @@ use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
 use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::helpers::titlebar::titlebar_actions::*;
@@ -302,7 +303,14 @@ pub(crate) fn gpui_create_remote_command_terminal(
     pane spawns this ssh itself, so it needs the saved-password askpass helper
     or ssh prompts for the password inside the Action's own pane.
     */
-    let plan = gpui_prepare_remote_attach_terminal_plan(config, target, &reference, false, true)?;
+    let plan = gpui_prepare_remote_attach_terminal_plan(
+        config,
+        target,
+        &reference,
+        false,
+        true,
+        GpuiRemoteTerminalSignIn::Ready,
+    )?;
     Ok((reference, plan))
 }
 

@@ -563,6 +563,9 @@ impl GhostexGpuiApp {
                         false,
                     );
                 }
+                if let Some(sign_in) = plan.sign_in {
+                    sign_in.leave_to_the_terminal();
+                }
                 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
                 if let Some(askpass) = plan.askpass {
                     self.remote_attach_askpass_scripts
@@ -647,6 +650,9 @@ impl GhostexGpuiApp {
         };
         self.agents_terminal_launch_payload_source
             .insert_explicit_payload_for_mount_slot(runtime_session_id, mount_slot_id, payload);
+        if let Some(sign_in) = plan.sign_in {
+            sign_in.leave_to_the_terminal();
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(askpass) = plan.askpass {
             self.remote_attach_askpass_scripts

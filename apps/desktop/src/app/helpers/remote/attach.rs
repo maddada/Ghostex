@@ -6,7 +6,10 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use ghostex_paths::spare_sign_in::HandOver;
+
 use crate::app::consts::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
 use crate::app::helpers::agents_hub::workspace_agent_actions::*;
 use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
@@ -21,6 +24,7 @@ use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
 use crate::app::helpers::remote::ssh_connection_share::*;
 use crate::app::helpers::remote::ssh_exec::*;
 use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
@@ -95,6 +99,7 @@ pub(crate) fn gpui_prepare_remote_attach_terminal_plan(
     reference: &GpuiRemoteAttachSessionReference,
     wake_session: bool,
     interactive_attach: bool,
+    sign_in: GpuiRemoteTerminalSignIn,
 ) -> Result<GpuiRemoteAttachTerminalPlan, String> {
     /*
     CDXC:RemoteMachines 2026-06-24-19:06:
@@ -136,8 +141,17 @@ pub(crate) fn gpui_prepare_remote_attach_terminal_plan(
     if target.capabilities.code_server_prompt_editor {
         params["promptEditor"] = serde_json::json!("code-server");
     }
+    let sign_in = (sign_in == GpuiRemoteTerminalSignIn::Ready)
+        .then(|| gpui_remote_terminal_sign_in(config))
+        .flatten();
     let result = gpui_remote_gxserver_rpc_result(target, path, &params, Duration::from_secs(15))?;
-    gpui_remote_attach_terminal_plan_from_result(config, target, &result, interactive_attach)
+    gpui_remote_attach_terminal_plan_from_result(
+        config,
+        target,
+        &result,
+        interactive_attach,
+        sign_in,
+    )
 }
 
 pub(crate) fn gpui_remote_attach_terminal_plan_from_result(
@@ -145,6 +159,7 @@ pub(crate) fn gpui_remote_attach_terminal_plan_from_result(
     target: &GpuiRemoteGxserverRequestTarget,
     result: &serde_json::Value,
     interactive_attach: bool,
+    sign_in: Option<HandOver>,
 ) -> Result<GpuiRemoteAttachTerminalPlan, String> {
     gpui_validate_remote_attach_metadata(result)?;
     let attach = result
@@ -169,6 +184,15 @@ pub(crate) fn gpui_remote_attach_terminal_plan_from_result(
     } else {
         format!("printf '\\033]2;{TEMP_REMOTE_SSH_READY_TITLE}\\007'; {attach_command}")
     };
+    // The terminal's first ssh takes the sign-in that was made for it. Without one, and each time
+    // it connects again, it signs in by itself.
+    let taken = sign_in.as_ref().and_then(|sign_in| {
+        let socket = sign_in.socket()?;
+        Some((gpui_path_string(socket), HandOver::in_the_shell(socket)?))
+    });
+    let mut config = config.clone();
+    config.ssh_control_path = taken.as_ref().map(|(socket, _)| socket.clone());
+    let config = &config;
     let terminal_ssh_command = gpui_remote_ssh_shell_command(
         config,
         &target.execution_target,
@@ -176,6 +200,10 @@ pub(crate) fn gpui_remote_attach_terminal_plan_from_result(
         true,
         false,
     )?;
+    let terminal_ssh_command = match &taken {
+        Some((_, wait)) => format!("{wait} {terminal_ssh_command}"),
+        None => terminal_ssh_command,
+    };
     let terminal_command = gpui_remote_attach_terminal_process_command(
         &terminal_ssh_command,
         config.ssh_host.as_str(),
@@ -193,6 +221,8 @@ pub(crate) fn gpui_remote_attach_terminal_plan_from_result(
         agent_icon,
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         askpass,
+        // One that the command doesn't use ends here.
+        sign_in: sign_in.filter(|_| taken.is_some()),
         terminal_command,
         title,
     })
@@ -230,6 +260,7 @@ pub(crate) fn gpui_create_remote_project_workspace_terminal(
             serde_json::Value::String("code-server".to_string()),
         );
     }
+    let sign_in = gpui_remote_terminal_sign_in(config);
     let (status_code, body) = gpui_remote_gxserver_post_typed_operation(
         target,
         "/api/createWorkspaceTerminal",
@@ -271,7 +302,8 @@ pub(crate) fn gpui_create_remote_project_workspace_terminal(
         project_id,
         session_id,
     };
-    let plan = gpui_remote_attach_terminal_plan_from_result(config, target, &result, true)?;
+    let plan =
+        gpui_remote_attach_terminal_plan_from_result(config, target, &result, true, sign_in)?;
     Ok((reference, plan))
 }
 
@@ -321,6 +353,7 @@ pub(crate) fn gpui_remote_ssh_shell_command(
     }
     arguments.extend(gpui_remote_ssh_client_options(config.has_saved_password));
     arguments.extend(gpui_remote_ssh_reuse_connection_arguments(config)?);
+    arguments.extend(gpui_remote_ssh_shared_connection_arguments(config));
     arguments.extend(target_arguments);
     let command = if interactive_login_shell {
         gpui_remote_command_for_execution_target(execution_target, remote_command)

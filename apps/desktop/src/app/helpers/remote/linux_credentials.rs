@@ -50,6 +50,20 @@ pub(crate) fn gpui_save_remote_gxserver_token_to_keychain(
     }
 }
 
+/// Whether reading a saved password would first ask the user to unlock their keyring. Doesn't ask
+/// anything itself: `oo7::Keyring::new` would, by creating a keyring where there is none.
+pub(crate) fn gpui_remote_ssh_password_is_locked_away() -> bool {
+    use oo7::dbus::Service;
+    let locked: anyhow::Result<bool> = futures::executor::block_on(async {
+        let service = Service::new().await?;
+        match service.with_alias(Service::DEFAULT_COLLECTION).await? {
+            Some(keyring) => Ok(keyring.is_locked().await?),
+            None => Ok(true),
+        }
+    });
+    locked.unwrap_or(true)
+}
+
 pub(crate) fn gpui_read_remote_ssh_password_from_keychain(
     remote_machine_id: &str,
 ) -> Result<Vec<u8>, String> {

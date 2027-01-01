@@ -5,6 +5,7 @@ use crate::app::helpers::agents_hub::workspace_agent_actions::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
@@ -130,6 +131,19 @@ impl GhostexGpuiApp {
         );
         let background = cx.background_executor().clone();
         let started = std::time::Instant::now();
+        let shows_chat = self
+            .pending_agents_chat_launch_intents
+            .contains(&GpuiWorkspaceTerminalSessionKey::Remote(key.clone()))
+            || self
+                .remote_attach_sessions
+                .get(&key)
+                .is_some_and(|session| self.agents_chat_mode_sessions.contains(session));
+        let sign_in = if shows_chat {
+            GpuiRemoteTerminalSignIn::Own
+        } else {
+            GpuiRemoteTerminalSignIn::Ready
+        };
+        gpui_want_remote_terminal_sign_in(&key.remote_machine_id);
         cx.spawn(async move |this, cx| {
             let preview_pane_id = this
                 .update(cx, |this, _| {
@@ -205,6 +219,7 @@ impl GhostexGpuiApp {
                         &prepare_reference,
                         true,
                         true,
+                        sign_in,
                     )
                 })
                 .await;

@@ -17,6 +17,7 @@ use std::{
 
 use ghostex_paths::lasting_program::{LastingChild, Stream};
 
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::*;
 use crate::*;
 
@@ -111,6 +112,19 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
                 .is_none_or(|child| matches!(child.try_wait(), Ok(None)))
         {
             gpui_remote_gxserver_keep_port(&config.remote_machine_id, local_port);
+            // Without an ssh of its own the tunnel goes through a connection of the user's, and so
+            // do the terminals.
+            let spare = tunnel
+                .child
+                .is_some()
+                .then(|| {
+                    gpui_remote_spare_sign_in(
+                        &config.remote_machine_id,
+                        local_port,
+                        execution_target,
+                    )
+                })
+                .flatten();
             return Ok(GpuiRemoteGxserverConnection {
                 _base_url: format!("http://127.0.0.1:{local_port}"),
                 capabilities,
@@ -127,6 +141,7 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
                 liveness: GpuiRemoteTunnelLiveness::default(),
                 this_computer: false,
                 reverse_tunnel: None,
+                spare,
                 port_guard: Some(port_guard),
             });
         }

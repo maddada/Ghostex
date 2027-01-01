@@ -396,6 +396,13 @@ impl GhostexGpuiApp {
                 } else {
                     connection.liveness.record(&probe, answered_meanwhile)
                 };
+                // The sign-in kept for the next terminal went the same way. One missed answer is
+                // enough, as another is made once the link answers again.
+                if verdict != GpuiRemoteTunnelVerdict::Live
+                    && let Some(spare) = &connection.spare
+                {
+                    spare.keeper().throw_away();
+                }
                 match verdict {
                     // Only this probe's own answer: right after a wake "answered meanwhile" can be
                     // an answer from before the sleep.

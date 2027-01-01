@@ -27,6 +27,7 @@ use crate::app::helpers::remote::install::*;
 use crate::app::helpers::remote::machine_urls::*;
 use crate::app::helpers::remote::ssh_connection_share::*;
 use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows::*;
@@ -290,7 +291,9 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             );
         }
     }
-    // Every command below rides this one login; it closes when the connect returns.
+    // Every command below rides this one login. After a connect that worked it waits for the next
+    // terminal there (terminal_sign_in.rs); otherwise it closes when the connect returns.
+    let made_with = GpuiRemoteConnectSignIn::begins(&config);
     let ssh_share = match GpuiRemoteSshConnectionShare::open(&config) {
         Ok(ssh_share) => ssh_share,
         Err(login_result) => {
@@ -831,6 +834,7 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     gpui_local_gxserver_instance().as_ref(),
                 )
                 || gpui_remote_is_this_computer(remote_instance, local_instance_seen.as_ref());
+            made_with.becomes_the_spare(ssh_share);
             GpuiRemoteGxserverConnectResult::connected(connection)
         }
         Err(message) => GpuiRemoteGxserverConnectResult::without_connection(
