@@ -548,23 +548,33 @@ fn submission_send_request_id(
     text: &str,
     named: Option<String>,
 ) -> Option<String> {
-    let retried = state
-        .composer
-        .failed_send
-        .take()
-        // Sent or queued: gxserver knows the id from either. The first copy may be what the agent
-        // works on by now, which makes the same Enter a queued one.
-        .filter(|failed| {
-            let plain = |mode| matches!(mode, SubmissionMode::Send | SubmissionMode::Queue);
-            failed.mode == mode || (plain(failed.mode) && plain(mode))
-        })
-        .filter(|failed| failed.text == text)
-        .map(|failed| failed.send_request_id);
+    // One that waited out its Unsend keeps the id which gxserver's own copy of it has: under two
+    // ids it would be two messages.
+    let copied = crate::composer::unsend::leaves_a_copy(state);
+    let retried = id_from_before(state, mode, text).filter(|_| !copied);
+    state.composer.failed_send = None;
     // The id the chat box chose at Enter comes before one made here: the box sends its action
     // again under it when it cannot see the action taken (`composer/delivery.rs`).
     retried
         .or(named)
         .or_else(|| (context.random_ids[0] != 0).then(|| context.random_id(0)))
+}
+
+/// The id these words went under before, when that call failed or they came back to the chat box. A
+/// message that waits out its Unsend may have taken it already.
+pub(super) fn id_from_before(
+    state: &ChatState,
+    mode: SubmissionMode,
+    text: &str,
+) -> Option<String> {
+    let failed = state.composer.failed_send.as_ref()?;
+    // Sent or queued: gxserver knows the id from either. The first copy may be what the agent works
+    // on by now, which makes the same Enter a queued one.
+    let plain = |mode| matches!(mode, SubmissionMode::Send | SubmissionMode::Queue);
+    let same = failed.mode == mode || (plain(failed.mode) && plain(mode));
+    let mut waiting = state.composer.unsend.waiting.iter();
+    (same && failed.text == text && !waiting.any(|waiting| waiting.id == failed.send_request_id))
+        .then(|| failed.send_request_id.clone())
 }
 
 /// Remembers a submission whose send or queue call failed, for [`submission_send_request_id`].

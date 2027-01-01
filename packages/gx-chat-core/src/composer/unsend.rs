@@ -220,6 +220,7 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     goes: Option<KeptUnsent>,
     /// Its words went back to the chat box, whose draft does not have them yet ([`hand_to_box`]).
+    /// Without words the draft has them, and the computer is still to hear of it ([`to_refuse`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     boxed: bool,
     /// It came with its chat from another session ([`hand_over`]): it is delivered, and this is its
@@ -498,7 +499,7 @@ pub fn intercept(
         }
     } else {
         let at = state.composer.unsend.waiting.len() - 1;
-        effects.extend(keep_copy(state, context, at));
+        effects.extend(keep_copy(state, context, at, true));
     }
     state.core.request_render();
     Some(effects)
@@ -512,7 +513,10 @@ fn masked(text: &str) -> String {
 ///
 /// The copy is the call the message will make. What takes more than that one call (a compact, the
 /// `/clear` ahead of it, a move into a worktree) has none; the record alone stands behind it.
-fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Effect> {
+///
+/// A `new` one with the words of a message that came back takes that one's id, as it would on its
+/// way out: the copy may be typed long before, and the computer knows a message by its id.
+fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize, new: bool) -> Vec<Effect> {
     if uploads_ahead(state, at) {
         state.composer.unsend.waiting[at].copy = Copy::Owed;
         return Vec::new();
@@ -545,7 +549,7 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
         }
     }
     let queues = waiting.pending_id.is_none();
-    let (id, due_ms) = (waiting.id.clone(), waiting.due_ms);
+    let due_ms = waiting.due_ms;
     // A question card's pill and the skill pills as `send::begin_named` writes them, each as the
     // draft's next revision there too.
     let cards = crate::questions::answer_pills::expand_cards(&typed);
@@ -561,6 +565,15 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
         version.revision += i64::from(opened) + i64::from(pilled.is_some());
     }
     let text = pilled.unwrap_or(typed);
+    let mode = if queues {
+        SubmissionMode::Queue
+    } else {
+        SubmissionMode::Send
+    };
+    if let Some(id) = crate::composer::send::id_from_before(state, mode, &text).filter(|_| new) {
+        state.composer.unsend.waiting[at].id = id;
+    }
+    let id = state.composer.unsend.waiting[at].id.clone();
     let can_push = crate::composer::document::queue(state)
         .capabilities
         .can_sync_draft
@@ -642,7 +655,7 @@ fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     for at in 0..state.composer.unsend.waiting.len() {
         let waiting = &state.composer.unsend.waiting[at];
         if waiting.copy == Copy::Owed && waiting.due_ms > now {
-            effects.extend(keep_copy(state, context, at));
+            effects.extend(keep_copy(state, context, at, false));
         }
     }
     effects
@@ -1059,7 +1072,7 @@ pub fn landed(
     }
     let mut effects = Vec::new();
     if done && state.composer.unsend.waiting[at].due_ms > context.now_millis() {
-        effects.extend(keep_copy(state, context, at));
+        effects.extend(keep_copy(state, context, at, false));
     }
     effects.extend(release(state, context));
     Some(effects)
@@ -1141,6 +1154,13 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
         }
     }
     effects
+}
+
+/// Whether the message that leaves now has a copy at gxserver.
+pub(super) fn leaves_a_copy(state: &ChatState) -> bool {
+    let leaving = state.composer.unsend.leaving.as_ref();
+    let ticket = leaving.and_then(|leaving| leaving.ticket.as_ref());
+    ticket.is_some_and(|ticket| ticket.copy_until_ms.is_some())
 }
 
 /// The submission being built takes the message's ticket over.
@@ -1595,7 +1615,27 @@ fn kept(state: &ChatState, context: &ChatContext) -> Vec<Kept> {
             boxed: true,
             moved: None,
         }))
+        .chain(to_refuse(state).map(|id| Kept {
+            id: id.to_string(),
+            text: String::new(),
+            version: None,
+            echo: None,
+            until_ms: 0,
+            unsent: None,
+            goes: None,
+            boxed: true,
+            moved: None,
+        }))
         .collect()
+}
+
+/// The messages that were taken back, and whose computer has not heard it yet: opened again, the
+/// chat still tells it, and the reader when that is too late.
+fn to_refuse(state: &ChatState) -> impl Iterator<Item = &str> {
+    let keeps = crate::session::computer::keeps_here(state);
+    let handed = &state.composer.unsend.handed;
+    crate::composer::arrived::taken_back(state)
+        .filter(move |id| keeps && !handed.iter().any(|handed| handed.id == *id))
 }
 
 /// A message that comes back as its row.
@@ -1701,6 +1741,7 @@ fn sync_record(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         && composer.waiting.is_empty()
         && composer.unsent.is_empty()
         && crate::session::computer::holding(state).next().is_none()
+        && to_refuse(state).next().is_none()
     {
         return Vec::new();
     }

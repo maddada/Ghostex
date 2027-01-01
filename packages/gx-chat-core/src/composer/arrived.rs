@@ -188,6 +188,12 @@ pub(crate) fn refuse_later(state: &mut ChatState, id: &str) {
     state.composer.arrivals.asks[at].gone = true;
 }
 
+/// The messages the reader took back, until the computer has answered.
+pub(super) fn taken_back(state: &ChatState) -> impl Iterator<Item = &str> {
+    let asks = state.composer.arrivals.asks.iter();
+    asks.filter(|ask| ask.gone).map(|ask| ask.id.as_str())
+}
+
 fn could_not_ask(state: &ChatState) -> Effect {
     toast(format!(
         "Couldn't ask {}. The agent may already have this message.",
@@ -313,8 +319,12 @@ fn toast(message: String) -> Effect {
     }
 }
 
-/// The message did arrive: its row is a sent message again, and nothing else holds it.
+/// The message did arrive: its row is a sent message again, and nothing else holds it. A reader who
+/// has its words back hears that it was too late.
 fn arrived(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
+    let mut asks = state.composer.arrivals.asks.iter();
+    let owed = asks.any(|ask| ask.id == id && ask.gone && ask.tell != Tell::Told)
+        && !computer::goes_under(state, id);
     forget(state, Some(id));
     let unsent = &mut state.composer.unsent;
     if let Some(at) = unsent
@@ -332,7 +342,11 @@ fn arrived(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect
         state.messages.new_composition_identity();
         state.core.request_publish();
     }
-    computer::arrived(state, id)
+    let mut effects = computer::arrived(state, id);
+    if owed {
+        effects.push(too_late(state));
+    }
+    effects
 }
 
 /// Another computer holds the message, so its row there is the one to draw.

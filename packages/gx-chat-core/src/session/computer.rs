@@ -557,7 +557,12 @@ fn watch_held(state: &mut ChatState, context: &ChatContext) {
         (holds_earlier(state) || may_hold) && !holds_sends(state) && takes_an_id_once(state);
     let computer = &mut state.session.computer;
     if waits {
+        let starts = computer.held_still_since_ms.is_none();
         computer.held_still_since_ms.get_or_insert(context.now_ms);
+        // Its first list got no answer, and nobody knew then that a message would wait for it.
+        if starts && !computer.list_read && computer.list_request.is_none() {
+            arm_poll(state, context);
+        }
     } else if computer.held_still_since_ms.take().is_some() {
         // The last one went, or the computer is away again.
         computer.try_kept_at_ms = 0.0;
@@ -729,10 +734,12 @@ fn ask_to_hold(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
 
 /// This device keeps the message until the computer is there.
 fn keep_here(state: &mut ChatState, context: &ChatContext, unsent: UnsentSend) -> Vec<Effect> {
-    let computer = &mut state.session.computer;
-    computer.checking_since_ms = None;
-    // It was tried just now, or the computer is known to be away: the next sign lets it go.
-    computer.try_kept_at_ms = context.now_ms + KEPT_TRY_MS;
+    state.session.computer.checking_since_ms = None;
+    // It was tried just now, or the computer is known to be away: the next sign lets it go. Behind
+    // what another computer holds nothing was tried, and that wait has its own end.
+    if held_go_first(state, context).is_none() {
+        state.session.computer.try_kept_at_ms = context.now_ms + KEPT_TRY_MS;
+    }
     let reason = crate::composer::delivery_words::cant_reach(&name(state));
     crate::composer::delivery::keep_here(state, unsent, &reason);
     settle_kept(state, context)

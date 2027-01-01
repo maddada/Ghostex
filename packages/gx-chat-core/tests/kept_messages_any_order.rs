@@ -72,6 +72,8 @@ enum What {
     Person(Act),
     /// Enter, a moment after the words of the message were typed.
     Enter(usize),
+    /// The words that came back on Cancel are sent again as they are, by the same run of the app.
+    Again(u32, usize),
     Timer(u32, u64),
     /// The write at the head of the app's work reached the disk.
     Written(u32),
@@ -190,8 +192,10 @@ struct Message {
     sent_at: f64,
     /// Cancel was pressed on it.
     cancelled: bool,
-    /// The app was closed afterwards, so what it had left to take back may still go.
+    /// The app was closed afterwards, before that was on its record or after it was done with it.
     closed_on_cancel: bool,
+    /// It was cancelled and sent again with the same words.
+    again: bool,
     /// Its words were handed to the chat box.
     boxed: bool,
     /// The app was closed so soon after Enter that they are still there.
@@ -348,6 +352,7 @@ impl World {
         match what {
             What::Person(act) => self.person(act),
             What::Enter(message) => self.enter(message),
+            What::Again(run, message) => self.again(run, message),
             What::Timer(run, number) => {
                 if run == self.run && self.app.as_ref().is_some_and(|app| app.timer == number) {
                     self.drive(Event::Tick);
@@ -425,8 +430,15 @@ impl World {
                     for call in &mut self.calls {
                         call.waiting = false;
                     }
+                    let record = self.disk.iter().find(|((store, _), _)| store == "unsend");
+                    let record =
+                        record.and_then(|(_, kept)| serde_json::from_str::<Value>(kept).ok());
+                    let record = record.unwrap_or_default();
                     for message in &mut self.messages {
-                        message.closed_on_cancel |= message.cancelled;
+                        let mut kept = record.as_array().into_iter().flatten();
+                        let noted =
+                            kept.any(|kept| kept["id"] == message.id && kept["boxed"] == true);
+                        message.closed_on_cancel |= message.cancelled && !noted;
                     }
                 }
             }
@@ -633,6 +645,7 @@ impl World {
                 if let Some(back) = back.filter(|back| back.on_its_way) {
                     let sent = back.sent.as_ref().map(|sent| format!("\n{sent}"));
                     let without = sent.and_then(|sent| content.strip_suffix(&sent));
+                    let without = without.filter(|_| content != back.text);
                     if let Some(without) = without.filter(|some| back.text.starts_with(*some)) {
                         content = without.to_string();
                     }
@@ -904,6 +917,15 @@ impl World {
                 self.drive(action(
                     json!({ "type": kind, "promptId": under["promptId"] }),
                 ));
+                if matches!(act, Act::Cancel) && self.rng.chance(50) {
+                    let run = self.run;
+                    for message in 0..self.messages.len() {
+                        if self.messages[message].text == text {
+                            let what = What::Again(run, message);
+                            self.soon(0.2 * SECOND, 6.0 * SECOND, what);
+                        }
+                    }
+                }
             }
         }
     }
@@ -931,6 +953,7 @@ impl World {
             sent_at: f64::INFINITY,
             cancelled: false,
             closed_on_cancel: false,
+            again: false,
             boxed: false,
             stayed: false,
             read: false,
@@ -946,6 +969,21 @@ impl World {
             "draftVersion": { "draftId": app.version.0, "revision": app.version.1 } }));
         self.drive(event);
         self.soon(0.05 * SECOND, 1.5 * SECOND, What::Enter(number));
+    }
+
+    fn again(&mut self, run: u32, number: usize) {
+        let message = &mut self.messages[number];
+        let alone = (self.app.as_ref()).is_some_and(|app| app.field == message.text);
+        // Pictures come back in the chat box's own way, and Stash is another button.
+        if run != self.run || !alone || !message.images.is_null() || message.stashed {
+            return;
+        }
+        message.id.push_str("-again");
+        message.cancelled = false;
+        message.boxed = false;
+        message.read = false;
+        message.again = true;
+        self.enter(number);
     }
 
     fn enter(&mut self, number: usize) {
@@ -1609,7 +1647,12 @@ impl World {
                         "LOST: {text:?} is neither with the agent nor anywhere on the phone"
                     );
                     assert!(
-                        message.cancelled || unknown || old || message.stayed,
+                        message.cancelled
+                            || unknown
+                            || old
+                            || message.stayed
+                            // Given to another computer under an id the chat's own refuses by then.
+                            || message.again && self.holder.is_some(),
                         "HANDED BACK: {text:?} did not go by itself, {waits:?}"
                     );
                 }
@@ -1635,7 +1678,8 @@ impl World {
                     );
                     // Handed back, or cut off and typed again: its place is another one. And the
                     // computer's own copies go by their own clocks.
-                    if message.cancelled || message.boxed || unknown || old || message.unsend {
+                    let own_clock = message.unsend || message.again;
+                    if message.cancelled || message.boxed || unknown || old || own_clock {
                         continue;
                     }
                     if let Some((before, earlier)) = last {
