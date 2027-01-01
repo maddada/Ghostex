@@ -190,7 +190,8 @@ const commands: Record<string, (args: any) => unknown> = {
    */
   beside({ chats }: { chats: Chat[] }) {
     const { anyRustChatOpening, acquireRustChatHost } = app.chatHosts;
-    if (anyRustChatOpening === undefined) return;
+    if (anyRustChatOpening === undefined) return say('beside.never');
+    if (app.besideAhead?.lineIsSlow === undefined) say('beside.never');
     const machine = app.useMachinesStore.getState().machines[0];
     const shownAt = clock();
     const look = async (left: Chat[]): Promise<void> => {
@@ -476,7 +477,10 @@ const commands: Record<string, (args: any) => unknown> = {
 
 leaving.add((method) => method === 'sendSessionChatMessage' && say('message.leaves'));
 leaving.add((method, limit) => {
-  if (method !== 'readSessionChat' || open !== null) return;
+  if (method !== 'readSessionChat') return;
+  // Some last rows of a tab beside the open chat (src/chat/rust/besideAhead.ts).
+  if (limit === 12) say('beside.reads');
+  if (open !== null) return;
   // One message only times the way there and back (src/chat/rust/lineSpeed.ts).
   if (limit !== 1) say('ahead.asks', { limit });
   if (limit >= 300) say('ahead.loads');

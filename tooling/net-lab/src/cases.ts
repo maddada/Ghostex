@@ -1,4 +1,5 @@
 /** The cases: what happens to the phone, and which moments count. Times are in milliseconds from the case's own start. */
+import type { Session } from './computer.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -518,6 +519,44 @@ const tapWhileAhead = (
   },
 });
 
+/** Three tabs over a slow line, and a tap on one of the two beside while the last rows of the other are read. */
+const tapWhileBesideReads: Case = {
+  title: '400 kbit/s and 300 ms: a tab tapped while the last rows of another are read',
+  route: 'tailscale',
+  async run(lab, phone, sent) {
+    slowWay(lab);
+    const [beside, first, asleep] = lab.computer.sessions as [Session, Session, Session];
+    const seen = lab.marker('answer');
+    lab.computer.appendAnswer(first, `Something new: ${seen}`);
+    const { title, answer } = lab.change();
+    phone.tell('watch', { title });
+    phone.tell('start');
+    const { at: from } = await phone.event('app.start', 30);
+    const listFresh = await after(phone, 'list.fresh', from);
+    if (listFresh === null) return { listFresh };
+    await Bun.sleep(Math.max(0, from + listFresh + 7500 - Date.now()));
+    phone.tell('open', { chat: first, marker: seen });
+    phone.tell('beside', { chats: [asleep, beside] });
+    const { at: opened } = await phone.event('chat.open', 10, from);
+    await after(phone, 'chat.live', opened);
+    // An app that reads nothing there is tapped when the others usually do.
+    const never = (await phone.maybe('beside.never', 1, from)) !== null;
+    const until = opened + (never ? 10_000 : 30_000);
+    const began = await phone.maybe('beside.reads', Math.max(0, until - Date.now()) / 1000, opened);
+    await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
+    const told = Date.now();
+    phone.tell('open', { chat: beside, marker: answer });
+    const { at: tap } = await phone.event('chat.open', 10, told);
+    const [chatSaved, chatFresh] = await Promise.all([
+      after(phone, 'chat.painted', tap),
+      after(phone, 'chat.live', tap),
+    ]);
+    const sendAccepted = await send(lab, phone, sent);
+    await Bun.sleep(3000);
+    return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted };
+  },
+};
+
 /** The same steps with this round trip to the computer from the start of the app on, over the Wi-Fi at home and over mobile data. */
 const onSlowLine = (one: Case, roundTrip: number): Case => ({
   ...one,
@@ -643,6 +682,7 @@ const pictureUp = async (lab: Lab, phone: Phone): Promise<Measures> => {
 };
 
 const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 });
+const slowerWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.2 });
 /** Where the size of its try decides whether an app reads chats ahead. */
 const middlingWay = (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 1.2 });
 /** Just above the speed from which an app reads chats ahead (src/chat/rust/lineSpeed.ts: about 2.7 Mbit/s). */
@@ -1173,6 +1213,16 @@ const cases: Record<string, Case> = {
     threeTabs: true,
   }),
   '9f': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped 1.7 s after the list', 'nothing', 1700, slowWay),
+  '9n': tapWhileBesideReads,
+  '9z': tapWhileAhead(
+    '200 kbit/s and 300 ms: the connection goes silent 6 s after the tap',
+    'nothing',
+    7500,
+    slowerWay,
+    {
+      dies: 6000,
+    }
+  ),
   '9x': tapWhileAhead(
     '400 kbit/s and 300 ms: the connection goes silent 1.5 s after the tap',
     'nothing',
