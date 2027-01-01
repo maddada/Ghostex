@@ -402,8 +402,10 @@ pub(crate) struct GpuiRemoteGxserverConnectResult {
 
 pub(crate) struct GpuiRemoteGxserverConnectProgress {
     pub(crate) state: GpuiRemoteGxserverConnectState,
-    /// Whether the attempt now installs or updates gxserver there.
-    pub(crate) installs: bool,
+    /// Set when the attempt is about to install or update gxserver there. It waits for an answer
+    /// and gives up when this is dropped, so that one that was replaced meanwhile doesn't install
+    /// beside the one that took its place.
+    pub(crate) may_install: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl GpuiRemoteGxserverConnectResult {

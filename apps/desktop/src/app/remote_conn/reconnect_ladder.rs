@@ -23,6 +23,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use futures::future::Either;
+
 use super::reconnect_schedule::{
     QUICK_TRIES_FOR, RetryCause, wait_before_next_knock, wait_before_next_try,
 };
@@ -593,11 +595,17 @@ impl GhostexGpuiApp {
                 if !waiting.unwrap_or(false) {
                     return;
                 }
-                if let Some(door) = door.clone().filter(|_| Instant::now() < due)
-                    && knock(door).await
-                {
-                    answered = true;
-                    break;
+                let left = due.saturating_duration_since(Instant::now());
+                if let Some(door) = door.clone().filter(|_| !left.is_zero()) {
+                    // A name that takes long to look up, or a door that opens slowly, doesn't
+                    // hold up the full try.
+                    let timer = cx.background_executor().timer(left);
+                    if let Either::Left((true, _)) =
+                        futures::future::select(Box::pin(knock(door)), timer).await
+                    {
+                        answered = true;
+                        break;
+                    }
                 }
             }
             let _ = this.update(cx, |this, cx| {

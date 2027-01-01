@@ -10,7 +10,7 @@ internet, or can see the real home folder, screen, keys or sessions of whoever r
 --app takes the folder of a built app (with Ghostex and gxserver/ in it), so the same script measures
 a version from before a change and one with it. `run.sh --list` names the cases.
 """
-import argparse, json, os, re, shutil, signal, subprocess, time
+import argparse, calendar, json, os, re, shutil, signal, subprocess, time
 
 ROOT, HOME, UID = "/run/lab", os.environ.get("PC_LAB_HOME", ""), os.environ.get("PC_LAB_UID", "")
 LOG = ".local/state/ghostex/logs/gpui-remote-gxserver-install-debug.log"
@@ -158,7 +158,7 @@ class Desk(Computer):
             at = re.match(r"\[(\d+-\d+-\d+ \d+:\d+:\d+)(\.\d+) \+0000\] (\{.*)", line)
             if at:
                 said = json.loads(at[3])
-                when = time.mktime(time.strptime(at[1], "%Y-%m-%d %H:%M:%S")) - time.timezone + float(at[2])
+                when = calendar.timegm(time.strptime(at[1], "%Y-%m-%d %H:%M:%S")) + float(at[2])
                 details = said.get("details", {})
                 found.append((when, said["event"].split(".")[-1], details.get("machineId", "")[7:], details))
         return found
@@ -173,21 +173,25 @@ class Desk(Computer):
             time.sleep(0.02)
         return None, {}
 
-    def wait_back(self, healed, timeout=150):
-        """How long after `healed` the app's link was usable again: the first answer through one of
-        its tunnels after which every request for the next 3 seconds was answered too."""
+    def wait_back(self, pc, healed, timeout=150):
+        """How long after `healed` the app's link to `pc` was usable again: the first answer through
+        one of its tunnels after which every request for the next 3 seconds was answered too."""
         asked = f"{ROOT}/desk/asked"
         open(asked, "w").close()
         os.chmod(asked, 0o666)
-        asking = self.start(["python3", "-I", f"{ROOT}/bin/ask", asked])
+        asking = self.start(["python3", "-I", f"{ROOT}/bin/ask", asked, pc.address])
         try:
             while time.time() < healed + timeout:
                 time.sleep(0.1)
-                tries = sorted(tuple(map(float, line.split())) for line in open(asked).read().split("\n")[:-1])
+                lines = [line.split() for line in open(asked).read().split("\n")[:-1]]
+                tries = sorted(tuple(map(float, line)) for line in lines if len(line) == 3)
+                begun = {float(line[0]) for line in lines if len(line) == 1}
                 bad = max((start for start, _, fine in tries if not fine), default=0)
                 good = [end for start, end, fine in tries if fine and start > bad]
+                if not good or max(begun) <= min(good) + 3:
+                    continue
                 # A try that is still under way may fail yet.
-                if good and max(start for start, _, _ in tries) > min(good) + 3 + ASK_LIMIT:
+                if not any(start <= min(good) + 3 for start in begun - {start for start, _, _ in tries}):
                     return max(0.0, min(good) - healed)
         finally:
             os.killpg(asking.pid, signal.SIGKILL)
@@ -252,14 +256,19 @@ note(time.time())
 sys.exit(code if code >= 0 else 128 - code)
 """
 
-# Asks for the open health answer through every tunnel the app has, ten times a second.
+# Asks for the open health answer through every tunnel the app has to one computer, ten times a
+# second, and writes down when each question began and what came of it.
 ASK_LIMIT = 2
-ASK = f"""import ast, socket, sys, threading, time
+ASK = f"""import ast, re, socket, sys, threading, time
+to = re.compile(r"(?<![\\d.])" + re.escape(sys.argv[2]) + r"(?![\\d.])")
+def say(line):
+    with open(sys.argv[1], "a") as said:
+        said.write(line + "\\n")
 def ports():
     named = set()
     for line in open("{ROOT}/ssh-args"):
         args = ast.literal_eval(line)
-        if "-L" in args:
+        if "-L" in args and to.search(" ".join(args)):
             named.add(int(args[args.index("-L") + 1].split(":")[1]))
     up = {{int(line.split()[1].split(":")[1], 16) for line in open("/proc/net/tcp") if " 0A " in line}}
     return named & up
@@ -273,10 +282,11 @@ def ask(start):
                 fine = fine or int(link.recv(99).startswith(b"HTTP/1.1 200"))
         except OSError:
             pass
-    with open(sys.argv[1], "a") as said:
-        said.write(f"{{start}} {{time.time()}} {{fine}}\\n")
+    say(f"{{start}} {{time.time()}} {{fine}}")
 while True:
-    threading.Thread(target=ask, args=(time.time(),), daemon=True).start()
+    start = time.time()
+    say(f"{{start}}")
+    threading.Thread(target=ask, args=(start,), daemon=True).start()
     time.sleep(0.1)
 """
 
@@ -323,7 +333,7 @@ def back_after(lab, runs, title, harm, heal, aways):
             time.sleep(max(0, harmed + aways[run % len(aways)] - time.time()))
             heal(pc)
             healed = time.time()
-            took = lab.desk.wait_back(healed)
+            took = lab.desk.wait_back(pc, healed)
             reason = lab.desk.why_ended(pc.name, harmed)
             times.append(took)
             ended.append(reason)
@@ -428,7 +438,7 @@ def main():
     parse.add_argument("--net", action="append", choices=sorted(NETS), help="default: all")
     parse.add_argument("--out", required=True)
     parse.add_argument("--hold", type=int, default=0, help="stay open this many seconds at the end, to look inside")
-    parse.add_argument("--keep", help="copy the computers' homes and logs to this folder at the end")
+    parse.add_argument("--keep", help="copy the computers' logs to this folder at the end")
     args = parse.parse_args()
     for net in [one for one in NETS if args.net and one not in args.net]:
         del NETS[net]

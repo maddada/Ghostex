@@ -25,19 +25,21 @@ exec unshare -Urmnpf --mount-proc --kill-child --forward-signals --propagation p
 	here="$1" app="$2" out="$3" keep="$4"; shift 4
 	mkdir -p /tmp/.pc-lab-$$ && hold=/tmp/.pc-lab-$$
 	mount -t tmpfs t "$hold"
-	mkdir "$hold/tool" "$hold/app" "$hold/out" "$hold/keep"
+	mkdir "$hold/tool" "$hold/app" "$hold/keep"
+	: >"$hold/out"
 	mount --bind "$here" "$hold/tool"
 	mount --bind "$app" "$hold/app"
-	mount --bind "$(dirname "$out")" "$hold/out"
+	mount --bind "$out" "$hold/out" # only this file, not the folder it is in
 	[ -z "$keep" ] || mount --bind "$keep" "$hold/keep"
 	mount -t tmpfs t /run
-	mkdir -p /run/lab /run/tool /run/out /run/keep
+	mkdir -p /run/lab /run/tool /run/keep
+	: >/run/out.json
 	mount --move "$hold/tool" /run/tool
-	mount --move "$hold/out" /run/out
+	mount --move "$hold/out" /run/out.json
 	[ -z "$keep" ] || mount --move "$hold/keep" /run/keep
-	[ -d /opt/ghostex ] || { echo "This computer needs a folder /opt/ghostex to put the app at" >&2; exit 2; }
+	[ -d /opt/ghostex ] || { mount -t tmpfs t /opt; mkdir /opt/ghostex; }
 	mount --move "$hold/app" /opt/ghostex
 	mount -o remount,bind,ro /opt/ghostex
 	cd /run/lab
-	exec python3 -I /run/tool/pc_lab.py --app "$app" --out "/run/out/$(basename "$out")" ${keep:+--keep /run/keep} "$@"
+	exec python3 -I /run/tool/pc_lab.py --app "$app" --out /run/out.json ${keep:+--keep /run/keep} "$@"
 ' pc-lab "$here" "$app" "$out" "$keep" "${args[@]}"

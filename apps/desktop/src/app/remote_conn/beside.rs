@@ -11,8 +11,8 @@
 //! SEE-ALSO: helpers/remote/network_change.rs, helpers/remote/websocket_presentation.rs (the
 //! pulse), reconnect.rs (the connect both share), reconnect_ladder.rs.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -34,6 +34,9 @@ const ANSWERS_AFTER_A_CHANGE_WITHIN: Duration = Duration::from_millis(300);
 const ANSWERS_WITHIN: Duration = Duration::from_millis(1500);
 /// The least time the old link gets to answer, however fast the new one was there.
 const OLD_LINK_ASKED_FOR: Duration = Duration::from_millis(300);
+/// How old its last answer may be when the new one is there. Longer than a few questions take, so
+/// that a slow link that misses one is kept (GitHub #361).
+const OLD_LINK_ANSWERED_WITHIN: Duration = Duration::from_secs(5);
 /// How long a link that was silent after a change is asked again; the watchdog has decided by then.
 const ASKED_AFTER_A_CHANGE_FOR: Duration = Duration::from_secs(60);
 /// How long silence alone opens no other link after one that wasn't needed, and after one that took
@@ -48,7 +51,7 @@ const REST_WITHOUT_THE_USER: Duration = Duration::from_secs(60 * 60);
 /// on a slow network too.
 pub(crate) struct OldLink {
     started: Instant,
-    answered: Arc<AtomicBool>,
+    last_answer: Arc<Mutex<Option<Instant>>>,
     asked_enough: Arc<AtomicBool>,
 }
 
@@ -56,31 +59,38 @@ impl OldLink {
     pub(crate) fn ask(local_port: u16) -> Self {
         let link = Self {
             started: Instant::now(),
-            answered: Arc::default(),
+            last_answer: Arc::default(),
             asked_enough: Arc::default(),
         };
-        let (answered, asked_enough) = (link.answered.clone(), link.asked_enough.clone());
+        let (last_answer, asked_enough) = (link.last_answer.clone(), link.asked_enough.clone());
         let _ = std::thread::Builder::new()
             .name("ghostex-remote-probe".into())
             .spawn(move || {
                 while !asked_enough.load(Ordering::SeqCst) {
-                    if ghostex_paths::port_conflict::open_health(local_port, ANSWERS_WITHIN)
-                        .is_some()
-                    {
-                        answered.store(true, Ordering::SeqCst);
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
+                    let pause =
+                        if ghostex_paths::port_conflict::open_health(local_port, ANSWERS_WITHIN)
+                            .is_some()
+                        {
+                            *last_answer.lock().unwrap_or_else(|held| held.into_inner()) =
+                                Some(Instant::now());
+                            Duration::from_millis(500)
+                        } else {
+                            Duration::from_millis(100)
+                        };
+                    std::thread::sleep(pause);
                 }
             });
         link
     }
 
-    /// Whether it answered until now. Blocks for a moment when it was hardly asked yet.
+    /// Whether it still answers. Blocks for a moment when it was hardly asked yet.
     pub(crate) fn answered(self) -> bool {
         std::thread::sleep(OLD_LINK_ASKED_FOR.saturating_sub(self.started.elapsed()));
         self.asked_enough.store(true, Ordering::SeqCst);
-        self.answered.load(Ordering::SeqCst)
+        self.last_answer
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .is_some_and(|last| last.elapsed() < OLD_LINK_ANSWERED_WITHIN)
     }
 }
 

@@ -749,10 +749,17 @@ fn gpui_remote_sign_in(
         failed because `bin/zmx` was a dangling link).
         */
         if let Some(progress_tx) = progress_tx.as_ref() {
+            let (may_install, answer) = std::sync::mpsc::channel();
             let _ = progress_tx.unbounded_send(GpuiRemoteGxserverConnectProgress {
                 state: GpuiRemoteGxserverConnectState::Connecting,
-                installs: true,
+                may_install: Some(may_install),
             });
+            if answer.recv().is_err() {
+                return Err(GpuiRemoteGxserverConnectResult::without_connection(
+                    GpuiRemoteGxserverConnectState::SshFailed,
+                    "Another connection attempt took this one's place.",
+                ));
+            }
         }
         match gpui_install_bundled_remote_gxserver_and_read_token(
             &config,

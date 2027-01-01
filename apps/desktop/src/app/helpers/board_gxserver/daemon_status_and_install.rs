@@ -75,7 +75,7 @@ pub(crate) fn gpui_on_demand_gxserver_archive(
         {
             let _ = progress_tx.unbounded_send(GpuiRemoteGxserverConnectProgress {
                 state: GpuiRemoteGxserverConnectState::DownloadingRemoteServerPackage,
-                installs: true,
+                may_install: None,
             });
         }
         support_logs::append(

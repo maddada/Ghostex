@@ -181,6 +181,16 @@ impl GhostexGpuiApp {
                         ) {
                             return false;
                         }
+                        // Another attempt beside the same link took this one's place.
+                        if beside.is_some()
+                            && this
+                                .gx_store
+                                .remote_reconnect
+                                .beside(progress_remote_machine_id.as_str())
+                                != beside
+                        {
+                            return false;
+                        }
                         let in_progress = this
                             .remote_machine_connect_states
                             .get(progress_remote_machine_id.as_str())
@@ -198,10 +208,11 @@ impl GhostexGpuiApp {
                         }
                         let connecting =
                             matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting);
-                        if progress.installs {
+                        if let Some(may_install) = progress.may_install {
                             this.gx_store
                                 .remote_reconnect
                                 .note_installing(progress_remote_machine_id.as_str());
+                            let _ = may_install.send(());
                         }
                         // A computer whose own link is still there stays connected meanwhile.
                         let has_link = beside.is_some()

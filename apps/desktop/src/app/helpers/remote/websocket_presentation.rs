@@ -344,7 +344,9 @@ impl GpuiRemoteGxserverPresentationLiveness {
         Self {
             pulse: Some(Pulse {
                 next: Instant::now() + GPUI_REMOTE_GXSERVER_PULSE_INTERVAL,
-                silent: false,
+                // The stream before this one may have ended on a silence, so the first answer
+                // is told.
+                silent: true,
                 tx,
             }),
             ..Self::new()
