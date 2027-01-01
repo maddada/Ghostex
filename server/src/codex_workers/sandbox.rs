@@ -61,6 +61,8 @@ fn link_in_place_of(target: &Path, at: &Path) -> io::Result<()> {
     let _ = fs::remove_dir_all(&aside);
     fs::rename(at, &aside)?;
     if let Err(error) = link(target, at, Kind::Folder) {
+        // A link that failed halfway leaves an empty folder.
+        let _ = fs::remove_dir(at);
         let _ = fs::rename(&aside, at);
         return Err(error);
     }
@@ -247,9 +249,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let at = root.path().join("own");
         fs::create_dir_all(at.join("in")).unwrap();
-        fs::write(root.path().join("own.before"), "in the way").unwrap();
 
-        assert!(link_in_place_of(&root.path().join("target"), &at).is_err());
+        // No system takes this name.
+        assert!(link_in_place_of(&root.path().join("no\0name"), &at).is_err());
         assert!(at.join("in").is_dir());
     }
 
