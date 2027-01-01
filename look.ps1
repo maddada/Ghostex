@@ -54,8 +54,10 @@ Set-PSReadLineKeyHandler -Chord Ctrl+g -ScriptBlock { `$l=`$null;`$c=0;[Microsof
   $p=Start-Process conhost.exe -ArgumentList 'powershell.exe','-NoLogo','-NoExit','-ExecutionPolicy','Bypass','-File',"$D\$n-profile.ps1" -PassThru; Start-Sleep 5
   $w=[W]::All() | Where-Object { $_ -like "*RYE $n*" } | Select-Object -First 1; Say "$n ($way): console $w"; Front $w.Split('|')[0]; Keys 'echo rye bread'; Shot "$n-1"; Keys '^g'; Start-Sleep 5; Shot "$n-2"
   $shell=(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object Name -eq 'powershell.exe').ProcessId; Tree $shell
-  if(-not (Wins)){ "      NO NOTEPAD"; return }; $np=(Wins | Select-Object -First 1); "      $np"; Front $np.Split('|')[0]; Keys 'oat '; Keys '^s'; "      file [$((Get-Content -Raw $f).Trim())], back $(Test-Path "$f.b")"; Shot "$n-3"
+  if(-not (Wins)){ "      NO NOTEPAD"; return }; $np=(Wins | Select-Object -First 1); "      $np"; Front $np.Split('|')[0]; Click; Keys '^{HOME}oat '; Keys '^s'; "      file [$((Get-Content -Raw $f).Trim())], back $(Test-Path "$f.b")"; Shot "$n-3"
+  if($n -eq 'w18-diag'){ Say 'check while Notepad is open'; powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\diag.ps1 | ForEach-Object { "        $_" } }
+  Front $np.Split('|')[0]
   if($way -eq 'alt-f4'){ [Windows.Forms.SendKeys]::SendWait('%{F4}') } else { [void][W]::PostMessage([IntPtr][long]$np.Split('|')[0],0x10,[IntPtr]::Zero,[IntPtr]::Zero) }
   $c=[Diagnostics.Stopwatch]::StartNew(); while($c.Elapsed.TotalSeconds -lt 20 -and -not (Test-Path "$f.b")){ Start-Sleep -Milliseconds 200; if([int]$c.Elapsed.TotalSeconds -in 3,8,15){ "      after $([int]$c.Elapsed.TotalSeconds) s: Notepad open: $([bool](Wins))"; Tree $shell; Start-Sleep 1 } }
   if(Test-Path "$f.b"){ Say "$n ($way): agent GOT [$((Get-Content -Raw "$f.b").Trim())] $([math]::Round($c.Elapsed.TotalSeconds,1)) s after closing" } else { Say "$n ($way): NOTHING BACK after 20 s"; Tree $shell }; Shot "$n-4"; Stop-Process -Id $shell,$p.Id -Force -ErrorAction SilentlyContinue; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
-Try-Key 'r1' 'alt-f4'; Try-Key 'r2' 'message'; Try-Key 'r3' 'alt-f4'
+Try-Key 'w18-diag' 'alt-f4'; Say 'check after closing'; powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\diag.ps1 | ForEach-Object { "        $_" }
