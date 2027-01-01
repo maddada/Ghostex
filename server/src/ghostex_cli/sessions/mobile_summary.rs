@@ -1008,12 +1008,14 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "createdAt", &[s("createdAt")]);
     insert_js(&mut map, "forkedFromSessionId", &[s("forkedFromSessionId")]);
     // CDXC:SideChats 2027-01-01 WHY:
-    // Without the parent the phone lists a side chat as a separate session, often above the first manually placed row.
-    insert_non_null(
-        &mut map,
-        crate::side_chats::PARENT_KEY,
-        s(crate::side_chats::PARENT_KEY),
-    );
+    // Use the live chat's sideChatOf shape. Older phones hide sideChatParentSessionId rows
+    // without moving their approval and question dots to the parent in the Project list.
+    if let Some(parent) = s(crate::side_chats::PARENT_KEY).and_then(Value::as_str) {
+        map.insert(
+            "sideChatOf".to_string(),
+            json!({ "parentSessionId": parent }),
+        );
+    }
     insert_js(&mut map, "isDraft", &[s("isDraft")]);
     insert_js(&mut map, "hasComposerDraft", &[s("hasComposerDraft")]);
     insert_js(&mut map, "activity", &[s("activity")]);

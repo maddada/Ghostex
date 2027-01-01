@@ -293,8 +293,14 @@ mod tests {
             &json!({ "sessions": [cli] }),
             &serde_json::Map::from_iter([("groupWorkingSessions".to_string(), json!(true))]),
         );
-        assert_eq!(mobile["sessions"][0]["sideChatParentSessionId"], "G2");
+        let row = &mobile["sessions"][0];
+        assert_eq!(row["sideChatOf"]["parentSessionId"], "G2");
+        assert!(row.get("sideChatParentSessionId").is_none());
         assert_eq!(mobile["groupWorkingSessions"], true);
+        let mut unprojected = session;
+        unprojected["runtimeSettings"]["sideChatParentSessionId"] = json!("G3");
+        let raw = to_cli_session(&unprojected, Some(&project), 0, None, None);
+        assert_eq!(raw["sideChatParentSessionId"], "G3");
     }
 
     #[test]
