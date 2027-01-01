@@ -199,6 +199,10 @@ impl SpacePages {
         }
     }
 
+    pub(super) fn finds(&self) -> impl Iterator<Item = &gpui::Entity<InputState>> {
+        self.lists.iter().map(|list| &list.find)
+    }
+
     fn list(&self, list: PickList) -> &ListState {
         &self.lists[list as usize]
     }
