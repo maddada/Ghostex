@@ -30,10 +30,14 @@ $n=0; function Show($t){ Say $t; "      processes: " + ((Get-CimInstance Win32_P
 function Main { [IntPtr][long](Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | Select-Object -First 1).Split('|')[0] }
 function Click { Get-Process StartMenuExperienceHost,SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700; [void][W]::SetForegroundWindow((Main)); $r=New-Object W+R; [void][W]::GetWindowRect((Main),[ref]$r); [void][W]::SetCursorPos($r.l+300,$r.t+300); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
 function Keys($k){ [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 1200 }
-# the same call and the same wait as #3635, with a mark when it is over and what the agent would then read
-function Agent($n){ $f="$D\$n.md"; Set-Content $f "text $n"; $c="`$s=(Get-Date).AddMilliseconds(-50); & notepad.exe '$f'; Get-CimInstance Win32_Process -Filter ""ParentProcessId=`$PID"" | Where-Object { `$_.CreationDate -ge `$s -and `$_.Name -ne 'conhost.exe' } | ForEach-Object { Wait-Process -Id `$_.ProcessId -ErrorAction SilentlyContinue }; Set-Content '$D\$n.done' (Get-Content -Raw '$f')"
-  Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))); Start-Sleep 5; Say "agent call for $n"; State }
-function State { Get-ChildItem "$D\*.md" -Exclude warm.md | ForEach-Object { $d=[IO.Path]::ChangeExtension($_.FullName,'.done'); "      $($_.BaseName): file [$((Get-Content -Raw $_.FullName).Trim())], agent " + $(if(Test-Path $d){ "GOT [$((Get-Content -Raw $d).Trim())]" } else { 'waits' }) } }
+$E='C:\harness\release\harness.exe'; $runs=@{}
+# one `ghostex prompt-editor` in its own console, as an agent would start it
+function Agent($n,$quick,$shell){ $f="$D\$n.md"; Set-Content $f "text $n"; $env:QUICK=$quick; $env:SHELL_EXE=$shell; if(-not $shell){ Remove-Item Env:SHELL_EXE -ErrorAction SilentlyContinue }
+  $p=Start-Process $E -ArgumentList 'prompt-editor',$f -PassThru; $null=$p.Handle; $runs[$n]=$p; $env:QUICK=$null; $env:SHELL_EXE=$null; Start-Sleep 6; State "call for $n" }
+function State($t){ Say $t; $runs.Keys | Sort-Object | ForEach-Object { "      $($_): file [$((Get-Content -Raw "$D\$_.md").Trim())], agent " + $(if($runs[$_].HasExited){ "GOES ON, code $($runs[$_].ExitCode)" } else { 'waits' }) }; Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | ForEach-Object { "      window: $_" } }
+function Write-In($t){ Click; Keys "^{HOME}$t " }
+function CloseWindow { [void][W]::PostMessage((Main),0x10,[IntPtr]::Zero,[IntPtr]::Zero); Start-Sleep 4 }
+function ToConsole($k){ $w=[W]::All() | Where-Object { $_ -like '*harness.exe*' } | Select-Object -First 1; "      console: $w"; if($w){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr][long]$w.Split('|')[0]); Start-Sleep -Milliseconds 500; $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$script:n.png"); Keys $k; Start-Sleep 4 } }
 function Open($f){ $s=$clock.Elapsed.TotalSeconds; $p=Start-Process notepad.exe -ArgumentList "`"$f`"" -PassThru; $null=$p.Handle; if($p.WaitForExit(6000)){ Say "start of $(Split-Path -Leaf $f) ENDED after $([math]::Round($clock.Elapsed.TotalSeconds-$s,2)) s, code $($p.ExitCode)" } else { Say "start of $(Split-Path -Leaf $f) still runs after 6 s, pid $($p.Id)" } }
 # a fresh sign-in: wait for the newer Notepad to be set up, and close the first-run page that covers the screen
 for($i=0;$i -lt 120 -and -not (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe");$i++){ Start-Sleep 1 }
@@ -41,11 +45,10 @@ Say "notepad alias there: $(Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\n
 Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { "      closing $($_.ProcessName)"; Stop-Process -Id $_.Id -Force }; Start-Sleep 3
 Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notepad.exe -ArgumentList "$D\warm.md" -PassThru; Start-Sleep 4; $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object Path -like '*WindowsApps*'); if($new){ break }; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
 Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-Start-Process explorer.exe "shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"; Start-Sleep 4; Show 'a person has Notepad open already'; Click
-Agent 'one'; Show 'one is open'; Click; Keys '^{HOME}oat '; Say "in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })"; Show 'typed in one, not saved'; State
-Keys '^s'; Start-Sleep 1; Say 'saved one'; State; Show 'one saved, still open'
-Agent 'two'; Click; Keys '^{HOME}corn '; Keys '^s'; Say 'two typed and saved'; State
-Keys '^w'; Start-Sleep 2; Show 'closed the tab of two'; State
-Agent 'three'; Click; Keys '^{HOME}bean '; Keys '^w'; Start-Sleep 1; Show 'three typed, tab closed without saving'; State; Keys '{ESC}'; Start-Sleep 1; Say 'escape'; State
-[void][W]::PostMessage((Main),0x10,[IntPtr]::Zero,[IntPtr]::Zero); Start-Sleep 4; Show 'window closed while three is not saved'; State
-Agent 'four'; Show 'Notepad was closed, four opened'; State
+Start-Process explorer.exe "shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"; Start-Sleep 4; Click
+Agent 'a'; Write-In 'oat'; State 'a typed'; Keys '^s'; State 'a saved'; Keys '^w'; Start-Sleep 2; State 'a: tab closed (expect: oat, goes on)'
+Agent 'b'; Write-In 'corn'; CloseWindow; State 'b: window closed, not saved (expect: waits)'; ToConsole '^g'; State 'b: Ctrl+G (expect: Notepad is back with *b)'; Click; Keys '^s'; Keys '^w'; Start-Sleep 2; State 'b: saved, tab closed (expect: corn, goes on)'
+Agent 'c'; Write-In 'bean'; CloseWindow; ToConsole '{ESC}'; State 'c: closed, not saved, Esc (expect: old text, goes on)'
+Agent 'd' '1'; State 'd: a start that ends at once (expect: waits)'; Write-In 'rice'; Keys '^s'; State 'd saved (expect: waits)'; CloseWindow; State 'd: window closed (expect: rice, goes on)'
+Agent 'e' '1'; Write-In 'malt'; Keys '^s'; ToConsole '{ENTER}'; State 'e: saved, Enter in the terminal (expect: malt, goes on)'
+Agent 'f' $null 'pwsh.exe'; Write-In 'wheat'; Keys '^s'; State 'f: PowerShell 7, saved (expect: waits)'; Keys '^w'; Start-Sleep 2; State 'f: tab closed (expect: wheat, goes on)'
