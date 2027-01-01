@@ -260,7 +260,7 @@ mentions `ghostex-answer:`; older versions show plain links.
 - Always give the form a `title`: a short, specific name for what it asks,
   such as "Settings redesign: layout and platforms". Ghostex lists every open
   form and page by this name (the chat's "?" pill shows them under
-  Unanswered, For later and Answered), so a generic title ("Questions",
+  Unanswered, or under Earlier once answered), so a generic title ("Questions",
   "Decisions", "A few questions") can't be told apart from the others.
   `submit` renames the button ("Send answers").
 - Each question: `title`; `detail`, a short explanation; `tag`, an optional
