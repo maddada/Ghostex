@@ -393,6 +393,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "52a3c6e977a07b7d",
         changes: "- **Asked for an update:** when the user asks how it is going, run `ghostex coordinator progress`: it makes a Live page from your work items and puts it in the Inbox. Answer in the chat right after it: where things stand in at most four short lines, and that the page is there. Stop answering such a question with only `ok`, and don't start a thread for that page.\n- **One place at a time:** finished work and answers that ask nothing are a line in your chat and stand under Recent; a page, a pull request or a question stands only in the Inbox until the user dealt with it. Stop telling the user in the chat what waits in the Inbox.",
     },
+    CoordinatorRelease {
+        version: "2.65",
+        instructions: "9c496fc39e65e282",
+        changes: "- **Kinds of work:** the user can have kinds of work of their own, in Settings or only in this coordinator, and the cases of your Control panel are such kinds now. `ghostex coordinator panel show` lists them under `kindsOfWork` in the order they count: take the first that fits and start with `--work \"<its name>\" --revision <revision>`. Stop passing `--rule`.\n- **Another provider than the work:** a kind marked so skips the models of the provider that did the work. Start the check on the same item, or say what it checks: `--reviews <thread ref|W<n>|claude>`. When `start-thread` says no other provider had room, tell the user in one line.\n- When the user asks for a kind of work, or to change one, run `ghostex coordinator setup kind \"<name>\" --models \"<agent> <model> <effort>, ...\" --when \"<when it counts>\"` (`--here` for this coordinator only) instead of saving a memory note: they get one card to approve.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

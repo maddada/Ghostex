@@ -717,6 +717,11 @@ async fn answer_session_chat_prompt(
     // Coordinators switch, saved the way every settings write is, then the card redrawn.
     if kind == crate::coordinators::AUTO_CONTINUE_WORKERS_ANSWER {
         let checked = params.get("checked").and_then(Value::as_bool) == Some(true);
+        // A coordinator whose Control panel has its own answer changes that one.
+        let key = (target.project_id.clone(), target.session_id.clone());
+        let own = open_gxserver_database(&state.paths).is_ok_and(|db| {
+            crate::coordinators::control::set_continues_workers(&db, &key, checked).unwrap_or(false)
+        });
         let mut patch = serde_json::Map::new();
         patch.insert(
             crate::coordinators::CONTINUE_WORKERS_AFTER_RESTART_SETTING.to_string(),
@@ -725,7 +730,13 @@ async fn answer_session_chat_prompt(
         let mut payload = serde_json::Map::new();
         payload.insert("patch".to_string(), Value::Object(patch));
         payload.insert("source".to_string(), json!("chat:autoContinueWorkers"));
-        let saved = crate::server::save_settings_patch(state, payload, 10_000).await;
+        let saved = if own {
+            Ok(Value::Null)
+        } else {
+            crate::server::save_settings_patch(state, payload, 10_000)
+                .await
+                .map(|_| Value::Null)
+        };
         let agent = session_chat_agent_for_session(&target.session);
         schedule_session_chat_option_redetect(
             state,

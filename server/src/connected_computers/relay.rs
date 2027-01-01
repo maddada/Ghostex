@@ -571,6 +571,11 @@ pub(crate) async fn relay(
         );
     }
     call.long_poll = is_long_poll(forwarded, &bytes);
+    let bytes =
+        match crate::free_computers::say_own_rule(&state, caller, server_id, forwarded, &bytes) {
+            Some(said) => said.into(),
+            None => bytes,
+        };
     // An agent's message to another computer says who sent it before it leaves; the other
     // computer passes it on as it came (session_chat_send/sender_mark.rs). One of the user's own
     // callers' messages leaves marked as the user's (`userSend`), so the other computer records it

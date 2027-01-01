@@ -21,6 +21,7 @@ mod upgrade;
 mod usage_room;
 mod work_pick;
 
+pub(crate) use usage_room::most_left_of_roster;
 pub(crate) use work_pick::models_without_room;
 
 pub(crate) use command::target_coordinator;

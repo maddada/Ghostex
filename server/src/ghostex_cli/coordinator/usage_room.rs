@@ -128,6 +128,102 @@ struct Account {
     /// resets; `None` without one, or when one doesn't say.
     room_at: Option<DateTime<Utc>>,
     updated_at: Option<DateTime<Utc>>,
+    /// The share of its longest window that is still unused at its reset when it goes on at the
+    /// pace of that window so far; `None` when it says no percent or no reset.
+    unused: Option<f64>,
+    /// The same of the windows single models have of their own.
+    unused_models: BTreeMap<String, f64>,
+}
+
+/// How long a usage window runs, from its label ("5h", "7d", "Mo").
+fn window_hours(window: &Value) -> Option<f64> {
+    let label = agents::text(window, "label").trim().to_ascii_lowercase();
+    if label.starts_with("mo") || window["id"] == "month" {
+        return Some(30.0 * 24.0);
+    }
+    let digits = label.trim_end_matches(|c: char| !c.is_ascii_digit());
+    let count: f64 = digits.parse().ok()?;
+    match label[digits.len()..].trim() {
+        "h" => Some(count),
+        "d" => Some(count * 24.0),
+        "w" => Some(count * 7.0 * 24.0),
+        _ => None,
+    }
+}
+
+/// What of a window is left at its reset when it goes on as it did so far, in percent.
+///
+/// CDXC:Coordinators 2027-01-02 DECISION:
+/// User (Q4254, GitHub #3686): a kind of work can start with the model that has most left before its reset. What counts is what would be wasted, not what looks emptiest now: a week 40% used that resets tomorrow leaves half, one 20% used after a day runs out before its reset.
+fn unused_at_reset(window: &Value, now: DateTime<Utc>) -> Option<f64> {
+    let used = window["usedPercent"].as_f64()?;
+    let length = window_hours(window)?;
+    let reset = window["resetsAt"].as_str().and_then(parse_time)?;
+    let to_go = (reset - now).num_seconds() as f64 / 3600.0;
+    if to_go <= 0.0 {
+        return None;
+    }
+    // A tenth of the window at least, so its first message isn't taken for its pace.
+    let gone = (length - to_go).max(length / 10.0);
+    Some((100.0 - used - used / gone * to_go).clamp(0.0, 100.0))
+}
+
+/// `models` of a kind of work that starts with what would be wasted most, that one first. Agents
+/// that don't say how much is used, or when it resets, come last; within one agent the order of the
+/// list stays.
+pub(crate) fn most_left_first(models: &[Value], room: &Value) -> Vec<Value> {
+    let mut ranked: Vec<(Option<f64>, Value)> = models
+        .iter()
+        .map(|pick| (unused_of(room, pick), pick.clone()))
+        .collect();
+    ranked.sort_by(|a, b| match (a.0, b.0) {
+        (Some(a), Some(b)) => b.total_cmp(&a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    ranked.into_iter().map(|(_, pick)| pick).collect()
+}
+
+/// [`most_left_first`] from the accounts as Ghostex keeps them (`roster`).
+pub(crate) fn most_left_of_roster(models: &[Value], roster: &Value) -> Vec<Value> {
+    most_left_first(models, &summarize(&Value::Null, roster, Utc::now()))
+}
+
+/// What `pick`'s agent would waste, all accounts a thread may use together; a model with a limit of
+/// its own wastes no more than that leaves.
+pub(crate) fn unused_of(room: &Value, pick: &Value) -> Option<f64> {
+    let provider = provider_of(agents::text(pick, "agent"))?;
+    let row = room["agents"]
+        .as_array()?
+        .iter()
+        .find(|row| row["agent"] == provider)?;
+    let model = agents::text(pick, "model").to_lowercase();
+    let own = row["unusedModels"].as_object().and_then(|models| {
+        models
+            .iter()
+            .find(|(name, _)| names_model(name, &model))
+            .and_then(|(_, left)| left.as_f64())
+    });
+    let all = row["unused"].as_f64();
+    match (own, all) {
+        (Some(own), Some(_)) if shares_a_limit(provider, &model) => Some(own),
+        (Some(own), Some(all)) => Some(own.min(all)),
+        (own, all) => own.or(all),
+    }
+}
+
+/// Whether the limit called `name` ("Fable", "Claude/GPT") is one of `model`'s, in lower case.
+pub(super) fn names_model(name: &str, model: &str) -> bool {
+    let name = name.to_lowercase();
+    let mut parts = name.split('/').map(str::trim);
+    parts.any(|part| !part.is_empty() && model.contains(part))
+}
+
+/// Antigravity's own numbers are Gemini's; its Claude and GPT models share the "Claude/GPT" limit
+/// (accounts/usage_only `window_counts`).
+pub(super) fn shares_a_limit(provider: &str, model: &str) -> bool {
+    provider == "antigravity" && ["claude", "gpt"].iter().any(|name| model.contains(name))
 }
 
 fn parse_time(text: &str) -> Option<DateTime<Utc>> {
@@ -307,6 +403,22 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         frees_at: full.into_iter().max(),
         room_at,
         updated_at: parse_time(agents::text(row, "usageUpdatedAt")),
+        unused: windows
+            .iter()
+            .filter_map(|window| Some((window_hours(window)?, unused_at_reset(window, now)?)))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, left)| left),
+        unused_models: row["usage"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|window| window["id"] != "spend")
+            .filter_map(|window| {
+                let model = window["model"].as_str()?.trim();
+                Some((model.to_string(), unused_at_reset(window, now)?))
+            })
+            .filter(|(model, _)| !model.is_empty())
+            .collect(),
     }
 }
 
@@ -457,6 +569,14 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
                 Some((model.clone(), json!(at.to_rfc3339())))
             })
             .collect();
+        let unused = usable
+            .iter()
+            .filter_map(|account| account.unused)
+            .reduce(|a, b| a + b);
+        let mut unused_models: BTreeMap<&str, f64> = BTreeMap::new();
+        for (model, left) in usable.iter().flat_map(|account| &account.unused_models) {
+            *unused_models.entry(model).or_default() += left;
+        }
         out.push(json!({
             "agent": provider,
             "label": label,
@@ -484,6 +604,8 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "modelFlags": model_flags,
             "roomAt": room_at.map(|at| at.to_rfc3339()),
             "modelRoomAt": model_room_at,
+            "unused": unused,
+            "unusedModels": unused_models,
         }));
     }
     json!({

@@ -355,8 +355,12 @@ pub(super) fn next(
     }) {
         return Ok(Next::Nothing);
     }
+    let mut others = list.others(agent_id, model, Utc::now());
+    if list.most_left {
+        most_left_first(state, &mut others);
+    }
     let mut steps: Vec<Step> = Vec::new();
-    for next in list.others(agent_id, model, Utc::now()) {
+    for next in others {
         if !next.agent.eq_ignore_ascii_case(agent_id) {
             if has_room(state, &next) {
                 steps.push(Step {
@@ -399,6 +403,27 @@ pub(super) fn next(
     } else {
         Next::Offer(Box::new(steps.swap_remove(0)))
     })
+}
+
+/// Puts what would waste most at its reset first (a kind of work's "Start with"); as the list has
+/// them while the accounts can't be read.
+fn most_left_first(state: &AppState, others: &mut Vec<ListModel>) {
+    let mut ask = Map::new();
+    ask.insert("operation".into(), json!("roster"));
+    ask.insert("cachedOnly".into(), json!(true));
+    let Ok(roster) = endpoint::dispatch(state, &ask) else {
+        return;
+    };
+    let picks: Vec<Value> = others
+        .iter()
+        .enumerate()
+        .map(|(at, next)| json!({ "agent": next.agent, "model": next.model, "at": at }))
+        .collect();
+    let sorted: Vec<ListModel> = crate::ghostex_cli::most_left_of_roster(&picks, &roster)
+        .iter()
+        .filter_map(|pick| others.get(pick["at"].as_u64()? as usize).cloned())
+        .collect();
+    *others = sorted;
 }
 
 fn remember(

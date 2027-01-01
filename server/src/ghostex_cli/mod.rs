@@ -32,7 +32,7 @@ mod cloud_runs;
 mod compact_command;
 mod computers_command;
 mod coordinator;
-pub(crate) use coordinator::models_without_room;
+pub(crate) use coordinator::{models_without_room, most_left_of_roster};
 mod debug;
 mod device_checks;
 pub mod diagnostics;

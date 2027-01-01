@@ -108,14 +108,18 @@ fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
     if !remote {
         take_back_old_cards(state, &db);
     }
-    if !coordinators::closes_finished_workers(&state.paths) {
+    let closes = coordinators::closes_finished_workers(&state.paths);
+    // What a coordinator's Control panel says instead.
+    let own = coordinators::control::close_finished_rules(&db).ok()?;
+    if !closes && !own.values().any(|closes| *closes) {
         return coordinators::forget_finished_since(&db).ok();
     }
     let since = coordinators::finished_since(&db).ok()?;
     if !remote {
         super::finished_worker_backlog::mark_old_workers(state, &db, &since)?;
     }
-    let workers = coordinators::list_finished_workers(&db, &since).ok()?;
+    let mut workers = coordinators::list_finished_workers(&db, &since).ok()?;
+    workers.retain(|worker| *own.get(&worker.coordinator).unwrap_or(&closes));
     retry_at.retain(|key, _| workers.iter().any(|worker| worker.key == *key));
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     // One that does not answer is not asked about its other workers in this pass.

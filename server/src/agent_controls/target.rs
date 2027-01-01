@@ -36,6 +36,14 @@ pub(crate) enum Target {
         session_id: String,
         when: String,
     },
+    /// One kind of work, as Settings or a coordinator's Control panel has it; `null` for none. In a
+    /// Control panel that is a kind only there, or its changes to one of Settings.
+    #[serde(rename_all = "camelCase")]
+    WorkKind {
+        id: String,
+        /// The coordinator, none for Settings.
+        coordinator: Option<(String, String)>,
+    },
     /// Whether a thread whose model runs out goes on with the next one by itself.
     CarryOn {},
     /// What new threads do when an agent runs low: `{ lowUsage, otherAgent }`.
@@ -72,6 +80,44 @@ async fn call(state: &Arc<AppState>, path: &str, params: Value) -> Result<Value>
     internal_rpc(state, path, params).await.map_err(failed)
 }
 
+/// The kind of work `word` names, by id, name or fixed word, in a `/api/readCoordinatorSettings`.
+pub(super) fn kind_in(view: &Value, word: &str) -> Result<Value> {
+    let fixed = crate::coordinators::kinds::fixed_word(word)
+        .map(|index| crate::coordinators::setup_lineup::KINDS[index].0);
+    let wanted = word.trim().to_lowercase();
+    let rows = view["setup"]["allKinds"].as_array();
+    let rows = rows.map(Vec::as_slice).unwrap_or_default();
+    let named = |row: &&Value| {
+        row["id"] == word
+            || row["name"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_lowercase()
+                == wanted
+    };
+    rows.iter()
+        .find(|row| match fixed {
+            Some(id) => row["id"] == id,
+            None => named(row),
+        })
+        .cloned()
+        .ok_or_else(|| {
+            let names: Vec<&str> = rows
+                .iter()
+                .map(|row| match row["id"].as_str().unwrap_or_default() {
+                    "hard" => "focused",
+                    id @ ("large" | "simple") => id,
+                    _ => row["name"].as_str().unwrap_or_default(),
+                })
+                .collect();
+            failed(format!(
+                "No kind of work is called \"{word}\". There are: {}.",
+                names.join(", ")
+            ))
+        })
+}
+
 /// The saved values of `keys`, `null` where nothing is saved.
 pub(super) fn saved_settings(state: &AppState, keys: &[String]) -> Value {
     let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
@@ -104,20 +150,30 @@ impl Target {
             }
             Self::ThreadModel { work } => {
                 let view = call(state, "/api/readCoordinatorSettings", json!({})).await?;
-                let kind = if work == "focused" {
-                    "hard"
-                } else {
-                    work.as_str()
-                };
                 let named = |row: &Value| json!({ "agent": row["agent"], "model": row["model"], "effort": row["effort"] });
-                let mut value = named(&view["setup"]["work"][kind]);
-                if let Some(then) = view["setup"]["then"][kind]
-                    .as_array()
-                    .filter(|then| !then.is_empty())
-                {
-                    value["then"] = then.iter().map(named).collect();
+                let kind = kind_in(&view, work)?;
+                let models = kind["models"].as_array().cloned().unwrap_or_default();
+                let mut models = models.iter().map(named);
+                let mut value = models.next().unwrap_or_default();
+                let then: Vec<Value> = models.collect();
+                if !then.is_empty() {
+                    value["then"] = json!(then);
                 }
                 value
+            }
+            Self::WorkKind {
+                id,
+                coordinator: None,
+            } => {
+                let view = call(state, "/api/readCoordinatorSettings", json!({})).await?;
+                kind_in(&view, id).unwrap_or_default()
+            }
+            Self::WorkKind {
+                id,
+                coordinator: Some(key),
+            } => {
+                let db = crate::joined_chat::switch::open(state)?;
+                json!(crate::coordinators::control::kind_row(&db, key, id)?)
             }
             Self::CaseModels {
                 project_id,
@@ -265,6 +321,35 @@ impl Target {
                 let db = crate::joined_chat::switch::open(state)?;
                 let key = (project_id.clone(), session_id.clone());
                 crate::coordinators::control::set_case_models(&db, &key, when, &models)?;
+            }
+            Self::WorkKind {
+                id,
+                coordinator: None,
+            } => {
+                let change = if value.is_null() {
+                    json!({ "removeKind": id })
+                } else {
+                    let fixed = crate::coordinators::kinds::fixed_index(id).is_some();
+                    let row = value.as_object().cloned().unwrap_or_default();
+                    let mut row: Map<String, Value> = row
+                        .into_iter()
+                        .filter(|(key, _)| {
+                            !fixed || !["name", "when", "otherProvider"].contains(&key.as_str())
+                        })
+                        .collect();
+                    row.insert("restore".into(), json!(true));
+                    json!({ "kind": row })
+                };
+                call(state, "/api/setCoordinatorSettings", change).await?;
+            }
+            Self::WorkKind {
+                id,
+                coordinator: Some(key),
+            } => {
+                let row = serde_json::from_value(value.clone())
+                    .map_err(|error| failed(error.to_string()))?;
+                let db = crate::joined_chat::switch::open(state)?;
+                crate::coordinators::control::put_kind_row(&db, key, id, row)?;
             }
             Self::CarryOn {} => {
                 let change = json!({ "carryOn": value });

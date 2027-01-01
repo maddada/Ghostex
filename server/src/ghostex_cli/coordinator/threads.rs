@@ -170,7 +170,7 @@ pub(super) fn resolve_launch(
     parsed: &ParsedArgs,
 ) -> CliResult<(super::control::Launch, Option<String>)> {
     use super::control::Launch;
-    let states = free_computers::states(flags);
+    let states = free_computers::states_for(flags, coordinator_row);
     let fits = |row: &Value, agent_id: Option<&str>| -> CliResult<()> {
         let there = free_computers::flags_for(row, flags);
         match flag_text(&parsed.flags, "projectId") {
@@ -366,7 +366,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             models.remove("kind");
         } else {
             models.remove("carryOn");
-            if models.contains_key("kind") {
+            // An own kind keeps its list for when it is removed while the thread works.
+            if models["kind"]
+                .as_str()
+                .is_some_and(|kind| crate::coordinators::kinds::fixed_index(kind).is_some())
+            {
                 models.remove("models");
             }
         }
@@ -1631,20 +1635,8 @@ pub(super) fn thread_pick(
 ) -> CliResult<(Value, String)> {
     let parsed = &launch.parsed;
     let coordinator = &view["coordinator"];
-    // A Control panel case with several models: the first with room, unless the caller named one.
-    let case = Some(&launch.pick).filter(|pick| {
-        !launch.named
-            && pick["then"]
-                .as_array()
-                .is_some_and(|models| !models.is_empty())
-    });
-    let work_pick = if case.is_some() || agents::text(&launch.pick, "agent").is_empty() {
-        super::work_pick::resolve(parsed, view, local_flags, case)?
-    } else {
-        None
-    };
-    // The case put its first model into the flags (control.rs `Launch::resolve`).
-    let given = |name: &str| flag_text(&parsed.flags, name).filter(|_| case.is_none());
+    let work_pick = super::work_pick::resolve(parsed, view, local_flags, &launch.pick)?;
+    let given = |name: &str| flag_text(&parsed.flags, name);
     let agent_id = given("agent")
         .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
         .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());

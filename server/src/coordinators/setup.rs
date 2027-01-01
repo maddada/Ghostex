@@ -27,7 +27,7 @@ pub const SETUP_NOTE_PREFIX: &str = "Setup:";
 pub const SETUP_VERSION: u64 = 1;
 
 /// A setup is a few lines of picks and one rule; anything bigger is a mistake.
-const SETUP_MAX_BYTES: usize = 16 * 1024;
+const SETUP_MAX_BYTES: usize = 64 * 1024;
 
 pub const COORDINATOR_SETUP_ENDPOINTS: &[&str] =
     &["/api/readCoordinatorSetup", "/api/setCoordinatorSetup"];

@@ -254,7 +254,7 @@ pub(super) fn settings_view(config: &Config, defaults: &Value) -> Value {
             "Worker prompt",
             config.worker_rules.is_some(),
         ),
-        ("thread-rules", "Thread rules", !config.rules.is_empty()),
+        ("thread-models", "Thread models", config.has_own_rows()),
     ] {
         rows.push(json!({
             "name": name,
@@ -336,7 +336,11 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
     };
     match wanted.as_str() {
         "rules" | "threadrules" | "cases" | "case" | "fallback" | "everythingelse" | "agent"
-        | "model" | "effort" | "computer" => where_to("thread rules", "Control panel > Thread rules"),
+        | "model" | "effort" | "computer" | "threadmodels" | "models" | "kinds" | "kind"
+        | "work" => where_to(
+            "the thread models",
+            "Control panel > Threads (`ghostex coordinator setup kind` asks them for a tap)",
+        ),
         "mode" | "coordinatormode" | "sections" | "playbook" | "playbooksections" | "extrarules"
         | "additionalrules" | "customprompt" => {
             where_to("the playbook", "Control panel > Playbook")

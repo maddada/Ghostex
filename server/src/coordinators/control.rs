@@ -5,8 +5,10 @@
 use super::{
     control_direct as direct,
     customize::{CoordinatorMode, ResolvedCustomization},
+    kinds::{self, Kind},
     playbook::{digest, in_write_transaction, read_metadata, write_metadata},
     records::*,
+    setup_lineup::{Agent, Pick, Setup, KINDS, MODELS_MAX},
 };
 use crate::{
     domain::{DomainRepository, DomainStateError as Error},
@@ -15,7 +17,7 @@ use crate::{
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 type Result<T> = std::result::Result<T, Error>;
 const PROFILES: &str = "coordinatorControl/profiles/v1";
 pub(super) fn storage(k: &SessionKey) -> String {
@@ -24,7 +26,9 @@ pub(super) fn storage(k: &SessionKey) -> String {
 fn bad(message: impl Into<String>) -> Error {
     Error::bad_request(message.into())
 }
-#[derive(Clone, Serialize, Deserialize, Default)]
+/// A case, as the Control panel had them before kinds of work. An older Ghostex or app still reads
+/// and writes them: [`Config::rules`] mirrors the kinds that are only in this coordinator.
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub(crate) struct Rule {
     pub when: String,
@@ -44,6 +48,34 @@ pub(crate) struct RuleModel {
     pub agent: String,
     pub model: String,
     pub effort: String,
+}
+/// What this coordinator has instead of Settings' When usage runs low.
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct LowUsage {
+    pub carry_on: Option<bool>,
+    /// One of `LOW_USAGE_CHOICES` (settings.rs).
+    pub choice: Option<String>,
+    pub other_agent: Option<String>,
+}
+/// What this coordinator has instead of Settings' rule for one computer.
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct ComputerRule {
+    pub name: String,
+    /// `always`, `away` or `never`.
+    pub rule: String,
+}
+/// The rows of Settings > Coordinators this coordinator has changed, and its own kinds of work
+/// (CDXC:Coordinators 2027-01-02 DECISION in kinds.rs). Saved beside `config`, never in it.
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct OwnRows {
+    work: Vec<Kind>,
+    low_usage: LowUsage,
+    computer_rules: BTreeMap<String, ComputerRule>,
+    continue_workers: Option<bool>,
+    close_finished: Option<bool>,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -70,11 +102,168 @@ pub(crate) struct Config {
     /// `config`, never in it (`write_config`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step_lines: Option<bool>,
+    /// The changed and the own kinds of work ([`OwnRows`], as the four below).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub work: Vec<Kind>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub low_usage: LowUsage,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub computer_rules: BTreeMap<String, ComputerRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continue_workers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close_finished: Option<bool>,
     /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
     #[serde(rename = "freshChatRollover", skip_serializing)]
     _fresh_chat_rollover: serde::de::IgnoredAny,
 }
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
 impl Config {
+    /// The kinds of work that are only in this coordinator, in the order they are tried.
+    pub(super) fn only_here(&self) -> impl Iterator<Item = &Kind> {
+        self.work.iter().filter(|kind| kind.only)
+    }
+
+    /// `setup`, the shared one, with what this coordinator has instead.
+    pub(super) fn over(&self, mut setup: Setup, agents: &[Agent], follow: bool) -> Setup {
+        setup.with_rows(&self.work, agents, follow);
+        if let Some(on) = self.low_usage.carry_on {
+            setup.carry_on = on;
+        }
+        setup.low_usage_instead(
+            self.low_usage.choice.as_deref(),
+            self.low_usage
+                .other_agent
+                .as_deref()
+                .and_then(|id| super::setup_lineup::find_agent(agents, id)),
+        );
+        for (id, row) in &self.computer_rules {
+            if let Some(rule) = crate::free_computers::rules::Rule::from_word(&row.rule) {
+                let row = (row.name.clone(), rule);
+                setup.rules.by_id.insert(id.clone(), row);
+            }
+        }
+        setup
+    }
+
+    /// The kinds of work of an edit: its `work`, or what an older app changed in `rules` and
+    /// `fallback`, which carries `work` along as it got it, or not at all.
+    fn rows_from(&mut self, sent: &Value, now: &Config) {
+        let untouched = sent.get("work").is_none_or(|work| *work == json!(now.work));
+        if !untouched {
+            self.mirror_cases();
+            return;
+        }
+        let mut before = now.clone();
+        before.mirror_cases();
+        // An app that doesn't know further models sends its cases without them.
+        for (rule, sent) in self
+            .rules
+            .iter_mut()
+            .zip(sent["rules"].as_array().into_iter().flatten())
+        {
+            if sent.get("then").is_none() {
+                rule.then = before
+                    .rules
+                    .iter()
+                    .find(|kept| case_name(kept) == case_name(rule) && kept.agent == rule.agent)
+                    .map(|kept| kept.then.clone())
+                    .unwrap_or_default();
+            }
+        }
+        self.work = now.work.clone();
+        if self.rules == before.rules && self.fallback == Rule::default() {
+            self.mirror_cases();
+        } else {
+            self.take_cases();
+        }
+    }
+
+    fn own_rows(&self) -> OwnRows {
+        OwnRows {
+            work: self.work.clone(),
+            low_usage: self.low_usage.clone(),
+            computer_rules: self.computer_rules.clone(),
+            continue_workers: self.continue_workers,
+            close_finished: self.close_finished,
+        }
+    }
+
+    pub(super) fn has_own_rows(&self) -> bool {
+        !self.work.is_empty()
+            || self.low_usage != LowUsage::default()
+            || !self.computer_rules.is_empty()
+            || self.continue_workers.is_some()
+            || self.close_finished.is_some()
+    }
+
+    /// Gives the models the names this computer's agents have for them.
+    fn name_models(&mut self, agents: &[Agent]) {
+        for kind in &mut self.work {
+            kind.models = std::mem::take(&mut kind.models)
+                .into_iter()
+                .map(|pick| super::setup_lineup::on_lineup(agents, pick, false))
+                .collect();
+        }
+    }
+
+    /// Writes down the cases an older Ghostex or app reads.
+    fn mirror_cases(&mut self) {
+        self.fallback = Rule::default();
+        self.rules = self.only_here().map(case_of).collect();
+    }
+
+    /// Takes over `rules` and `fallback` as an older Ghostex or app has them: each case is a kind
+    /// of work only here, and Everything else what the three fixed kinds use here. `work` keeps
+    /// what those don't say.
+    fn take_cases(&mut self) {
+        let fallback = std::mem::take(&mut self.fallback);
+        let before = std::mem::take(&mut self.work);
+        let (only, changed): (Vec<Kind>, Vec<Kind>) =
+            before.into_iter().partition(|kind| kind.only);
+        self.work = changed;
+        let computer = |own: &str| {
+            if own.is_empty() {
+                fallback.computer.clone()
+            } else {
+                own.to_string()
+            }
+        };
+        for rule in &self.rules {
+            let known = only
+                .iter()
+                .find(|kind| case_name(&case_of(kind)) == case_name(rule));
+            let mut kind = known.cloned().unwrap_or_else(|| {
+                Kind::from_case(&rule.when, picks_of(rule), &computer(&rule.computer))
+            });
+            if known.is_some_and(|known| case_of(known) != *rule) {
+                kind.models = picks_of(rule);
+                kind.computer = rule.computer.clone();
+            }
+            self.work.push(kind);
+        }
+        if !fallback.agent.is_empty() || !fallback.computer.is_empty() {
+            for (key, ..) in KINDS {
+                let mut kind = match self.work.iter().position(|kind| kind.id == key) {
+                    Some(at) => self.work.remove(at),
+                    None => Kind {
+                        id: key.to_string(),
+                        ..Kind::default()
+                    },
+                };
+                if !fallback.agent.is_empty() {
+                    kind.models = picks_of(&fallback);
+                    kind.most_left = false;
+                }
+                kind.computer = computer("");
+                self.work.push(kind);
+            }
+        }
+        self.mirror_cases();
+    }
+
     pub(super) fn customize(&self, c: &mut ResolvedCustomization) {
         if self.mode == "custom" {
             c.mode = CoordinatorMode::Custom
@@ -131,33 +320,24 @@ impl Config {
         {
             return Err(bad("Enter a custom coordinator prompt."));
         }
-        let mut seen = std::collections::HashSet::new();
-        for r in &self.rules {
-            let case = r.when.trim().to_lowercase();
-            if case.is_empty() || case.len() > 2000 || !seen.insert(case) {
-                return Err(bad("Give each case a distinct description."));
-            }
-        }
-        for r in self.rules.iter().chain([&self.fallback]) {
-            if (!r.effort.is_empty() && r.model.is_empty())
-                || (!r.model.is_empty() && r.agent.is_empty())
-                || [&r.model, &r.agent, &r.effort, &r.computer]
-                    .iter()
-                    .any(|s| s.len() > 512 || s.chars().any(char::is_control))
-            {
-                return Err(bad("Choose a valid agent, model, effort and computer."));
-            }
-            if r.then.len() >= super::setup_lineup::MODELS_MAX
-                || (r.agent.is_empty() && !r.then.is_empty())
-                || r.then.iter().any(|m| {
-                    m.agent.is_empty()
-                        || [&m.model, &m.agent, &m.effort]
-                            .iter()
-                            .any(|s| s.len() > 512 || s.chars().any(char::is_control))
-                })
-            {
-                return Err(bad("Choose up to six valid models for a case."));
-            }
+        kinds::validate_list(&self.work, true)?;
+        let low = &self.low_usage;
+        if low
+            .choice
+            .as_deref()
+            .is_some_and(|choice| !super::settings::LOW_USAGE_CHOICES.contains(&choice))
+            || low.other_agent.as_ref().is_some_and(|id| id.len() > 512)
+            || self.computer_rules.len() > 200
+            || self.computer_rules.iter().any(|(id, row)| {
+                id.is_empty()
+                    || id.len() > 512
+                    || row.name.len() > 512
+                    || crate::free_computers::rules::Rule::from_word(&row.rule).is_none()
+            })
+        {
+            return Err(bad(
+                "Choose what happens when usage runs low and when each computer may be used.",
+            ));
         }
         if self.sections.values().any(|s| s.trim().is_empty())
             || json!(self).to_string().len() > 100_000
@@ -195,7 +375,6 @@ impl Draft {
     fn parse(v: &Value, now: &Self) -> Result<Self> {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
-        d.config.validate()?;
         // Left out, not null: a profile never holds them, and an older app doesn't know them.
         if v["config"].get("stepLines").is_none() {
             d.config.step_lines = now.config.step_lines;
@@ -203,22 +382,22 @@ impl Draft {
         if v["config"].get("cloudSubworkers").is_none() {
             d.config.cloud_subworkers = now.config.cloud_subworkers;
         }
-        let config = &mut d.config;
-        let sent = v["config"]["rules"].as_array().into_iter().flatten();
-        for (rule, sent) in config
-            .rules
-            .iter_mut()
-            .zip(sent)
-            .chain([(&mut config.fallback, &v["config"]["fallback"])])
-        {
-            let kept = now.config.rules.iter().chain([&now.config.fallback]);
-            if sent.get("then").is_none() {
-                rule.then = kept
-                    .filter(|kept| case_name(kept) == case_name(rule) && kept.agent == rule.agent)
-                    .find_map(|kept| Some(kept.then.clone()).filter(|then| !then.is_empty()))
-                    .unwrap_or_default();
-            }
+        let sent = &v["config"];
+        let missing = |key: &str| sent.get(key).is_none();
+        if missing("lowUsage") {
+            d.config.low_usage = now.config.low_usage.clone();
         }
+        if missing("computerRules") {
+            d.config.computer_rules = now.config.computer_rules.clone();
+        }
+        if missing("continueWorkers") {
+            d.config.continue_workers = now.config.continue_workers;
+        }
+        if missing("closeFinished") {
+            d.config.close_finished = now.config.close_finished;
+        }
+        d.config.rows_from(sent, &now.config);
+        d.config.validate()?;
         if let Some(rules) = d.standing_rules.take() {
             let now = now.standing_rules.as_ref().map_or(0, Vec::len);
             d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
@@ -274,8 +453,85 @@ pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
             rule.then = serde_json::from_value(then.clone()).unwrap_or_default();
         }
     }
+    match serde_json::from_value::<OwnRows>(row[OWN_ROWS].clone()) {
+        Ok(own) => {
+            config.work = own.work;
+            config.low_usage = own.low_usage;
+            config.computer_rules = own.computer_rules;
+            config.continue_workers = own.continue_workers;
+            config.close_finished = own.close_finished;
+            config.mirror_cases();
+        }
+        // Saved by a Ghostex from before kinds of work.
+        Err(_) => config.take_cases(),
+    }
     Ok(config)
 }
+
+/// When a coordinator may use each computer instead of what Settings says, by server id, with the
+/// computer's name; empty for any other session.
+pub(crate) fn computer_rules(
+    db: &Connection,
+    k: &SessionKey,
+) -> Result<BTreeMap<String, (String, crate::free_computers::rules::Rule)>> {
+    if read_coordinator(db, &k.0, &k.1)?.is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let rules = config(db, k)?.computer_rules;
+    Ok(rules
+        .into_iter()
+        .filter_map(|(id, row)| {
+            let rule = crate::free_computers::rules::Rule::from_word(&row.rule)?;
+            Some((id, (row.name, rule)))
+        })
+        .collect())
+}
+
+/// Whether finished workers close, for the coordinators whose Control panel says so instead of
+/// Settings.
+pub(crate) fn close_finished_rules(db: &Connection) -> Result<HashMap<SessionKey, bool>> {
+    const AT: &str = "coordinatorControl/v1/";
+    let mut statement = db
+        .prepare(
+            "SELECT key, json_extract(value, '$.ownRows.closeFinished') AS closes FROM metadata
+             WHERE key >= ?1 AND key < 'coordinatorControl/v10' AND closes IS NOT NULL",
+        )
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map([AT], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })
+        .map_err(sql_error)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, closes)| {
+            let (project, session) = key.strip_prefix(AT)?.rsplit_once('/')?;
+            Some(((project.to_string(), session.to_string()), closes))
+        })
+        .collect())
+}
+
+/// Whether the coordinator's Control panel says if its workers continue by themselves, `None` when
+/// it goes by Settings.
+pub(crate) fn continues_workers(db: &Connection, k: &SessionKey) -> Option<bool> {
+    config(db, k).ok()?.continue_workers
+}
+
+/// Saves it there, for a coordinator that has its own answer. Whether it has.
+pub(crate) fn set_continues_workers(db: &Connection, k: &SessionKey, on: bool) -> Result<bool> {
+    let mut draft = read(db, k)?;
+    if draft.config.continue_workers.is_none() {
+        return Ok(false);
+    }
+    draft.config.continue_workers = Some(on);
+    write_config(db, k, &draft.config, &draft.first_request)?;
+    Ok(true)
+}
+
+/// Where a saved panel keeps its rows of Settings > Coordinators ([`OwnRows`]).
+const OWN_ROWS: &str = "ownRows";
 
 /// Where a saved panel keeps the further models of its cases, by the case's own words.
 const CASE_MODELS: &str = "caseModels";
@@ -285,27 +541,106 @@ fn case_name(rule: &Rule) -> String {
     rule.when.trim().to_lowercase()
 }
 
-/// The models of the case `case` (its number, or `default`) of `k`'s panel, and its words.
+/// A kind of work that is only here, as the case an older Ghostex or app reads.
+fn case_of(kind: &Kind) -> Rule {
+    let mut models = kind.models.iter().map(|pick| RuleModel {
+        agent: pick.agent.clone(),
+        model: pick.model.clone(),
+        effort: pick.effort.clone(),
+    });
+    let first = models.next().unwrap_or_default();
+    Rule {
+        when: kind.case_words(),
+        agent: first.agent,
+        model: first.model,
+        effort: first.effort,
+        computer: kind.computer.clone(),
+        then: models.collect(),
+    }
+}
+
+/// The models of a case.
+fn picks_of(rule: &Rule) -> Vec<Pick> {
+    std::iter::once((&rule.agent, &rule.model, &rule.effort))
+        .chain(
+            rule.then
+                .iter()
+                .map(|next| (&next.agent, &next.model, &next.effort)),
+        )
+        .filter(|(agent, ..)| !agent.is_empty())
+        .take(MODELS_MAX)
+        .map(|(agent, model, effort)| Pick {
+            agent: agent.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            ..Pick::default()
+        })
+        .collect()
+}
+
+/// The models of the kind of work `case` names, one that is only in `k`'s panel, by its number in
+/// `panel show` or its name; answers its words too.
 pub(crate) fn case_models(
     db: &Connection,
     k: &SessionKey,
     case: &str,
 ) -> Result<(String, Vec<RuleModel>)> {
     let config = config(db, k)?;
-    let rule = matching_case(&config, case)?;
-    let first = RuleModel {
-        agent: rule.agent.clone(),
-        model: rule.model.clone(),
-        effort: rule.effort.clone(),
-    };
-    let models = std::iter::once(first)
-        .filter(|first| !first.agent.is_empty())
-        .chain(rule.then.iter().cloned())
+    let kind = only_here_called(&config, case)
+        .ok_or_else(|| bad("No kind of work only in this coordinator has that number or name."))?;
+    let models = kind
+        .models
+        .iter()
+        .map(|pick| RuleModel {
+            agent: pick.agent.clone(),
+            model: pick.model.clone(),
+            effort: pick.effort.clone(),
+        })
         .collect();
-    Ok((rule.when.clone(), models))
+    Ok((kind.case_words(), models))
 }
 
-/// Gives the case with the words `when` (none for everything else) `models`, in order.
+fn only_here_called<'a>(config: &'a Config, case: &str) -> Option<&'a Kind> {
+    let wanted = case.trim().to_lowercase();
+    if let Ok(number) = wanted.parse::<usize>() {
+        return config.only_here().nth(number.checked_sub(1)?);
+    }
+    config.only_here().find(|kind| {
+        [&kind.id, &kind.name, &kind.case_words()]
+            .iter()
+            .any(|text| text.trim().to_lowercase() == wanted)
+    })
+}
+
+/// What `k`'s panel has of a kind of work, by its id: one that is only there, or its changes to
+/// one of Settings.
+pub(crate) fn kind_row(db: &Connection, k: &SessionKey, id: &str) -> Result<Option<Kind>> {
+    let rows = config(db, k)?.work;
+    Ok(rows.into_iter().find(|kind| kind.id == id))
+}
+
+/// Puts `row` in `k`'s panel over the one with its id, or takes that one out.
+pub(crate) fn put_kind_row(
+    db: &Connection,
+    k: &SessionKey,
+    id: &str,
+    row: Option<Kind>,
+) -> Result<()> {
+    let mut draft = read(db, k)?;
+    let rows = &mut draft.config.work;
+    let at = rows.iter().position(|kind| kind.id == id);
+    match (at, row) {
+        (Some(at), Some(row)) => rows[at] = row,
+        (Some(at), None) => drop(rows.remove(at)),
+        (None, Some(row)) => rows.push(row),
+        (None, None) => {}
+    }
+    draft.config.mirror_cases();
+    draft.config.validate()?;
+    write_config(db, k, &draft.config, &draft.first_request)
+}
+
+/// Gives the kind of work with the words `when`, one that is only in `k`'s panel, `models`.
 pub(crate) fn set_case_models(
     db: &Connection,
     k: &SessionKey,
@@ -313,21 +648,23 @@ pub(crate) fn set_case_models(
     models: &[RuleModel],
 ) -> Result<()> {
     let mut draft = read(db, k)?;
-    let name = when.trim().to_lowercase();
     let config = &mut draft.config;
-    let rule = if name.is_empty() {
-        &mut config.fallback
-    } else {
-        config
-            .rules
-            .iter_mut()
-            .find(|rule| case_name(rule) == name)
-            .ok_or_else(|| bad("That case is no longer in the Control panel."))?
-    };
-    let first = models.first().cloned().unwrap_or_default();
-    (rule.agent, rule.model, rule.effort) = (first.agent, first.model, first.effort);
-    rule.then = models.iter().skip(1).cloned().collect();
-    draft.config.validate()?;
+    let id = only_here_called(config, when)
+        .map(|kind| kind.id.clone())
+        .ok_or_else(|| bad("That kind of work is no longer in the Control panel."))?;
+    for kind in config.work.iter_mut().filter(|kind| kind.id == id) {
+        kind.models = models
+            .iter()
+            .map(|model| Pick {
+                agent: model.agent.clone(),
+                model: model.model.clone(),
+                effort: model.effort.clone(),
+                ..Pick::default()
+            })
+            .collect();
+    }
+    config.mirror_cases();
+    config.validate()?;
     write_config(db, k, &draft.config, &draft.first_request)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
@@ -419,10 +756,12 @@ fn write_config(
     if let Some(on) = config.step_lines {
         payload["stepLines"] = json!(on);
     }
+    if config.has_own_rows() {
+        payload[OWN_ROWS] = json!(config.own_rows());
+    }
     let lists: Map<String, Value> = config
         .rules
         .iter()
-        .chain([&config.fallback])
         .filter(|rule| !rule.then.is_empty())
         .map(|rule| (case_name(rule), json!(rule.then)))
         .collect();
@@ -438,9 +777,14 @@ fn without_newer_fields(config: &Config) -> Config {
     let mut config = Config {
         cloud_subworkers: None,
         step_lines: None,
+        work: Vec::new(),
+        low_usage: LowUsage::default(),
+        computer_rules: BTreeMap::new(),
+        continue_workers: None,
+        close_finished: None,
         ..config.clone()
     };
-    for rule in config.rules.iter_mut().chain([&mut config.fallback]) {
+    for rule in &mut config.rules {
         rule.then.clear();
     }
     config
@@ -637,7 +981,14 @@ pub(crate) fn handle(
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
+    // What this coordinator has instead is part of its draft, so the revision goes by the shared
+    // rules, and everything else by its own.
     let machines = computers(state, &setup.rules)?;
+    let read = |db: &Connection, k: &SessionKey| -> Result<Draft> {
+        let mut draft = read(db, k)?;
+        draft.config.name_models(&agents);
+        Ok(draft)
+    };
     let mut shared = super::settings::setup_view(&setup, stored.as_ref());
     // Setup::to_json stamps each read. Only effective values should invalidate an open editor.
     if let Some(m) = shared.as_object_mut() {
@@ -664,8 +1015,12 @@ pub(crate) fn handle(
         let pending = read_metadata(db, &pending_key)?;
         match op {
             "resolve" => {
+                let chosen = choose(&current.config, &setup, &agents, params)?;
+                let checks_work = chosen
+                    .as_ref()
+                    .is_some_and(|chosen| chosen.kind.other_provider);
                 if let Some(number) = super::work::item_number_of(text(params, "item"))
-                    .filter(|_| params.get("newThread") != Some(&Value::Bool(true)))
+                    .filter(|_| params.get("newThread") != Some(&Value::Bool(true)) && !checks_work)
                 {
                     if let Some(item) = super::work::list_work_items(db, &k)?
                         .into_iter()
@@ -691,12 +1046,27 @@ pub(crate) fn handle(
                         return Err(bad(format!("W{number} already has {threads}. Continue there with ghostex agents send, including an approved design’s implementation. If unavailable, wait or ask once. Use --new-thread only for a separate assignment or requested handoff.")));
                     }
                 }
-                let picked = resolve(&current.config, &machines, &rev, params)?;
+                let rules = current.config.over(setup.clone(), &agents, false).rules;
+                let machines = computers(state, &rules)?;
+                let mut picked =
+                    resolve(&current.config, chosen.as_ref(), &machines, &rev, params)?;
+                if checks_work || !text(params, "reviews").is_empty() {
+                    let makers = super::work_makers::makers(
+                        repo,
+                        &agents,
+                        &k,
+                        text(params, "item"),
+                        text(params, "reviews"),
+                    )?;
+                    picked["madeBy"] = json!(makers.names);
+                    picked["madeElsewhere"] = json!(makers.elsewhere);
+                }
                 // The user's rule for that computer, with what it said last (`start-thread` asks
                 // it first).
                 let flag = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
-                let refused = crate::free_computers::refusal_for(
+                let refused = crate::free_computers::refusal_with(
                     state,
+                    &rules,
                     picked["computer"]["id"].as_str().unwrap_or_default(),
                     picked["computer"]["name"].as_str().unwrap_or_default(),
                     crate::free_computers::rules::Claim {
@@ -873,7 +1243,10 @@ pub(crate) fn handle(
                 c.profile = name.into();
                 profiles[name] = json!(without_newer_fields(&c));
                 write_metadata(db, PROFILES, &profiles)?;
-                return Ok(json!({"profiles":profiles}));
+                let mut rows = read_metadata(db, PROFILE_ROWS)?;
+                rows[name] = json!(c.own_rows());
+                write_metadata(db, PROFILE_ROWS, &rows)?;
+                return Ok(json!({"profiles": with_rows(profiles, &rows)}));
             }
             "propose" | "save" if !k.1.is_empty() => {
                 check()?;
@@ -969,10 +1342,14 @@ pub(crate) fn handle(
             }
             _ => return Err(bad("Unknown or unavailable control panel action.")),
         }
+        let own = current.config.over(setup.clone(), &agents, false).rules;
         let mut response = json!({
             "draft": current,
             "revision": rev,
-            "computers": machines,
+            "computers": computers(state, &own)?,
+            "computerRules": super::settings::computers_view(&setup, &repo.server_id),
+            "lowUsageChoices": super::settings::LOW_USAGE_CHOICES,
+            "kindsOfWork": kinds_view(&current.config, &setup, &agents),
             "shared": shared,
             "pending": pending,
             "agents": lineup,
@@ -984,7 +1361,7 @@ pub(crate) fn handle(
             response["stamp"] = json!(direct::stamp(&current, &row, &pending, &defaults, db, &k)?);
         }
         if own {
-            response["profiles"] = profiles;
+            response["profiles"] = with_rows(profiles, &read_metadata(db, PROFILE_ROWS)?);
             response["defaults"] = defaults;
         }
         Ok(response)
@@ -1147,55 +1524,185 @@ fn post_missing_confirm_cards(
     }
 }
 
-fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> Result<Value> {
-    let case = text(p, "rule");
-    let inherited = c.rules.is_empty() && case.is_empty();
-    if (!inherited || !text(p, "revision").is_empty()) && text(p, "revision") != rev {
-        return Err(bad("Read ghostex coordinator panel show before starting work. Pass its --revision and --rule <number|default>."));
-    }
-    let rule = matching_case(c, case)?;
-    let model = if rule.agent.is_empty() {
-        &c.fallback
-    } else {
-        rule
-    };
-    // Any free computer: the CLI picks one from the readings and asks again with its id.
-    let Some(target) = picked_computer(c, rule, machines, p)? else {
-        return Ok(
-            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"then":model.then,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
-        );
-    };
-    Ok(
-        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"then":model.then,"computer":target,"local":target["id"]==machines["host"]}),
-    )
+/// The kind of work a launch named.
+struct Chosen {
+    kind: Kind,
+    /// Its number in `panel show`, for one that is only here.
+    only_here: bool,
+    /// The fixed kind whose models it takes, for one without any of its own.
+    models_from: Option<String>,
 }
 
-/// The case `--rule` names: its number, or `default` (also what no case at all means).
-fn matching_case<'a>(c: &'a Config, case: &str) -> Result<&'a Rule> {
-    if case == "default" || c.rules.is_empty() && case.is_empty() {
-        return Ok(&c.fallback);
-    }
-    case.parse::<usize>()
-        .ok()
-        .and_then(|n| n.checked_sub(1))
-        .and_then(|i| c.rules.get(i))
-        .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))
-}
-
-/// The row of `machines` a thread starts on: `--computer`'s, else the case's; `None` for any free
-/// computer.
-fn picked_computer<'a>(
+/// What `--rule` (a number in `panel show`) or `--work` (a name) means; `None` for neither.
+fn choose(
     c: &Config,
-    rule: &Rule,
+    setup: &Setup,
+    agents: &[Agent],
+    p: &Map<String, Value>,
+) -> Result<Option<Chosen>> {
+    let (rule, work) = (text(p, "rule"), text(p, "work"));
+    let here = c.over(setup.clone(), agents, false);
+    if !rule.is_empty() && rule != "default" {
+        let own = rule
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| c.only_here().nth(number.checked_sub(1)?))
+            .ok_or_else(|| {
+                bad("No kind of work only in this coordinator has that number. Name one with --work \"<name>\".")
+            })?;
+        let models_from = own
+            .models
+            .is_empty()
+            .then(|| kinds::fixed_word(work).map(|index| KINDS[index].0.to_string()))
+            .flatten();
+        return Ok(here.kind(&own.id).map(|kind| Chosen {
+            kind,
+            only_here: true,
+            models_from,
+        }));
+    }
+    if work.is_empty() {
+        return Ok(None);
+    }
+    let kind = here.kind_called(work).ok_or_else(|| {
+        let names: Vec<String> = here
+            .all_kinds()
+            .iter()
+            .map(|kind| format!("\"{}\"", kind.word()))
+            .collect();
+        bad(format!(
+            "No kind of work is called \"{work}\". Use one of: {}.",
+            names.join(", ")
+        ))
+    })?;
+    Ok(Some(Chosen {
+        only_here: c.only_here().any(|own| own.id == kind.id),
+        kind,
+        models_from: None,
+    }))
+}
+
+/// Every kind of work as `panel show` lists it, in the order it is matched: what is only here, the
+/// user's own from Settings, the three fixed ones.
+fn kinds_view(c: &Config, setup: &Setup, agents: &[Agent]) -> Vec<Value> {
+    let here = c.over(setup.clone(), agents, false);
+    let mut number = 0;
+    here.kinds
+        .iter()
+        .cloned()
+        .chain(KINDS.iter().filter_map(|(key, ..)| here.kind(key)))
+        .map(|kind| {
+            let only = c.only_here().any(|own| own.id == kind.id);
+            let mut row = json!({
+                "work": kind.word(),
+                "models": kind.models.iter().map(|pick| super::copy_from::pick_label(&pick.to_json())).collect::<Vec<_>>(),
+            });
+            let when = match kinds::fixed_index(&kind.id) {
+                Some(index) => KINDS[index].2,
+                None => kind.when.trim(),
+            };
+            if !when.is_empty() {
+                row["when"] = json!(when);
+            }
+            if kind.models.len() > 1 {
+                row["startsWith"] = json!(if kind.most_left {
+                    "the one that would waste most at its reset"
+                } else {
+                    "the first with room"
+                });
+            }
+            if kind.other_provider {
+                row["anotherProviderThanTheWork"] = json!(true);
+            }
+            if !kind.computer.is_empty() {
+                row["computer"] = json!(kind.computer);
+            }
+            if only {
+                number += 1;
+                row["rule"] = json!(number);
+            }
+            row
+        })
+        .collect()
+}
+
+/// Where the rows of a saved profile are kept that an older Ghostex can't read, by its name.
+const PROFILE_ROWS: &str = "coordinatorControl/profiles/v1/ownRows";
+
+/// The profiles with everything they hold.
+fn with_rows(mut profiles: Value, rows: &Value) -> Value {
+    for (name, profile) in profiles.as_object_mut().into_iter().flatten() {
+        let Ok(mut config) = serde_json::from_value::<Config>(profile.clone()) else {
+            continue;
+        };
+        match serde_json::from_value::<OwnRows>(rows[name.as_str()].clone()) {
+            Ok(own) => {
+                config.work = own.work;
+                config.low_usage = own.low_usage;
+                config.computer_rules = own.computer_rules;
+                config.continue_workers = own.continue_workers;
+                config.close_finished = own.close_finished;
+                config.mirror_cases();
+            }
+            Err(_) => config.take_cases(),
+        }
+        let own = config.own_rows();
+        *profile = json!(config);
+        // Said also when empty: loading it takes away what the coordinator had.
+        for (key, value) in json!(own).as_object().into_iter().flatten() {
+            profile[key] = value.clone();
+        }
+    }
+    profiles
+}
+
+/// What a launch uses: the kind of work, whose models the caller picks from (work_pick.rs), and
+/// the computer.
+fn resolve(
+    c: &Config,
+    chosen: Option<&Chosen>,
+    machines: &Value,
+    rev: &str,
+    p: &Map<String, Value>,
+) -> Result<Value> {
+    let given = text(p, "revision");
+    // The coordinator's own kinds go first, so it has to have read them before it takes another.
+    let unread = c.only_here().next().is_some()
+        && !chosen.is_some_and(|chosen| !chosen.kind.fixed() || chosen.only_here);
+    if (!given.is_empty() || !text(p, "rule").is_empty() || unread) && given != rev {
+        return Err(bad("Read ghostex coordinator panel show before starting work. Pass --work \"<the kind that fits>\" with its --revision."));
+    }
+    let mut answer = json!({
+        "revision": rev,
+        "rule": chosen.map_or("", |chosen| chosen.kind.name.as_str()),
+        "kind": chosen.map(|chosen| &chosen.kind.id),
+        "modelsFrom": chosen.and_then(|chosen| chosen.models_from.as_ref()),
+    });
+    // Any free computer: the CLI picks one from the readings and asks again with its id.
+    match picked_computer(chosen.map(|chosen| &chosen.kind), machines, p)? {
+        None => {
+            answer["computer"] = json!({"id": AUTO_COMPUTER, "name": "Any free computer"});
+            answer["local"] = json!(false);
+            answer["auto"] = json!(true);
+        }
+        Some(target) => {
+            answer["computer"] = target.clone();
+            answer["local"] = json!(target["id"] == machines["host"]);
+        }
+    }
+    Ok(answer)
+}
+
+/// The row of `machines` a thread starts on: `--computer`'s, else the kind of work's; `None` for
+/// any free computer.
+fn picked_computer<'a>(
+    kind: Option<&Kind>,
     machines: &'a Value,
     p: &Map<String, Value>,
 ) -> Result<Option<&'a Value>> {
-    let computer = if !text(p, "computer").is_empty() {
-        text(p, "computer")
-    } else if rule.computer.is_empty() {
-        &c.fallback.computer
-    } else {
-        &rule.computer
+    let computer = match text(p, "computer") {
+        "" => kind.map_or("", |kind| kind.computer.as_str()),
+        named => named,
     };
     if computer == AUTO_COMPUTER {
         return Ok(None);
@@ -1259,10 +1766,14 @@ pub(crate) fn start_thread_computer(
     let db = repo.connection();
     let agents = super::settings::agents_here(repo)?;
     let (setup, _) = super::settings::shared_setup_as_saved(db, &agents)?;
-    let machines = computers(state, &setup.rules)?;
     let config = config(db, k)?;
-    let rule = matching_case(&config, text(params, "rule"))?;
-    let target = picked_computer(&config, rule, &machines, params)?;
+    let chosen = choose(&config, &setup, &agents, params)?;
+    let machines = computers(state, &config.over(setup, &agents, false).rules)?;
+    let target = picked_computer(
+        chosen.as_ref().map(|chosen| &chosen.kind),
+        &machines,
+        params,
+    )?;
     Ok(target.map(|target| (target.clone(), target["id"] == machines["host"])))
 }
 

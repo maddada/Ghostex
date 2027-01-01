@@ -64,7 +64,7 @@ pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_too
 pub(crate) use slow::STARTED_FROM_COMPUTER_KEY;
 pub use start::START_CHECK_PARAM;
 pub(crate) use start::{
-    check_create, mark_started_from, refusal_for, relay_refusal, NOT_FREE_CODE,
+    check_create, mark_started_from, refusal_with, relay_refusal, say_own_rule, NOT_FREE_CODE,
 };
 
 /// This computer's own newest reading. Another computer may ask this one, and nothing more.
@@ -237,6 +237,17 @@ pub(crate) fn saved_rules(state: &AppState) -> ComputerRules {
         .ok()
         .and_then(|db| crate::coordinators::saved_computer_rules(&db).ok())
         .unwrap_or_default()
+}
+
+/// [`saved_rules`] with what a coordinator's Control panel has instead.
+pub(crate) fn rules_for(state: &AppState, coordinator: Option<&(String, String)>) -> ComputerRules {
+    let mut rules = saved_rules(state);
+    let own = coordinator.and_then(|key| {
+        let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+        crate::coordinators::control::computer_rules(&db, key).ok()
+    });
+    rules.by_id.extend(own.into_iter().flatten());
+    rules
 }
 
 /// How many sessions run here.
