@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const LOOK_EVERY: Duration = Duration::from_millis(150);
 /// A start that ends sooner may have handed the file to a Notepad that was already open.
 const QUICK_END: Duration = Duration::from_secs(3);
+const KEY_SEQUENCE: Duration = Duration::from_millis(30);
 const ESCAPE: u32 = 27;
 const ENTER: u32 = 13;
 /// Ctrl+G, so that the Ghostex app sees the key and brings the new window to the front.
@@ -92,7 +93,14 @@ pub(crate) fn run(command_args: &[String], cwd: &Path, file: &Path) -> io::Resul
                 seen = Some(now);
             }
             match key_pressed() {
-                Some(ESCAPE) => break,
+                // An arrow key or a click can arrive as several keys that begin with this one.
+                Some(ESCAPE) => {
+                    std::thread::sleep(KEY_SEQUENCE);
+                    match key_pressed() {
+                        None => break,
+                        Some(_) => forget_keys(),
+                    }
+                }
                 Some(ENTER) if seen.as_ref().is_some_and(|seen| seen.misses_in(file)) => {
                     eprintln!("Not saved yet. Save it in Notepad first, or press Esc to go on with the text from before.");
                 }
@@ -143,15 +151,20 @@ fn is_open(window: isize) -> bool {
 }
 
 /// The window of Windows 11's Notepad whose title names the file now. The title is the open tab's,
-/// with a star in front while it holds unsaved text. The older Notepad asks before it closes.
+/// with a star in front while it holds unsaved text, and can leave the file's ending out where
+/// Explorer hides those. The older Notepad asks before it closes.
 fn look(name: &str) -> Option<Seen> {
     notepad_windows().into_iter().find_map(|(window, title)| {
         let unsaved = title.starts_with('*');
-        let names_file = !name.is_empty()
-            && title
-                .trim_start_matches('*')
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        let without_ending = Path::new(name).file_stem().and_then(|stem| stem.to_str());
+        let names_file = [Some(name), without_ending]
+            .into_iter()
+            .flatten()
+            .filter_map(|name| title.trim_start_matches('*').strip_prefix(name))
+            .any(|rest| {
+                rest.strip_prefix(' ')
+                    .is_some_and(|rest| rest.starts_with(['-', '–', '—']))
+            });
         (names_file && is_windows_11_notepad(window)).then(|| Seen {
             window,
             unsaved,
