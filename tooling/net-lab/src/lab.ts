@@ -427,6 +427,13 @@ export class Lab {
     this.tailscaleIsSlow = true;
   }
 
+  /** Tailscale stands still and loses nothing, or goes on with all it held; Easy Connect works. */
+  tailscaleHolds(on: boolean): void {
+    this.network.tailscaleHolds(on);
+    // For `restore`, which takes the queue away.
+    this.tailscaleIsSlow = true;
+  }
+
   /**
    * A phone with a kernel before Linux 6.5, as most have: a connection request that was lost goes out again after 1, 3 and
    * 7 s. This computer's kernel, which is the lab phone's too, repeats it every second at first.

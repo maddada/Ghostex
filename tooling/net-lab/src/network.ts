@@ -44,6 +44,11 @@ const USUAL: Record<CableName, Quality> = {
   relay2: { delay: 12, mbit: 1000 },
 };
 
+const TAILSCALE_ENDS = [
+  ['phone', 'tun0'],
+  ['pc', 'tailscale0'],
+] as const;
+
 export class Network {
   private readonly processes: Bun.Subprocess[] = [];
 
@@ -80,6 +85,15 @@ export class Network {
     this.cable(name, USUAL[name]);
   }
 
+  /** Both ends of the Tailscale stand-in keep everything back and lose nothing, or let all of it go at once. */
+  tailscaleHolds(on: boolean): void {
+    for (const [space, device] of TAILSCALE_ENDS) {
+      // A new plug lets nothing through.
+      const order = on ? ['replace', 'plug', 'limit', '100000000'] : ['change', 'plug', 'release_indefinite'];
+      run(['tc', '-n', space, 'qdisc', order[0]!, 'dev', device, 'root', ...order.slice(1)]);
+    }
+  }
+
   /** For `ms` nothing gets through this cable, and nothing is lost: then all of it arrives at once, as after a router or a mobile network that stood still. */
   async holds(name: CableName, ms: number): Promise<void> {
     const until = Date.now() + ms;
@@ -93,10 +107,7 @@ export class Network {
 
   /** Both ends of the Tailscale stand-in only this fast, whatever the cables carry; undefined: no limit of its own. */
   tailscaleSpeed(mbit?: number): void {
-    for (const [space, device] of [
-      ['phone', 'tun0'],
-      ['pc', 'tailscale0'],
-    ] as const) {
+    for (const [space, device] of TAILSCALE_ENDS) {
       run(['ip', '-n', space, 'link', 'set', 'dev', device, 'gso_max_segs', mbit === undefined ? '65535' : '1']);
       if (mbit === undefined) run(['tc', '-n', space, 'qdisc', 'delete', 'dev', device, 'root']);
       else this.oneWay(space, device, { delay: 0, mbit });
