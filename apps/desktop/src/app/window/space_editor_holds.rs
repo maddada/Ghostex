@@ -199,10 +199,6 @@ impl SpacePages {
         }
     }
 
-    pub(super) fn finds(&self) -> impl Iterator<Item = &gpui::Entity<InputState>> {
-        self.lists.iter().map(|list| &list.find)
-    }
-
     fn list(&self, list: PickList) -> &ListState {
         &self.lists[list as usize]
     }
@@ -225,14 +221,19 @@ impl GpuiSpaceEditorModalWindow {
         }
     }
 
-    /// The search field that has the keyboard and something typed in it.
+    /// A search field of the open page with something typed in it, the one with the keyboard first.
     pub(super) fn typed_find(&self, window: &Window, cx: &App) -> Option<gpui::Entity<InputState>> {
-        let mut finds = self.pages.as_ref()?.finds();
-        let typed = finds.find(|find| {
-            let find = find.read(cx);
-            find.focus_handle(cx).is_focused(window) && !find.value().is_empty()
-        });
-        typed.cloned()
+        let pages = self.pages.as_ref()?;
+        let lists: &[PickList] = match pages.page {
+            SpacePage::Accounts => &[PickList::Claude, PickList::Codex],
+            SpacePage::Connectors => &[PickList::Apps],
+            _ => &[],
+        };
+        let finds = lists.iter().map(|list| &pages.list(*list).find);
+        let typed = finds.filter(|find| !find.read(cx).value().is_empty());
+        typed
+            .max_by_key(|find| find.read(cx).focus_handle(cx).is_focused(window))
+            .cloned()
     }
 
     fn open_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
@@ -260,10 +261,20 @@ impl GpuiSpaceEditorModalWindow {
     }
 
     /// The switch above a list: off lets the chats use all of them, on only the picked ones.
-    fn switch_list(&mut self, list: PickList, on: bool, cx: &mut Context<Self>) {
+    fn switch_list(
+        &mut self,
+        list: PickList,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pages) = &mut self.pages else {
             return;
         };
+        if !on {
+            let find = pages.list(list).find.clone();
+            find.update(cx, |find, cx| find.set_value("", window, cx));
+        }
         let picked: Vec<String> = match list {
             PickList::Claude | PickList::Codex => {
                 let accounts = pages.shown.accounts.rows().iter();
@@ -743,8 +754,8 @@ impl GpuiSpaceEditorModalWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        let press = bind_press(cx, move |this: &mut Self, _, cx| {
-            this.switch_list(list, !on, cx);
+        let press = bind_press(cx, move |this: &mut Self, window, cx| {
+            this.switch_list(list, !on, window, cx);
         });
         modal_panel_row(&p, title, Some(note), modal_switch(&p, on, false), false)
             .id(SharedString::from(format!("space-editor-only-{list:?}")))

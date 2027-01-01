@@ -630,12 +630,19 @@ impl GpuiSpaceEditorModalWindow {
             self.close_source_menu(cx);
             return;
         }
-        if let Some(find) = self.typed_find(window, cx) {
-            find.update(cx, |input, cx| input.set_value("", window, cx));
-            cx.notify();
-            return;
+        if !self.clear_typed_find(window, cx) {
+            self.cancel(window, cx);
         }
-        self.cancel(window, cx);
+    }
+
+    /// Escape clears a typed search before it closes the dialog.
+    fn clear_typed_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(find) = self.typed_find(window, cx) else {
+            return false;
+        };
+        find.update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+        true
     }
 
     fn on_input_enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
@@ -689,7 +696,7 @@ impl GpuiSpaceEditorModalWindow {
             "escape" => {
                 if self.picker_open {
                     self.close_picker(window, cx);
-                } else {
+                } else if !self.clear_typed_find(window, cx) {
                     self.cancel(window, cx);
                 }
             }
