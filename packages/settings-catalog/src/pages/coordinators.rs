@@ -26,9 +26,9 @@ fn models() -> Section {
         "models",
         "Thread models",
         vec![
-            row("coordinatorWork-large", "Large and complex work", "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large."),
-            row("coordinatorWork-focused", "Hard, focused work", "The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused."),
-            row("coordinatorWork-simple", "Simple work", "The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple."),
+            row("coordinatorWork-large", "Large and complex work", "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large."),
+            row("coordinatorWork-focused", "Hard, focused work", "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused."),
+            row("coordinatorWork-simple", "Simple work", "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple."),
         ],
     )
 }
@@ -38,6 +38,7 @@ fn low_usage() -> Section {
         "lowUsage",
         "When usage runs low",
         vec![
+            row("coordinatorCarryOn", "Go on with the next model", "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off."),
             row("coordinatorLowUsage", "When an agent runs low", "Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left."),
             row("coordinatorLowUsageAgent", "Switch to", "With Switch agent: the agent new threads move to, on its model and effort for each kind of work."),
         ],

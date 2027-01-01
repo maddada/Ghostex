@@ -318,6 +318,26 @@ pub(crate) fn schedule_presentation_session_delta(
     Ok(())
 }
 
+/// The quiet dot of every coordinator among `sessions` goes away: the user has it in front of them
+/// (coordinators/unseen_news.rs).
+pub(crate) fn news_was_seen(state: &AppState, sessions: &[(String, String)]) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    for (project_id, session_id) in sessions {
+        if crate::coordinators::news_seen(&db, project_id, session_id) {
+            let _ = schedule_presentation_session_delta(
+                state,
+                &db,
+                &repository,
+                project_id,
+                session_id,
+            );
+        }
+    }
+}
+
 /// Sends a session's row as it is now, without what follows from a change of the session itself.
 pub(super) fn broadcast_session_delta(
     state: &AppState,

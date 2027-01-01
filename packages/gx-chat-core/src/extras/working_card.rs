@@ -1,11 +1,14 @@
-//! The working card: one card right above the composer that says what the agent is doing, with the
-//! pills beside its label. It never opens; each pill opens its own menu.
+//! The agent's status in words, which both clients draw as the chat's last row, and the ids of the
+//! pills in the chat box's strip. ("Card" in the names is from when it was one above the composer.)
 //!
 //! CDXC:SessionChat 2026-10-18 DECISION:
 //! User, answering the working indicator review (docs/2026-10-17/chat-working-indicator/review.html): the pending tool card and the "✦ Considering…" working row with its pills become one card ("card", Q253), "the same size and look" wherever it shows, with a smooth change and nothing shifting while the reader scrolls. While a tool runs its label replaces the working word, which comes back between tools ("tool label", Q254). The ? question pill and an armed Delayed Send ride on the card ("on the pill", Q259); idle pills (Threads on an orchestrator, Background after a turn) stay on it ("in the lane", Q260). When the turn ends the card shows "Worked for 2m 13s" until the next message ("worked line", Q257; 2026-10-18: "Say Worked for 12s not Worked 12s. this is in all places we mention how long we worked please") and that turn's fold drops its time and reads "Previous turn" instead (2026-10-18: "Make this say 'Previous turn' on the left side after the chevron", `transcript::rows::without_worked_time`). Later on 2026-10-17: "let's not have that chevron at all, it's not needed"; "make the scroll to bottom pill always appear on the leftmost so it doesn't push other pills when it appears"; "the text for the working pill should be hoverable to see full text of it" (the phone shows it on a long press); and "shouldn't allow wrapping in the pill itself, we should truncate the text on the left to make space for the pills (... at the end)": the label stays on one line, cut with an ellipsis at its end, and the pills keep their full width (the pills have left the card since 2026-10-29, below, so the label has the whole row). Agents with no status card (no tool read off their screen) show the card with the spinner text alone. On 2026-10-18, after trying it: "The 'working' card shouldn't be showing the text of the chat behind it, it should be right above the chat composer and in that way the chat transcript never goes under it", so the card lives in its own row right above the composer, with the normal spacing (2026-10-19, "remove the extra space we have here please": the last transcript row ends with the gap every row has, 16px, with no end padding under it and no extra space above the card), and (2026-10-20, of the card's corner) "Make this have fully rounded borders please", so the card is a capsule like the pills it carries, and the transcript's visible area ends above it; at the bottom of the chat it reads as the conversation's last thing, and in a short conversation it stays right above the composer too, with the empty space above it ("why is there a gap here?" about the card sitting under the last message instead). And: "why is the threads showing as part of the expanded working card? they shouldn't, they should show as menu for each one, let's make the pill itself not expandable at all, instead it should show a menu like we used to have for 'Threads' please", so the card never opens and each pill opens its own menu (a sheet on the phone) as the Threads pill did (CDXC:Coordinators 2026-10-15 in coordinator_threads.rs); a press or tap on the card itself does nothing. That replaces the card floating over the transcript's bottom edge when scrolled up (Q255, confirmed on 2026-10-18 as Q268 "keep overlap"), opening the card to show every section inline (Q256), an open card closing with an ease at the turn's end (Q258) and the phone opening it with a tap (Q261). Still superseded: the 2026-09-16 rule that the working strip stays a bare line and never becomes a card (cards.rs), the 2026-10-11 order of the row above the composer (the compaction is the card's label with its progress beside it) and the pending tool card's own row at the transcript's tail (`session::composition`).
 //!
 //! CDXC:SessionChat 2026-10-29 SEE-ALSO:
 //! The pills left the card for the chat box's strip, and the card is the working or worked line alone, one row (the user's words are on extras/chat_pills.rs). That supersedes the parts of the decision above that put the ? pill, the timers and idle pills on the card.
+//!
+//! CDXC:SessionChat 2026-12-31 DECISION:
+//! User, picking on the page "Thinking spinner: a better spot" (Q4065): "The actual text and spinner, by default, are the last thing in the chat itself, not something separate from the chat transcript", "I don't want this text to always be above the inbox, so it doesn't look part of the inbox itself", and "If I scroll up and it's off screen, then we show the spinner ... around the scroll-to-bottom". So the line is the transcript's last row while the agent works, and nothing stands above the Inbox or the chat box; while the chat's running line (`transcript/quiet_view.rs`) is itself the last thing in the chat, that line carries the spark and no second line follows it. A finished turn's time stays on the turn's own row. Supersedes the card above the composer (2026-10-18), the worked line there for a minute (2026-11-11), the plain line above the Inbox (2026-12-30) and, for this look, the removal of the setting Status line in the chat (2026-11-27).
 //!
 //! CDXC:SessionChat 2026-10-18 SEE-ALSO:
 //! apps/desktop/src/app/native_chat/working_card.rs (desktop and web) and apps/mobile/app/src/chat/native/cards/WorkingCard.tsx (phone) draw this value and must match.
@@ -54,12 +57,21 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
         (tool, running)
     };
     let activity = strip.presentation.clone().filter(Value::is_object);
+    // A live thought is the agent's words, not something running with progress of its own, so Quiet
+    // View's running line can carry the status; once the chat has the thought, the status doesn't
+    // say it again.
+    let thought = activity
+        .as_ref()
+        .filter(|activity| activity["kind"] == LIVE_THOUGHT_KIND)
+        .and_then(|activity| activity["label"].as_str());
+    let progress = activity.as_ref().filter(|_| thought.is_none());
+    let thought = thought.filter(|thought| !chat_has_thought(state, thought));
     let worked = state
         .transcript_view
         .worked_line
         .clone()
         .filter(|_| !working);
-    let (label, label_kind) = if let Some(activity) = &activity {
+    let (label, label_kind) = if let Some(activity) = progress {
         (
             activity
                 .get("label")
@@ -67,6 +79,8 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
                 .map(str::to_string),
             "activity",
         )
+    } else if let Some(thought) = thought {
+        (Some(thought.to_string()), "word")
     } else if let Some(tool) = &tool {
         (
             tool.get("label")
@@ -78,6 +92,8 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
         (Some(label), "tool")
     } else if working && reads_subagent_report(state) {
         (Some("Reading the subagent's report".to_string()), "word")
+    } else if working && writes_reply(state) {
+        (Some("Writing\u{2026}".to_string()), "word")
     } else if let Some(word) = &strip.label {
         (Some(word.clone()), "word")
     } else if working {
@@ -136,6 +152,33 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
             })
             .flatten(),
     }
+}
+
+/// The live activity that is the thought an agent is writing, from the server.
+pub(crate) const LIVE_THOUGHT_KIND: &str = "cursor-thinking";
+
+/// The running turn's recorded thoughts already hold these words of the live one.
+fn chat_has_thought(state: &ChatState, thought: &str) -> bool {
+    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let thought = one_line(thought);
+    state
+        .messages
+        .composed
+        .iter()
+        .rev()
+        .take_while(|message| message.role != ChatRole::User)
+        .filter(|message| message.role == ChatRole::Reasoning)
+        .flat_map(|message| &message.blocks)
+        .any(|block| matches!(block, ChatBlock::Text { text } if one_line(text).contains(&thought)))
+}
+
+/// The agent's answer is coming in: the text the server streams is the newest thing in the chat.
+fn writes_reply(state: &ChatState) -> bool {
+    state
+        .messages
+        .composed
+        .last()
+        .is_some_and(|message| message.id == crate::session::constants::STREAMING_ID)
 }
 
 /// Whether the transcript draws the running call's own words where the reader sees them: a tool

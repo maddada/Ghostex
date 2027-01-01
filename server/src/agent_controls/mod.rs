@@ -585,7 +585,10 @@ async fn write_approved(state: &Arc<AppState>, target: &Target, value: &Value) -
 
 fn asking_action(target: &Target) -> SensitiveAction {
     match target {
-        Target::ThreadModel { .. } | Target::LowUsage {} => SensitiveAction::ChangeThreadModels,
+        Target::ThreadModel { .. }
+        | Target::CaseModels { .. }
+        | Target::CarryOn {}
+        | Target::LowUsage {} => SensitiveAction::ChangeThreadModels,
         _ => SensitiveAction::TurnOnFeature,
     }
 }

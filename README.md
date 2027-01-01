@@ -248,4 +248,6 @@ Ask the agent to create one for you at any time! This and Coordinators are the 2
 
 - The Storage extension's disk scanner is built on [disktree](https://github.com/tobi/disktree) by Tobi Lütke, MIT License.
 
+To run the newest code from `main`, clone the repository and type `cargo up` in it; it builds Ghostex and installs it over yours ([what it needs](CONTRIBUTING.md#building-from-source)).
+
 Free and open source under the [MIT License](LICENSE).

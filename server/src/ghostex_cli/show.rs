@@ -70,16 +70,22 @@ fn collect_single_value_flag(args: &[String], flag_name: &str) -> CliResult<Vec<
 }
 
 pub fn show_command(args: &[String]) -> CliResult<()> {
-    show_command_inner(args, false)
+    show_command_inner(args, false, false)
 }
 
 /// Internal entry point for built-in Ghostex pages (`ghostex coordinator explain`) so they do not
 /// require the CLI emergency skip flag or headless Chrome.
 pub fn show_shipped_page(args: &[String]) -> CliResult<()> {
-    show_command_inner(args, true)
+    show_command_inner(args, true, false)
 }
 
-fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
+/// The same for a page that goes only into the Inbox, whose command says itself what comes next
+/// (`ghostex coordinator progress`): prints nothing, so no block to paste either.
+pub fn show_shipped_page_in_inbox(args: &[String]) -> CliResult<()> {
+    show_command_inner(args, true, true)
+}
+
+fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -> CliResult<()> {
     if matches!(args.first().map(String::as_str), Some("help")) {
         println!("{}", crate::ghostex_cli::usage::command_usage("show"));
         return Ok(());
@@ -385,6 +391,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
     let forwarded_to_lead = result.get("forwardedToLead") == Some(&Value::Bool(true));
     let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
+    if says_nothing {
+        return Ok(());
+    }
     let hint = old_layout_hint(page.current_layout).or_else(|| by_hand_hint(&page.html));
     if parsed.flags.truthy("json") {
         let hint = hint

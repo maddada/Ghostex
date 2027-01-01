@@ -80,6 +80,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InlineAnswerText
         | ActionKind::PreviousQuestion
         | ActionKind::JumpToQuestion
+        | ActionKind::StepPage
         | ActionKind::QuestionForLater
         | ActionKind::ImportPageAnswers
         | ActionKind::ExportPage

@@ -1,7 +1,7 @@
 use super::*;
 
-/// The turn whose line joins the "Worked for" line above the chat box: the newest, once it has
-/// finished and that line shows its time.
+/// The turn whose line gives way to its own "Worked for" line: the newest, once it has finished
+/// and that line shows its time.
 ///
 /// CDXC:Coordinators 2026-11-10 DECISION:
 /// User (the target page): under a reply "one quiet line ... Worked for 40s · Started <item>",

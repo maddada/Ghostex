@@ -138,7 +138,8 @@ fn handle_outgoing(state: &AppState, message: Outgoing) {
             }
             host(state).note_failed(&extension, &reason);
             if !host(state).is_dev(&extension) {
-                switch_off(state, &extension, &reason);
+                let state = state.clone();
+                tokio::task::spawn_blocking(move || switch_off(&state, &extension, &reason));
             }
         }
     }

@@ -134,6 +134,11 @@ pub(super) struct NewPost {
 /// The entry files change under this lock; a try runs without it, listed in `running`.
 struct Shared {
     running: HashSet<String>,
+    /// Running ones whose text was sent a second time and answered with "it waits": that sender may be
+    /// gone, so the report is kept and told like one that waited.
+    promised: HashSet<String>,
+    /// Those of them that are through; the next sweep tells the user.
+    untold: Vec<Entry>,
 }
 
 fn shared() -> MutexGuard<'static, Shared> {
@@ -142,6 +147,8 @@ fn shared() -> MutexGuard<'static, Shared> {
         .get_or_init(|| {
             Mutex::new(Shared {
                 running: HashSet::new(),
+                promised: HashSet::new(),
+                untold: Vec::new(),
             })
         })
         .lock()
@@ -162,7 +169,11 @@ pub(super) fn send_or_keep(state_dir: &Path, post: NewPost) -> Outcome {
         if let Some(entry) = entries.iter().find(|entry| {
             entry.text_key == text_key && !matches!(entry.state, State::Refused { .. })
         }) {
-            return already_there(entry, shared.running.contains(&entry.id));
+            let running = shared.running.contains(&entry.id);
+            if running {
+                shared.promised.insert(entry.id.clone());
+            }
+            return already_there(entry, running);
         }
         let waiting = entries
             .iter()
@@ -195,9 +206,10 @@ pub(super) fn send_or_keep(state_dir: &Path, post: NewPost) -> Outcome {
         shared.running.insert(entry.id.clone());
         entry
     };
-    let entry = attempt(state_dir, entry, Some(post.payload));
+    let (entry, promised) = attempt(state_dir, entry, Some(post.payload));
     match &entry.state {
         State::Sent { answer, .. } => Outcome::Sent(answer.clone()),
+        State::Refused { why, .. } if promised => Outcome::Refused(why.clone()),
         // The app still has the text on screen, so a refusal keeps nothing here.
         State::Refused { why, .. } => {
             let _guard = shared();
@@ -236,8 +248,9 @@ fn already_there(entry: &Entry, running: bool) -> Outcome {
 }
 
 /// One try. The entry is listed in `running` before and not after. `payload` is the request while its
-/// sender still waits for the answer; a later try reads it back.
-fn attempt(state_dir: &Path, mut entry: Entry, payload: Option<Value>) -> Entry {
+/// sender still waits for the answer; a later try reads it back. Also answers whether a second sender
+/// was told meanwhile that the report waits.
+fn attempt(state_dir: &Path, mut entry: Entry, payload: Option<Value>) -> (Entry, bool) {
     let waited = payload.is_none();
     let unsure = match &entry.state {
         State::Sending { unsure, .. } => *unsure,
@@ -273,6 +286,15 @@ fn attempt(state_dir: &Path, mut entry: Entry, payload: Option<Value>) -> Entry 
     };
     let mut shared = shared();
     shared.running.remove(&entry.id);
+    let promised = shared.promised.remove(&entry.id);
+    if promised && !waited {
+        if let State::Sent { waited, .. } = &mut entry.state {
+            *waited = true;
+        }
+        if matches!(entry.state, State::Sent { .. } | State::Refused { .. }) {
+            shared.untold.push(entry.clone());
+        }
+    }
     match write(state_dir, &entry) {
         // Posted: its text is not kept any longer.
         Ok(()) if matches!(entry.state, State::Sent { .. }) => {
@@ -281,7 +303,7 @@ fn attempt(state_dir: &Path, mut entry: Entry, payload: Option<Value>) -> Entry 
         Ok(()) => {}
         Err(error) => eprintln!("Could not save the feedback report {}: {error}", entry.id),
     }
-    entry
+    (entry, promised)
 }
 
 /// A report that may be posted goes only to a relay that posts an id once; until then it waits.
@@ -378,15 +400,15 @@ fn words(hold: Hold, room_at_ms: Option<i64>) -> String {
     }
 }
 
-/// `04:00`, or `04:00 tomorrow`, in this computer's time.
+/// `4:00 AM`, or `4:00 AM tomorrow`, in this computer's time.
 fn clock(at_ms: i64) -> String {
     let Some(at) = chrono::DateTime::from_timestamp_millis(at_ms) else {
         return "midnight".to_string();
     };
     let at = at.with_timezone(&chrono::Local);
-    let time = at.format("%H:%M");
+    let time = crate::clock_text::moment(&at, "{time}");
     if at.date_naive() == chrono::Local::now().date_naive() {
-        time.to_string()
+        time
     } else {
         format!("{time} tomorrow")
     }
@@ -536,8 +558,11 @@ fn sweep(state_dir: &Path) -> Option<Entry> {
     let now = now_ms();
     let entry = {
         let mut shared = shared();
+        if let Some(entry) = shared.untold.pop() {
+            return Some(entry);
+        }
         let mut due = None;
-        remove_left_requests(state_dir);
+        remove_left_files(state_dir);
         for entry in read_all(state_dir) {
             let running = shared.running.contains(&entry.id);
             match &entry.state {
@@ -575,7 +600,7 @@ fn sweep(state_dir: &Path) -> Option<Entry> {
         shared.running.insert(entry.id.clone());
         entry
     };
-    let entry = attempt(state_dir, entry, None);
+    let (entry, _) = attempt(state_dir, entry, None);
     matches!(
         entry.state,
         State::Sent { waited: true, .. } | State::Refused { .. }
@@ -636,14 +661,16 @@ fn tell(state: &AppState, entry: &Entry) {
 }
 
 /// Texts and pictures without an entry: gxserver stopped between writing the two.
-fn remove_left_requests(state_dir: &Path) {
+/// Runs under the lock, as every write does, so a `.tmp` it finds belongs to a write that was cut off.
+fn remove_left_files(state_dir: &Path) {
     let Ok(files) = fs::read_dir(state_dir.join(FOLDER)) else {
         return;
     };
     for path in files.flatten().map(|file| file.path()) {
         // An entry that can't be read is left alone, and so is its text.
-        let left = path.extension().is_some_and(|kind| kind == "request")
-            && !path.with_extension("json").exists();
+        let kind = path.extension().and_then(|kind| kind.to_str());
+        let left = kind == Some("tmp")
+            || (kind == Some("request") && !path.with_extension("json").exists());
         if left {
             let _ = fs::remove_file(path);
         }
@@ -709,16 +736,24 @@ fn write_file(path: &Path, content: &impl Serialize) -> std::io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     let temporary = path.with_extension("tmp");
+    let written = write_owner_only(&temporary, &serde_json::to_vec(content)?)
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // It can hold the text and the pictures.
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut out = options.open(&temporary)?;
-    crate::platform::owner_only::restrict_file(&temporary);
-    out.write_all(&serde_json::to_vec(content)?)?;
-    out.sync_all()?;
-    drop(out);
-    fs::rename(&temporary, path)
+    let mut out = options.open(path)?;
+    crate::platform::owner_only::restrict_file(path);
+    out.write_all(bytes)?;
+    out.sync_all()
 }
 
 #[cfg(test)]

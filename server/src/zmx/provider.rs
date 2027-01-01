@@ -474,9 +474,16 @@ pub(crate) fn start_session_provider_with_observed_state(
             },
         );
         let mut launch_env = coordinator_environment;
-        if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
-            == Some("codex")
+        if !launch_env
+            .iter()
+            .any(|(key, _)| *key == crate::coordinators::COORDINATOR_ROLE_ENV)
+            && (params.get(crate::coordinators::WORKER_SESSION_PARAM) == Some(&Value::Bool(true))
+                || crate::coordinators::is_worker_session(repository.db, &probed_session))
         {
+            launch_env.push((crate::coordinators::WORKER_SESSION_ENV, "1".to_string()));
+        }
+        let agent = crate::session_chat_composer::session_chat_composer_agent_id(&probed_session);
+        if agent.as_deref() == Some("codex") {
             launch_env.extend(crate::codex_workers::launch_environment(
                 &probed_session,
                 &startup_text,
@@ -538,6 +545,19 @@ pub(crate) fn start_session_provider_with_observed_state(
             }
         }
         let has_host = crate::acp::session_is_acp(&probed_session) || launched_acp.is_some();
+        let startup_text = if !has_host
+            && agent.as_deref() == Some("claude")
+            && launch_env.iter().any(|(key, _)| {
+                matches!(
+                    *key,
+                    crate::coordinators::COORDINATOR_ROLE_ENV
+                        | crate::coordinators::WORKER_SESSION_ENV
+                )
+            }) {
+            crate::agents::claude_managed_settings::with_terminal_settings(startup_text)
+        } else {
+            startup_text
+        };
         let mut input = ZmxRunCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),

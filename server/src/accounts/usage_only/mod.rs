@@ -497,6 +497,22 @@ pub(super) fn states(paths: &GxserverPaths) -> Vec<Value> {
     listed(paths).into_iter().map(state).collect()
 }
 
+/// Whether a usage window says something about `model` of `provider`: one without a name of its own
+/// counts for every model, a named one for the models it names. Antigravity's without a name are
+/// Gemini's, and its Claude and GPT models share the one named "Claude/GPT" (antigravity.rs).
+pub(crate) fn window_counts(provider: &str, window: Option<&str>, model: &str) -> bool {
+    let model = model.to_lowercase();
+    let names = |window: &str| {
+        let window = window.to_lowercase();
+        let mut parts = window.split('/').map(str::trim);
+        parts.any(|part| !part.is_empty() && model.contains(part))
+    };
+    match window.map(str::trim).filter(|window| !window.is_empty()) {
+        Some(window) => names(window),
+        None => provider != "antigravity" || !names("Claude/GPT"),
+    }
+}
+
 /// The rows for `usageAccounts`. `sidebar_only` keeps the accounts shown in the sidebar.
 pub(crate) fn rows(
     paths: &GxserverPaths,

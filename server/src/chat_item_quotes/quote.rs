@@ -65,21 +65,19 @@ impl Scope {
 /// An RFC 3339 time as this computer's local `2026-11-25 14:02`.
 pub(super) fn local_time(at: &str) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
-    Some(
-        at.with_timezone(&chrono::Local)
-            .format("%Y-%m-%d %H:%M")
-            .to_string(),
-    )
+    Some(crate::clock_text::moment(
+        &at.with_timezone(&chrono::Local),
+        "%Y-%m-%d {time}",
+    ))
 }
 
 /// Epoch milliseconds as this computer's local `2026-11-25 14:02`.
 pub(super) fn local_time_ms(at: i64) -> Option<String> {
     let at = chrono::DateTime::from_timestamp_millis(at)?;
-    Some(
-        at.with_timezone(&chrono::Local)
-            .format("%Y-%m-%d %H:%M")
-            .to_string(),
-    )
+    Some(crate::clock_text::moment(
+        &at.with_timezone(&chrono::Local),
+        "%Y-%m-%d {time}",
+    ))
 }
 
 /// An answer as sent from a form or a page, in words: a pick, several picks, or typed text.

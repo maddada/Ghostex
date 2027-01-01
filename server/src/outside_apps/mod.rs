@@ -9,6 +9,7 @@ mod apps;
 mod door;
 mod elsewhere;
 mod events;
+mod funnel;
 mod http;
 mod label;
 mod look;

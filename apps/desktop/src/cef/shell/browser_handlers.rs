@@ -142,6 +142,12 @@ fn insert_browser_page_context_menu_items(
 ) {
     let mut items: Vec<Option<(c_int, &str)>> = Vec::new();
     if let Some(link_url) = context_menu_link_url(params) {
+        if crate::app::slack_links::page_menu_offers(&link_url) {
+            items.push(Some((
+                CEF_CONTEXT_MENU_OPEN_LINK_SLACK_COMMAND_ID,
+                crate::app::slack_links::open_in_slack_row(),
+            )));
+        }
         if can_open_tabs {
             items.push(Some((
                 CEF_CONTEXT_MENU_APP_OPEN_LINK_NEW_TAB_COMMAND_ID,
@@ -403,6 +409,7 @@ fn browser_context_menu_label(command_id: c_int, cef_label: &str) -> Option<Stri
         | CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID
         | CEF_CONTEXT_MENU_APP_OPEN_LINK_NEW_TAB_COMMAND_ID
         | CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID
+        | CEF_CONTEXT_MENU_OPEN_LINK_SLACK_COMMAND_ID
         | CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID
         | CEF_CONTEXT_MENU_COPY_LINK_ADDRESS_COMMAND_ID
         | CEF_CONTEXT_MENU_OPEN_IMAGE_NEW_TAB_COMMAND_ID
@@ -574,6 +581,10 @@ fn run_browser_context_menu_command(
             popup_open_handler(url, BrowserPopupPlacement::Selected);
             true
         }
+        CEF_CONTEXT_MENU_OPEN_LINK_SLACK_COMMAND_ID => target
+            .link_url
+            .as_deref()
+            .is_some_and(crate::app::slack_links::open_from_page_menu),
         CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => {
             match (popup_open_handler, target.link_url.clone()) {
                 (Some(open), Some(url))

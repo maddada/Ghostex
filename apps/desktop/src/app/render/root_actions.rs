@@ -814,6 +814,26 @@ impl GhostexGpuiApp {
                     );
                 }),
             )
+            .on_action(
+                cx.listener(|this, action: &DuplicateBrowserTab, window, cx| {
+                    this.duplicate_browser_tab(
+                        BrowserPaneId(action.pane_id),
+                        BrowserTabId(action.tab_id),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .on_action(
+                cx.listener(|this, action: &ReopenClosedBrowserTab, window, cx| {
+                    this.reopen_closed_browser_tab(
+                        BrowserPaneId(action.pane_id),
+                        BrowserTabId(action.tab_id),
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .on_action(cx.listener(|this, action: &PopOutBrowserTab, _window, cx| {
                 this.pop_out_browser_tab(BrowserTabId(action.tab_id), cx);
             }))

@@ -75,6 +75,7 @@ pub(super) fn supervisor_pickers(
                     // A pick answers with the page's new state.
                     ModelPickerEvent::Picked(answer) => page.take(answer.clone()),
                     ModelPickerEvent::Failed(error) => page.error = Some(error.clone()),
+                    ModelPickerEvent::Action(_) => {}
                 }
                 cx.notify();
             },

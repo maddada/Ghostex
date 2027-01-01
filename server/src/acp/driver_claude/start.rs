@@ -92,6 +92,10 @@ pub(super) fn spawn_and_init_claude(
     {
         command.env("MCP_CONNECTION_NONBLOCKING", "0");
     }
+    command
+        .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
+        .env_remove("CLAUDECODE")
+        .envs(acp_envs);
     if prompt_suggestions {
         command.env(PROMPT_SUGGESTION_ENV, "1");
     } else if !suggestions_on {
@@ -99,9 +103,6 @@ pub(super) fn spawn_and_init_claude(
         command.env(PROMPT_SUGGESTION_ENV, "false");
     }
     let mut child = super::child_lifetime::end_with_host(&mut command)
-        .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
-        .env_remove("CLAUDECODE")
-        .envs(acp_envs)
         .args(&argv)
         .current_dir(cwd)
         .stdin(Stdio::piped())

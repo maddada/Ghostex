@@ -25,6 +25,7 @@ fn inbox(rows: &[&str]) -> InboxList {
                 .collect::<Vec<_>>()
         };
         InboxProject {
+            same: None,
             machine: MachineId::Local,
             computer: None,
             project_id: name.to_string(),

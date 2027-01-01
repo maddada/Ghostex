@@ -122,6 +122,7 @@ impl GhostexGpuiApp {
             && (group.is_active || group.holds_active_session_group);
         let highlighted = lane.as_ref().is_some_and(|lane| lane.highlighted);
         let shown_beside = lane.as_ref().is_some_and(|lane| lane.visible) && !highlighted;
+        let hides_open = !collapsed_active && self.sidebar_project_hides_open(group);
         let is_hidden = lane.as_ref().is_some_and(|lane| lane.view.plan.hidden);
         // CDXC:Sidebar 2026-11-10 DECISION: Discord request (a user with many experimental projects): Advanced > Dim inactive projects fades the header of a project whose sessions are all asleep or closed, none working or waiting on the user, or that has none. Like a dimmed sleeping session, hovering the header brings it back to full strength so its buttons stay readable. The rule is gx-core `GroupSummary::inactive`; a session group, Main Hub and the project holding the focused session never dim.
         let dim_inactive = !hovered
@@ -378,7 +379,7 @@ impl GhostexGpuiApp {
                     .map(|(_, start)| *start),
                 |row, start| row.child(super::scroll::reveal_flash(start, scale)),
             )
-            .when(stands_for.is_some() && !pinned, |row| {
+            .when(!pinned, |row| {
                 row.on_prepaint(self.lane_header_probe(&id, stands_for.clone(), scale, cx))
             })
             .on_prepaint({
@@ -470,6 +471,9 @@ impl GhostexGpuiApp {
             .when(collapsed_active, |row| {
                 row.bg(appearance.selected)
                     .child(super::decorations::selected_outline(appearance))
+            })
+            .when(hides_open, |row| {
+                row.child(super::open_in_flow::open_dot(appearance))
             })
             .when(cx.has_active_drag(), |row| {
                 let header = LineRow::Header {
@@ -777,7 +781,7 @@ impl GhostexGpuiApp {
 
     /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
     /// bringing the session on screen brings the header there. So does going to a chat that is
-    /// folded away in the lane, which is asked for by the lane's group.
+    /// folded away in the lane or project, which is asked for by its group.
     fn lane_header_probe(
         &self,
         group_id: &str,

@@ -79,8 +79,11 @@ pub(crate) use threads::{
 };
 pub(crate) mod view;
 mod work;
+mod worker_order;
 pub(crate) mod workspaces;
 mod worktree_fold;
+pub(crate) use worker_order::{crew_order, WorkerFacts};
+pub use worker_order::{CrewOrder, WorkerOrder};
 
 pub use active_projects::{
     project_list_merges_machines, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL,
@@ -158,7 +161,7 @@ pub use projects::{
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };
-pub use same_project::copies_on_other_computers;
+pub use same_project::{copies_on_other_computers, same_project_keys};
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
 pub use space_groups::{SpaceGroups, SpacePlace};

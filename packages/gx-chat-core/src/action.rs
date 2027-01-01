@@ -258,6 +258,7 @@ action_kinds! {
     InlineAnswerText => "inlineAnswerText",
     PreviousQuestion => "previousQuestion",
     JumpToQuestion => "jumpToQuestion",
+    StepPage => "stepPage",
     QuestionForLater => "questionForLater",
     ImportPageAnswers => "importPageAnswers",
     ExportPage => "exportPage",

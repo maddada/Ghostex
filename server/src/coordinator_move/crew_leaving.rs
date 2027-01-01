@@ -29,7 +29,8 @@ use crate::server::{read_session_text, AppState, AskedWork, OwnWork};
 use crate::session_chat_open_questions::KEPT_WITH_THE_CHAT;
 
 /// What a worker's row says about how it works, which holds there too.
-const MARKS: [&str; 3] = [
+const MARKS: [&str; 4] = [
+    coordinators::THREAD_MODELS_KEY,
     "markedHandovers",
     coordinators::READ_ONLY_THREAD_KEY,
     crate::agents::codex_lean::COORDINATOR_THREAD_KEY,

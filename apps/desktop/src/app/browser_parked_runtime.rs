@@ -821,6 +821,10 @@ impl GhostexGpuiApp {
         let Some(parked_tabs) = self.parked_browser_tabs_by_project.get_mut(project_id) else {
             return;
         };
+        if let Some(tab) = parked_tabs.tab(tab_id) {
+            self.browser_closed_tabs
+                .remember(Some(project_id), tab, &drawn_order);
+        }
         if !parked_tabs.close_tab(tab_id, active_profile_id, &drawn_order) {
             return;
         }

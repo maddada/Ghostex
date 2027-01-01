@@ -195,6 +195,8 @@ struct CoordinatorNotes {
     /// Whether pictures go in as they are, when this session was not told yet or it changed
     /// (agents/picture_rule.rs). Any session, and it never wakes one.
     pictures: Option<crate::agents::picture_rule::PictureNote>,
+    /// How to write times of day, under the same rule (agents/time_rule.rs).
+    times: Option<crate::agents::time_rule::TimeNote>,
     /// The user's request looks too big for one worker: its parts and the hint
     /// (coordinators/huge_prompt.rs). It is about this very message, so it goes at once.
     huge_prompt: Option<(usize, String)>,
@@ -241,6 +243,7 @@ impl CoordinatorNotes {
             .chain(self.left_over.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.pictures.as_ref().map(|note| note.line))
+            .chain(self.times.as_ref().map(|note| note.line))
             .chain(self.huge_prompt.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
@@ -350,6 +353,9 @@ fn coordinator_playbook_note(
     let pictures = session.as_ref().and_then(|session| {
         crate::agents::picture_rule::picture_note_due(&db, &state.paths, &key, session)
     });
+    let times = session
+        .as_ref()
+        .and_then(|session| crate::agents::time_rule::time_note_due(&db, &key, session));
     let huge_prompt = (reminders && crate::coordinators::is_coordinator_v2(&db, &key))
         .then(|| crate::coordinators::huge_prompt_hint(text))
         .flatten();
@@ -363,6 +369,7 @@ fn coordinator_playbook_note(
         || digest.is_some()
         || left_over.is_some()
         || pictures.is_some()
+        || times.is_some()
         || huge_prompt.is_some())
     .then_some(CoordinatorNotes {
         playbook,
@@ -375,6 +382,7 @@ fn coordinator_playbook_note(
         digest,
         left_over,
         pictures,
+        times,
         huge_prompt,
     })
 }
@@ -594,6 +602,9 @@ fn record_coordinator_playbook_note(
         }
         if let Some(note) = &notes.pictures {
             crate::agents::picture_rule::record_picture_note(&db, &key, note);
+        }
+        if let Some(note) = &notes.times {
+            crate::agents::time_rule::record_time_note(&db, &key, note);
         }
         if let Some((parts, _)) = &notes.huge_prompt {
             crate::coordinators::record_huge_prompt_hint(&db, &key, *parts);

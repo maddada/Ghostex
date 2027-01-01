@@ -62,7 +62,13 @@ pub(super) fn refresh_inputs(
 ) {
     if cache.ui_generation != ui_generation || cache.settings.is_none() {
         cache.ui_generation = ui_generation;
+        let worker_order = std::mem::take(&mut inputs.ui.worker_order);
+        // The workers another filter left out have no place in the order.
+        let same_rows = inputs.ui.selected_tag_filters == ui.selected_tag_filters;
         inputs.ui = ui.clone();
+        if same_rows {
+            inputs.ui.worker_order = worker_order;
+        }
     }
     inputs.ui.opened_last = opened_last;
     if cache.settings.as_ref() != Some(&settings) {

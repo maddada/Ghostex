@@ -91,11 +91,37 @@ pub fn read_tailscale_status() -> TailscaleStatus {
 }
 
 fn probe_tailscale_binary(binary: &Path, timeout: Duration) -> Result<TailscaleStatus, String> {
+    tailscale_json(binary, &["status", "--json"], timeout)
+        .map(|status| tailscale_status_from_json(&status))
+}
+
+/// The Tailscale CLI whose Tailscale is on, with its whole status; without one, the first that is
+/// installed. BLOCKING.
+pub(crate) fn tailscale_in_use() -> Option<(PathBuf, Option<Value>)> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut first = None;
+    for binary in installed_tailscale_binaries() {
+        let left = deadline.checked_duration_since(Instant::now());
+        let status = left.and_then(|left| {
+            tailscale_json(&binary, &["status", "--json", "--peers=false"], left).ok()
+        });
+        if (status.as_ref()).is_some_and(|status| status["BackendState"] == "Running") {
+            return Some((binary, status));
+        }
+        first.get_or_insert((binary, status));
+    }
+    first
+}
+
+/// What `tailscale <arguments>` prints as JSON. Only for commands that read.
+pub(crate) fn tailscale_json(
+    binary: &Path,
+    arguments: &[&str],
+    timeout: Duration,
+) -> Result<Value, String> {
     use crate::platform::process::{self, Keep, RunLimits};
     let mut command = process::background_command(binary);
-    command
-        .args(["status", "--json"])
-        .env("TAILSCALE_BE_CLI", "1");
+    command.args(arguments).env("TAILSCALE_BE_CLI", "1");
     // Bound both the child and its pipe readers. This kills and reaps the
     // process tree on timeout, including wrappers installed on PATH.
     let output = process::run_bounded(
@@ -109,7 +135,7 @@ fn probe_tailscale_binary(binary: &Path, timeout: Duration) -> Result<TailscaleS
     )
     .map_err(|error| format!("Tailscale status failed: {error:?}"))?;
     match serde_json::from_slice::<Value>(&output.stdout) {
-        Ok(status) => Ok(tailscale_status_from_json(&status)),
+        Ok(answer) => Ok(answer),
         Err(_) => {
             let printed = [&output.stderr, &output.stdout]
                 .iter()
@@ -172,7 +198,7 @@ fn tailscale_status_from_json(status: &Value) -> TailscaleStatus {
     }
 }
 
-fn installed_tailscale_binaries() -> Vec<PathBuf> {
+pub(crate) fn installed_tailscale_binaries() -> Vec<PathBuf> {
     let mut binaries: Vec<PathBuf> = Vec::new();
     for candidate in tailscale_binary_candidates() {
         if is_executable_file(&candidate) && !binaries.contains(&candidate) {

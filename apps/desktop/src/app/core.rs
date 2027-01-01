@@ -138,6 +138,7 @@ pub struct GhostexGpuiApp {
     /// The page on screen that another page opened, while it has stayed on screen since; see
     /// `forget_browser_tab_opener_once_hidden`.
     pub(crate) browser_tab_opener: Option<BrowserTabOpener>,
+    pub(crate) browser_closed_tabs: crate::app::browser_closed_tabs::ClosedBrowserTabs,
     pub(crate) parked_browser_tabs_by_project: HashMap<String, BrowserTabModel>,
     /*
     CDXC:Browser 2026-08-26:

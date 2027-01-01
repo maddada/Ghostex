@@ -25,7 +25,7 @@ pub(crate) struct GbotMemoryTopic {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GbotMemoryChange {
     pub(crate) id: String,
-    /// When, as the computer's local time ("9 Nov, 14:05").
+    /// When, as the computer's local time ("9 Nov, 2:05 PM").
     pub(crate) when: String,
     pub(crate) by: String,
     pub(crate) what: String,
@@ -77,13 +77,14 @@ fn number(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// An ISO time as the computer's local "9 Nov, 14:05".
+/// An ISO time as the computer's local "9 Nov, 2:05 PM".
 fn local_when(iso: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso)
         .map(|time| {
-            time.with_timezone(&chrono::Local)
-                .format("%-d %b, %H:%M")
-                .to_string()
+            crate::app::helpers::clock::moment(
+                &time.with_timezone(&chrono::Local),
+                "%-d %b, {time}",
+            )
         })
         .unwrap_or_else(|_| iso.to_string())
 }

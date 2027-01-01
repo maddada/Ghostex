@@ -39,6 +39,8 @@ mod workspaces;
 use agents::route_agents_http;
 use agents_hub::route_agents_hub_http;
 use browser_tabs::route_browser_tabs_http;
+#[cfg(test)]
+pub(in crate::server) use chat::chat_answer_for_test;
 use chat::route_chat_http;
 use claude_cloud::route_claude_cloud_http;
 use connectors::route_connectors_http;

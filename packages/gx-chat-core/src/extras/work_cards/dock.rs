@@ -52,9 +52,6 @@ pub fn dock_more_label<'a>(hidden_rows: impl IntoIterator<Item = &'a Value>) -> 
 /// [`dock`], over turns the caller already read (`turns_for_work`).
 pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Value {
     let now_ms = context.now_millis();
-    // (sinks, at, row): a row that needs him is newest first, but one older than a day sinks below
-    // the newer ones, so long-lived tasks do not squat in the first rows (they stay reachable under
-    // the "N more" line and in the Work panel).
     let q_rows = question_rows(state, context, now_ms);
     // Q4683 A + CDXC:Coordinators 2026-12-15 DECISION (G6vgz.Q1609): collect tags of open
     // multi-question Live pages, and page ids of ALL open question Live pages (1+ questions,
@@ -82,10 +79,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
-    let mut needs: Vec<(bool, i64, Value)> = q_rows
-        .into_iter()
-        .map(|(at, row)| (now_ms - at > DAY_MS, at, row))
-        .collect();
+    let mut needs: Vec<(i64, Value)> = q_rows;
     // (when it comes back, row): the snoozed asks, to-dos, forms and pages, folded under the
     // dock's Snoozed row (`snoozed`).
     let mut snoozed_rows: Vec<(i64, Value)> = snoozed_question_rows(state, now_ms);
@@ -109,18 +103,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             show_in_chat,
             reply_name,
         );
-        needs.extend(
-            live_todos
-                .into_iter()
-                .filter(|(_, row)| {
-                    open_question_page_ids.is_empty()
-                        || !text_references_any_page(
-                            &format!("{}\n{}", text(row, "title"), text(row, "body")),
-                            &open_question_page_ids,
-                        )
-                })
-                .map(|(at, row)| (now_ms - at > DAY_MS, at, row)),
-        );
+        needs.extend(live_todos.into_iter().filter(|(_, row)| {
+            open_question_page_ids.is_empty()
+                || !text_references_any_page(
+                    &format!("{}\n{}", text(row, "title"), text(row, "body")),
+                    &open_question_page_ids,
+                )
+        }));
         snoozed_rows.extend(snoozed_todos);
         answered_rows.extend(super::needs_you::answered_rows(
             state,
@@ -141,7 +130,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // What is older than Recent's day is only for the open search (`inbox_search`).
     let (mut answered_rows, mut older_rows) =
         crate::extras::inbox_search::split_older(answered_rows, now_ms);
-    let mut later: Vec<(i64, Value)> = Vec::new();
     for item in &items {
         for ask in item["asks"].as_array().into_iter().flatten() {
             if ask["open"] != true {
@@ -316,7 +304,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 snoozed_rows.push((back, row));
                 continue;
             }
-            needs.push((now_ms - at > DAY_MS, at, row));
+            needs.push((at, row));
         }
     }
     // Q4684 A: recently answered transcript forms, pages and one-click questions for the "Handled" drawer.
@@ -340,7 +328,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             asker.title.as_str()
         };
         let key = format!("answered:questions:{}", asker.id);
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
@@ -399,7 +387,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             crate::transcript::open_questions::AskerKind::Page
         );
         let key = format!("dismissed:questions:{}", asker.id);
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
@@ -460,18 +448,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "needs": true,
         });
         row["showInChat"] = show_in_chat(&turns, changed_at, &key);
-        needs.push((now_ms - at > DAY_MS, at, row));
+        needs.push((at, row));
     }
     // Every thread that genuinely needs the user (permission approval, folder trust, sign-in, a
     // usage limit whose card asks what to do): derived from the thread's actual wait reason with a
     // direct Open action, never item.now or Done (Q4477).
     for wait in thread_waits(state, &items) {
         let at = wait.asked_at(now_ms);
-        needs.push((
-            now_ms - at > DAY_MS,
-            at,
-            thread_wait_dock_row(&wait, turns, now_ms),
-        ));
+        needs.push((at, thread_wait_dock_row(&wait, turns, now_ms)));
     }
     // Then every blocked line of work no holding ask already stands for (none from a server since
     // 2026-11-20, which derives Blocked only from a holding ask; an older server's stuck thread),
@@ -488,8 +472,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         {
             continue;
         }
-        let at = at_ms(text(item, "at")).unwrap_or(0);
-        later.push((at, work_row(item, &turns, now_ms, None)));
+        let at = at_ms(text(item, "at")).unwrap_or(now_ms);
+        needs.push((at, work_row(item, &turns, now_ms, None)));
     }
     // What was dismissed here waits in Recent with Mark as unread, as every dismissed ping does.
     let dismissed_cards = super::relayed_approvals::relayed_cards(state)
@@ -635,9 +619,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }
     }
     // What Dismiss all just took away, while it can be undone (`inbox_dismiss_all`).
-    needs.retain(|(_, at, row)| !crate::extras::inbox_dismiss_all::holds(state, row, *at));
+    needs.retain(|(at, row)| !crate::extras::inbox_dismiss_all::holds(state, row, *at));
     // Q4682 C: group duplicate rows sharing a Q-tag or pageId under one expandable row.
-    let needs = group_duplicate_rows(needs);
+    let needs = group_duplicate_rows(needs, now_ms);
     // The pages that ask nothing leave the asks for their own Statuses section, and an opened one
     // goes to Recent (`inbox_statuses`, which holds the user's decision).
     let (mut needs, statuses, opened_statuses) =
@@ -648,19 +632,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     older_rows.extend(older_statuses);
     answered_rows.extend(opened_statuses);
     answered_rows.extend(read_statuses);
-    // One older than a day sinks under the others, unless it is back as a reminder.
-    for (old, _, row) in &mut needs {
-        *old &= row["reminder"] != true;
-    }
-    // A thread's approval leads the pings, whatever its age (`notice_rows`).
-    needs.sort_by(|left, right| {
-        let after = |row: &Value| !crate::extras::notice_rows::is_thread_card(row);
-        after(&left.2)
-            .cmp(&after(&right.2))
-            .then(left.0.cmp(&right.0))
-            .then(right.1.cmp(&left.1))
+    // CDXC:Inbox 2027-01-01 DECISION:
+    // User: "please lets order these by time its currently random!! newest should be first for
+    // pings blocked and for review and for finished in the inbox". Nothing sinks for its age and
+    // blocked work stands among the pings by its time. Only the notices still lead Pings, the
+    // newest of each kind first (CDXC:Inbox 2026-12-26 in `notice_rows`: "top of pings").
+    // Asked whether secret requests and approvals stay above newer pings, the user picked "Keep
+    // them on top" (Q4126, 2027-01-01).
+    // SEE-ALSO: `inbox_statuses::split` (Review and Finished), packages/gx-core/src/inbox_list.rs
+    // `ping_order` (the Inbox of every project).
+    needs.sort_by_key(|(at, row)| {
+        let notice = crate::extras::notice_rows::is_thread_card(row);
+        (!notice, std::cmp::Reverse(*at))
     });
-    later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
     // What only the user may allow leads (`owner_asks::dock_rows`), then secret requests
     // (`secret_requests::dock_rows`), then the approval the agent waits on and the one just
@@ -673,8 +657,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             since(row, at, now_ms)
         })
         .chain(crate::extras::dock_approvals::rows(state))
-        .chain(needs.into_iter().map(|(_, at, row)| since(row, at, now_ms)))
-        .chain(later.into_iter().map(|(at, row)| since(row, at, now_ms)))
+        .chain(needs.into_iter().map(|(at, row)| since(row, at, now_ms)))
         .collect();
     // Rows with no Snooze of their own that Catch up put off (`row_snooze`).
     let mut rows = crate::extras::row_snooze::split(state, rows, &mut snoozed_rows, now_ms);
@@ -1247,7 +1230,7 @@ fn duplicate_source_label(row: &Value) -> String {
 }
 
 /// Q4682 C: groups duplicate rows sharing a Q-tag or pageId under one expandable row.
-fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)> {
+fn group_duplicate_rows(rows: Vec<(i64, Value)>, now_ms: i64) -> Vec<(i64, Value)> {
     let n = rows.len();
     if n <= 1 {
         return rows;
@@ -1261,7 +1244,7 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         i
     }
     let mut first_for_key: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, (_, _, row)) in rows.iter().enumerate() {
+    for (idx, (_, row)) in rows.iter().enumerate() {
         for dk in row_dedupe_keys(row) {
             if let Some(&other) = first_for_key.get(&dk) {
                 let ra = find(&mut parent, idx);
@@ -1279,7 +1262,7 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         let root = find(&mut parent, idx);
         groups.entry(root).or_default().push(idx);
     }
-    let mut slots: Vec<Option<(bool, i64, Value)>> = rows.into_iter().map(Some).collect();
+    let mut slots: Vec<Option<(i64, Value)>> = rows.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(groups.len());
     for (_, indices) in groups {
         if indices.len() == 1 {
@@ -1293,17 +1276,16 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
             .iter()
             .max_by_key(|&&i| {
                 let entry = slots[i].as_ref().unwrap();
-                (row_richness(&entry.2), entry.1)
+                (row_richness(&entry.1), entry.0)
             })
             .unwrap();
-        let (mut sinks, mut newest_at, mut primary) = slots[best_idx].take().unwrap();
+        let (mut newest_at, mut primary) = slots[best_idx].take().unwrap();
         let mut duplicates = Vec::new();
         for i in indices {
             if i == best_idx {
                 continue;
             }
-            if let Some((other_sinks, other_at, mut secondary)) = slots[i].take() {
-                sinks = sinks && other_sinks;
+            if let Some((other_at, mut secondary)) = slots[i].take() {
                 newest_at = newest_at.max(other_at);
                 secondary["sourceLabel"] = json!(duplicate_source_label(&secondary));
                 duplicates.push(secondary);
@@ -1312,8 +1294,12 @@ fn group_duplicate_rows(rows: Vec<(bool, i64, Value)>) -> Vec<(bool, i64, Value)
         if !duplicates.is_empty() {
             primary["sourcesCount"] = json!(1 + duplicates.len());
             primary["duplicates"] = Value::Array(duplicates);
+            // The time it stands by, which is its newest copy's.
+            primary["age"] = json!(crate::transcript::message_time::age_label(
+                now_ms, newest_at
+            ));
         }
-        out.push((sinks, newest_at, primary));
+        out.push((newest_at, primary));
     }
     out
 }

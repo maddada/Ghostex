@@ -274,9 +274,7 @@ fn stamp(v: &Value) -> String {
     };
     chrono::DateTime::parse_from_rfc3339(s)
         .map(|dt| {
-            dt.with_timezone(&chrono::Utc)
-                .format("%d %b %H:%M")
-                .to_string()
+            crate::app::helpers::clock::moment(&dt.with_timezone(&chrono::Utc), "%d %b {time}")
         })
         .unwrap_or_else(|_| "Unknown".into())
 }

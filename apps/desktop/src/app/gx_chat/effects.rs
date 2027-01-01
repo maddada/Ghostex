@@ -132,9 +132,16 @@ pub(super) fn route(effect: Effect) -> Routed {
                 params,
             }))
         }
-        Effect::Open(OpenTarget::Url { url, external }) => {
+        Effect::Open(OpenTarget::Url {
+            url,
+            external,
+            step,
+        }) => {
             let mut params = Map::new();
             params.insert("url".into(), Value::String(url));
+            if let Some(step) = step {
+                params.insert("step".into(), serde_json::json!(step));
+            }
             if external {
                 params.insert("external".into(), Value::Bool(true));
             }

@@ -86,13 +86,13 @@ impl SettingsPage for SecurityTab {
     }
 }
 
-/// "12 Nov, 14:05" in local time.
+/// "12 Nov, 2:05 PM" in local time.
 fn when(at_ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms)
         .map(|at| {
             crate::app::window::settings_modal::fields::dates::date(
                 at.with_timezone(&chrono::Local),
-                "%-d %b, %H:%M",
+                "%-d %b, {time}",
             )
         })
         .unwrap_or_default()

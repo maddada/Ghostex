@@ -1102,9 +1102,7 @@ fn blocked_sentence(blocked: &[Value]) -> String {
 }
 
 fn local_clock(at: DateTime<Utc>) -> String {
-    at.with_timezone(&chrono::Local)
-        .format("%a %-d %b, %-I:%M %p")
-        .to_string()
+    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%a %-d %b, {time}")
 }
 
 /// The no-room card's facts for `current`: why each other account can't take over, counting the

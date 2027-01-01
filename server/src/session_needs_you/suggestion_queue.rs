@@ -156,7 +156,8 @@ pub(super) fn with_entries(
     let owner = format!("{project_id}:{session_id}");
     let own_row = |note: &StatusNote| {
         let text = message(&[note], &owner, coordinator);
-        add_entry(db, project_id, session_id, &text, &entry_of(&[note]))
+        let entry = entry_of(&[note]);
+        add_entry(db, project_id, session_id, &text, &entry, note.queue_paused)
     };
     for row in &rows {
         let more: Vec<String> = (in_entry(&record, &row.id).iter().skip(1))

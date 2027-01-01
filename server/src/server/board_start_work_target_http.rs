@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::board_start_work_target::{
-    plan_coordinator_send, record_coordinator_send, requested_target, set_start_work_target,
+    plan_coordinator_send_gated, record_coordinator_send, requested_target, set_start_work_target,
     start_work_target, CoordinatorSendPlan, TARGET_COORDINATOR,
 };
 
@@ -114,11 +114,17 @@ pub(crate) async fn handle_send_board_work_to_coordinator_http(
         let blocking_state = state.clone();
         let gate = Arc::clone(&state.board_start_work_gate);
         tokio::task::spawn_blocking(move || {
-            let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let db = open_repository_db(&blocking_state)?;
             let server_id = blocking_state.metadata.server_id.clone();
             let repository = DomainRepository::new(&db, &server_id);
-            plan_coordinator_send(&repository, &db, &server_id, &params, &bd_executable_path)
+            plan_coordinator_send_gated(
+                &repository,
+                &db,
+                &server_id,
+                &params,
+                &bd_executable_path,
+                &gate,
+            )
         })
         .await
     };

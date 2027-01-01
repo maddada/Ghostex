@@ -12,6 +12,9 @@
 //!   it and answers `{ pick, menu, page }` (`page` is `/api/setCoordinatorSettings`'s answer, so
 //!   the page's buttons read the new pick).
 //!
+//! Both take `at`, which model of the kind's list is meant (the first without it). One past the
+//! last is a model to add: its menu has nothing picked, and a pick there adds it.
+//!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User, on the Title Generation Agent's picker: "please show this picker everywhere in settings we show ability to pick a model so we don't block picking models, for example in coordinator picks also, no need for 2 dropdowns just show this picker instead". Each Thread models row is one picker button (agent, model and effort) instead of the agent · model and effort selects. Supersedes the 2026-12-07 two-select rows (the effort list is the picker's Reasoning list, every level the model has).
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/coordinators/work_picker.rs (the rows).
@@ -79,12 +82,11 @@ fn kind_index(params: &Map<String, Value>) -> Result<(&'static str, usize), Doma
         .ok_or_else(|| DomainStateError::bad_request("kind is large, focused or simple."))
 }
 
-/// The agents that can start threads, and each kind's saved pick: as the setup keeps it, and as
-/// the picker reads it when its agent has a tab there.
+/// The agents that can start threads, and each kind's saved models as the setup keeps them.
 fn read_state(
     db: &Connection,
     repository: &DomainRepository<'_>,
-) -> Result<(Vec<LineupAgent>, Vec<Value>), DomainStateError> {
+) -> Result<(Vec<LineupAgent>, [Vec<Value>; 3]), DomainStateError> {
     let lineup = crate::coordinators::agents_here(repository)?;
     let (setup, _) = crate::coordinators::shared_setup(db, &lineup)?;
     let agents = lineup
@@ -99,7 +101,10 @@ fn read_state(
         .collect();
     Ok((
         agents,
-        setup.work.iter().map(|pick| pick.to_json()).collect(),
+        [0, 1, 2].map(|index| {
+            let models = setup.models(index);
+            models.iter().map(|pick| pick.to_json()).collect()
+        }),
     ))
 }
 
@@ -140,15 +145,20 @@ pub(crate) fn handle_coordinator_work_menu(
 ) -> Result<Value, DomainStateError> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
     let (agents, saved) = read_state(db, repository)?;
+    let at = params.get("at").and_then(Value::as_u64).unwrap_or(0) as usize;
     match op {
         "menu" => {
             let (_, index) = kind_index(params)?;
-            let pick = standalone(&agents, &saved[index]);
+            let pick = saved[index]
+                .get(at)
+                .and_then(|pick| standalone(&agents, pick));
             Ok(json!({ "menu": menu_for(&agents, pick.as_ref(), params) }))
         }
         "pick" => {
             let (kind, index) = kind_index(params)?;
-            let current = standalone(&agents, &saved[index]);
+            let current = saved[index]
+                .get(at)
+                .and_then(|pick| standalone(&agents, pick));
             let next = if let Some(change) = params.get("trait").and_then(Value::as_object) {
                 let current = current.ok_or_else(|| {
                     DomainStateError::bad_request(
@@ -188,7 +198,7 @@ pub(crate) fn handle_coordinator_work_menu(
                     next.agent
                 ))
             })?;
-            let mut work = json!({ "kind": kind, "agent": agent, "model": next.model });
+            let mut work = json!({ "kind": kind, "at": at, "agent": agent, "model": next.model });
             if !next.effort.is_empty() {
                 work["effort"] = json!(next.effort);
             }
@@ -202,7 +212,10 @@ pub(crate) fn handle_coordinator_work_menu(
             )?;
             // The setup's own key for the kind: `hard` for focused work.
             let key = ["large", "hard", "simple"][index];
-            let pick = page["setup"]["work"][key].clone();
+            let pick = match at.checked_sub(1) {
+                None => page["setup"]["work"][key].clone(),
+                Some(after) => page["setup"]["then"][key][after].clone(),
+            };
             let menu = menu_for(&agents, standalone(&agents, &pick).as_ref(), params);
             Ok(json!({ "pick": pick, "menu": menu, "page": page }))
         }

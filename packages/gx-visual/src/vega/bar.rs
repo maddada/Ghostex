@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::axis::{self, AxisKind, AxisSpec, Scale};
 use super::data;
 use super::scale::{quant_domain, Band, Linear, TickFormat};
-use super::spec::{Aggregate, ChartSpec, StackMode};
+use super::spec::{Aggregate, ChartSpec, FieldType, StackMode};
 use super::tooltip::{self, Shown};
 use super::{legend_on_top, no_values, Series};
 use crate::scene::Block;
@@ -138,6 +138,7 @@ pub(crate) fn render(spec: &ChartSpec, width: f32, theme: &Theme) -> Result<Bloc
         kind: AxisKind::Band {
             labels: cats.labels.clone(),
             padding: 0.2,
+            times: cat.ty == FieldType::Temporal,
         },
         title: cat.axis_title(),
         hidden: cat.axis_hidden,

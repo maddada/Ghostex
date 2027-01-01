@@ -345,6 +345,10 @@ fn decide_row_action(
     if !wake_failed || !young_enough {
         return RowAction::Drop;
     }
+    // Several threads' updates in one message: one thread that is done says nothing about the others.
+    if prompt.text.starts_with(BATCHED_UPDATES_START) {
+        return RowAction::Requeue;
+    }
     if let Some(report) = crate::coordinators::parse_quiet_report(&prompt.text) {
         if let Some((thread_project, thread_session)) =
             crate::coordinators::local_thread_of(&report.thread_ref, server_id)
@@ -394,6 +398,9 @@ fn decide_row_action(
     }
     RowAction::Requeue
 }
+
+/// How a message that holds several threads' updates starts (coordinator_runtime/post_compaction.rs).
+pub(crate) const BATCHED_UPDATES_START: &str = "Ghostex batched ";
 
 /// Whether a `<ghostex-delivery-notice>` no longer refers to a live failed prompt on this server.
 fn delivery_notice_is_obsolete(
@@ -609,6 +616,49 @@ mod tests {
                 .queue
                 .is_empty()
         );
+    }
+
+    /// Two workers' updates in one message: the last one being closed since says nothing about the first.
+    #[test]
+    fn wake_failed_batch_outlives_one_closed_thread() {
+        let env = test_env();
+        let now = Utc::now();
+        let recent = (now - Duration::minutes(10)).to_rfc3339();
+        env.db
+            .execute(
+                "UPDATE sessions SET lifecycleState = 'stopped' WHERE projectId = ?1 AND sessionId = ?2",
+                rusqlite::params![env.project_id, env.thread_id],
+            )
+            .unwrap();
+        let update = |session: &str, words: &str| {
+            format!(
+                "Message from another agent\nAgent: Claude\nSession: Worker\nReply to: S1u:{}:{session}\n\nGhostex thread report: finished its turn. Its final message:\n\n{words}",
+                env.project_id
+            )
+        };
+        let batch = format!(
+            "{BATCHED_UPDATES_START}2 thread updates:\n\n--- Update 1 of 2 ---\n{}\n\n--- Update 2 of 2 ---\n{}",
+            update("Gother", "The first is done."),
+            update(&env.thread_id, "The second is done."),
+        );
+        insert_failed(
+            &env,
+            "Qrec_batch",
+            &env.coord_id,
+            &batch,
+            "The session could not be started after 5 tries: account ST unavailable",
+            &recent,
+        );
+        let outcome = recover_wake_failed_prompts_in_db(
+            &env.db,
+            &env.paths,
+            "S1u",
+            &env.project_id,
+            &env.coord_id,
+            now,
+        );
+        assert_eq!(outcome.requeued, vec!["Qrec_batch"]);
+        assert!(outcome.dropped.is_empty());
     }
 
     #[test]

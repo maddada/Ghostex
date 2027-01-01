@@ -395,21 +395,23 @@ impl ReaderOptions {
 }
 
 /// `--since` / `--until`: a local date (`2026-09-21`), a local date and time (`2026-09-21T18:00`,
-/// `2026-09-21 18:00`), or an RFC 3339 instant.
+/// `2026-09-21 18:00`, or `2026-09-21 6:00 PM` as the transcript prints it), or an RFC 3339 instant.
 fn parse_local_time(flag: &str, value: &str) -> CliResult<i64> {
     let value = value.trim();
     if let Ok(instant) = chrono::DateTime::parse_from_rfc3339(value) {
         return Ok(instant.timestamp_millis());
     }
-    let local = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M"))
-        .or_else(|_| {
-            chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-                .map(|date| date.and_hms_opt(0, 0, 0).unwrap_or_default())
-        })
-        .map_err(|_| {
+    let (day, time) = match value.split_once(['T', ' ']) {
+        Some((day, time)) => (day, ghostex_i18n::clock::parse(time)),
+        None => (value, Some((0, 0))),
+    };
+    let local = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .ok()
+        .zip(time)
+        .and_then(|(day, (hour, minute))| day.and_hms_opt(hour, minute, 0))
+        .ok_or_else(|| {
             CliError::Other(format!(
-                "--{flag} takes a local date or time like 2026-09-21 or 2026-09-21T18:00."
+                "--{flag} takes a local date or time like 2026-09-21, 2026-09-21T18:00 or \"2026-09-21 6:00 PM\"."
             ))
         })?;
     chrono::Local
@@ -564,7 +566,7 @@ fn format_timestamp(message: &Value) -> String {
         .get("timestamp")
         .and_then(Value::as_i64)
         .and_then(|ms| chrono::Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format("%Y-%m-%d %H:%M").to_string())
+        .map(|time| crate::clock_text::moment(&time, "%Y-%m-%d {time}"))
         .unwrap_or_else(|| "(no time)".to_string())
 }
 
@@ -644,4 +646,26 @@ fn render_text(
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_local_time;
+
+    #[test]
+    fn a_time_it_prints_is_read_back() {
+        let at = |text: &str| parse_local_time("since", text).unwrap_or_else(|_| panic!("{text}"));
+        let six = at("2026-09-21T18:00");
+        for text in [
+            "2026-09-21 18:00",
+            "2026-09-21 6:00 PM",
+            "2026-09-21T6:00 PM",
+        ] {
+            assert_eq!(at(text), six, "{text}");
+        }
+        assert_eq!(at("2026-09-21"), at("2026-09-21 12:00 AM"));
+        for text in ["2026-09-21 6", "2026-09-21 25:00", "today", ""] {
+            assert!(parse_local_time("since", text).is_err(), "{text}");
+        }
+    }
 }
