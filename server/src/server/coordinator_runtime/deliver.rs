@@ -1588,7 +1588,7 @@ pub(super) async fn deliver(
         } else {
             message
         };
-        if can_batch_report && !suppress_wake && send_target == coordinator {
+        if can_batch_report && stuck.is_none() && !suppress_wake && send_target == coordinator {
             let gbots_finished = match &report.kind {
                 ReportKind::Finished { cut_off: false } => Some(true),
                 _ => None,
@@ -1785,57 +1785,8 @@ pub(super) async fn deliver(
                             closed,
                         ),
                     }
-                    if auto_resolve_thread {
-                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                            let repo = DomainRepository::new(
-                                &db,
-                                settle_state.metadata.server_id.as_str(),
-                            );
-                            let session = repo
-                                .get_session(&thread.project_id, &thread.session_id)
-                                .ok()
-                                .flatten();
-                            let title = session
-                                .as_ref()
-                                .map(coordinators::session_title_of)
-                                .unwrap_or_default();
-                            let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
-                            let finished_count =
-                                coordinators::list_work_items(&db, &thread.coordinator_key())
-                                    .ok()
-                                    .map(|items| {
-                                        items
-                                            .iter()
-                                            .filter(|item| {
-                                                item.dropped_at.is_none()
-                                                    && (item.finished_at.is_some()
-                                                        || item.status == "finished")
-                                                    && item.threads.iter().any(|wt| {
-                                                        wt.server_id.is_empty()
-                                                            && wt.project_id == thread.project_id
-                                                            && wt.session_id == thread.session_id
-                                                    })
-                                            })
-                                            .count()
-                                    })
-                                    .unwrap_or(0);
-                            if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
-                                let _ = set_thread_resolved(
-                                    &db,
-                                    &thread.project_id,
-                                    &thread.session_id,
-                                    true,
-                                );
-                                coordinators::clear_read_grants(
-                                    &db,
-                                    &thread.project_id,
-                                    &thread.session_id,
-                                );
-                            }
-                            for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
-                                republish_session_chat(&settle_state, &pid, &sid);
-                            }
-                        }
+                    if auto_resolve_thread && resolve_finished_thread(&settle_state, &thread) {
+                        republish_coordinator_panels(&settle_state);
                     }
                     if let Some(finished) = gbots_finished {
                         crate::gbots::settle_assignment_report(

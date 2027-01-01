@@ -874,7 +874,10 @@ fn collect_deliveries(
         for target in rerouted_coords {
             crate::server::request_report_retry(&target);
         }
-        let batch_updates = !holding && coordinators::is_coordinator_v2(db, &coordinator);
+        // After a failed round each update goes alone, so one that keeps failing holds back no other (GitHub #554).
+        let batch_updates = !holding
+            && !memory.retry.contains_key(&coordinator)
+            && coordinators::is_coordinator_v2(db, &coordinator);
         let mut items: Vec<DeliveryItem> = filtered_notes
             .into_iter()
             .map(DeliveryItem::Note)
