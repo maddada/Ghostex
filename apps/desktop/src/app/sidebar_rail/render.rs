@@ -210,14 +210,29 @@ struct RailButtonLook {
 }
 
 impl GhostexGpuiApp {
-    /// The rail's width in this window.
+    /// The rail's width in this window's row in this frame: it slides as it is pinned and hidden.
     pub(crate) fn sidebar_rail_width(&self) -> f32 {
+        #[cfg(not(ghostex_web))]
+        if !self.gx_air_on()
+            && let Some(rail) = self.panel_motion.rail.sampled()
+        {
+            return rail.extent;
+        }
+        self.sidebar_rail_width_at_rest()
+    }
+
+    /// The same once nothing moves: nothing while the rail is hidden (pinned_open.rs).
+    pub(crate) fn sidebar_rail_width_at_rest(&self) -> f32 {
         // Gx Air has no rail (app/gx_air/).
         #[cfg(not(ghostex_web))]
         if self.gx_air_on() {
             return 0.0;
         }
-        RAIL_WIDTH
+        if super::sidebar_rail_kept_open() {
+            RAIL_WIDTH
+        } else {
+            0.0
+        }
     }
 
     /// The work area frame's gutter left of the card: none beside the rail while the sidebar is
@@ -228,8 +243,19 @@ impl GhostexGpuiApp {
         if sidebar_in_row {
             WORK_AREA_FRAME_MARGIN - SIDEBAR_DIVIDER_WIDTH
         } else {
-            0.0
+            self.work_area_gutter_without_sidebar(self.sidebar_rail_width())
         }
+    }
+
+    /// The gutter left of the card with the sidebar hidden and the rail `rail` wide: the card
+    /// starts at the rail's edge, and keeps the frame's gutter from the window's with the rail
+    /// hidden too.
+    pub(crate) fn work_area_gutter_without_sidebar(&self, rail: f32) -> f32 {
+        #[cfg(not(ghostex_web))]
+        if self.gx_air_on() {
+            return 0.0;
+        }
+        WORK_AREA_FRAME_MARGIN * (1.0 - (rail / RAIL_WIDTH).clamp(0.0, 1.0))
     }
 
     /// A rail context menu (pinned icon, separator, ⋯ or empty rail space), hung beside `button`
@@ -532,12 +558,26 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// The rail as the floating panel draws it while it is hidden: the same column, at the same
+    /// place in the window (pinned_open.rs).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn render_sidebar_rail_in_reveal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.settle_sidebar_rail_fold(window, cx);
+        super::draw_in_reveal(|| self.render_sidebar_rail_inner(window, cx))
+    }
+
     /// Whether the line between the rail and the docked sidebar is drawn.
     ///
     /// CDXC:Sidebar 2026-12-27 DECISION:
     /// User: "im seeing the rail's right border line disappear when the animation begins (i think no need for this)". It stays for as long as the sidebar beside it is in sight, so it goes once a closing sidebar has slid away; hidden or floating there is still no line (CDXC:Sidebar 2026-11-21 below).
     fn sidebar_rail_line_shown(&self) -> bool {
-        !self.sidebar_layout_collapsed() || self.docked_sidebar_sliding()
+        super::drawn_in_reveal()
+            || !self.sidebar_layout_collapsed()
+            || self.docked_sidebar_sliding()
     }
 
     fn render_sidebar_rail_inner(
@@ -580,8 +620,13 @@ impl GhostexGpuiApp {
         } else {
             RAIL_DIVIDER_TOP
         };
+        // A hidden rail has no Toggle sidebar: that is in the sidebar then (pinned_open.rs). Under
+        // the macOS lights its slot goes with it, elsewhere the slot is the top row's height.
+        let toggle_here = super::sidebar_rail_kept_open();
+        let empty_slot = if toggle_here { 0.0 } else { lights_slot };
         let icons_top = toggle_center + RAIL_BUTTON / 2.0 + RAIL_GAP
-            - (RAIL_SLOT_PAD_Y + RAIL_DROP_LINE_HEIGHT);
+            - (RAIL_SLOT_PAD_Y + RAIL_DROP_LINE_HEIGHT)
+            - empty_slot;
         let layout = sidebar_rail_layout();
         let kept = sidebar_rail_kept(&layout);
         // The icons behind the arrow slide open and shut (fold.rs).
@@ -827,6 +872,7 @@ impl GhostexGpuiApp {
                     )
             });
         // The rail's menus, drawn from its own frame (`show_sidebar_rail_menu`).
+        let in_reveal = super::drawn_in_reveal();
         let frame = self.sidebar_rail.frame.clone();
         let menu = frame
             .get()
@@ -846,7 +892,10 @@ impl GhostexGpuiApp {
             // Which half has the pointer, for the hidden sidebar's reveal
             // (`sidebar_rail_reveal_hover`); a press starts its wait again.
             .on_mouse_move(
-                cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
+                cx.listener(move |app, event: &gpui::MouseMoveEvent, window, cx| {
+                    if in_reveal {
+                        return;
+                    }
                     let top_half = event.position.y < window.viewport_size().height / 2.0;
                     app.sidebar_rail_reveal_hover(Some(top_half), cx);
                 }),
@@ -952,7 +1001,7 @@ impl GhostexGpuiApp {
             //
             // CDXC:Sidebar 2026-12-07 DECISION:
             // User (window buttons page, Q772 B, Q773 "rail top", Q774 "always in corner"): macOS only, "Layout B: the window buttons take the rail's top slot, and Toggle sidebar and the rail icons move one slot down. In full screen it's as today." and "With the rail on, the window buttons always show in the corner." So on macOS outside full screen the traffic lights sit at AppKit's place in the window's corner (`workspace_traffic_light_position`) on the rail's top row, reaching into the sidebar, and the band under them holds Toggle sidebar one rail pitch lower (`lights_slot`), with the icons hanging from it as before. Full screen, Windows and Linux keep Toggle sidebar in the top slot. Supersedes the 2026-11-21 decision that moved the lights the rail's width right, onto the sidebar.
-            .child(crate::app::render::window_drag_region::window_drag_region(
+            .child(super::drag_region_unless_in_reveal(
                 v_flex()
                     .id("ghostex-gpui-sidebar-rail-top")
                     .w_full()
@@ -964,7 +1013,9 @@ impl GhostexGpuiApp {
                             appearance.scale,
                         ) + lights_slot,
                     ))
-                    .child(self.render_sidebar_rail_sidebar_toggle(&appearance, cx)),
+                    .when(toggle_here, |top| {
+                        top.child(self.render_sidebar_rail_sidebar_toggle(&appearance, cx))
+                    }),
             ))
             .child(
                 v_flex()
@@ -1110,13 +1161,22 @@ impl GhostexGpuiApp {
                         app.sidebar_rail.theme_editor_anchor.set(bounds.get());
                     }
                     if let Some(item) = rail_item(&key) {
-                        app.run_sidebar_rail_item(item.key, press_position(event), window, cx);
+                        let (key, press) = (item.key, press_position(event));
+                        app.in_rail_work_window(key, window, cx, move |app, window, cx| {
+                            app.run_sidebar_rail_item(key, press, window, cx)
+                        });
                     } else if let Some(id) = ghostex_gx_core::sidebar_rail::rail_link_pin_id(&key) {
-                        app.run_sidebar_rail_link(id, window, cx);
+                        let link = id.to_owned();
+                        app.in_rail_work_window("", window, cx, move |app, window, cx| {
+                            app.run_sidebar_rail_link(&link, window, cx)
+                        });
                     } else if let Some(id) =
                         ghostex_gx_core::sidebar_rail::rail_extension_pin_id(&key)
                     {
-                        app.run_sidebar_rail_extension(id, window, cx);
+                        let view = id.to_owned();
+                        app.in_rail_work_window("", window, cx, move |app, window, cx| {
+                            app.run_sidebar_rail_extension(&view, window, cx)
+                        });
                     }
                 })
             })

@@ -1,4 +1,7 @@
 {
+  "Keep the icon rail open": "Biarkan bilah ikon terbuka",
+  "Hide the icon rail": "Sembunyikan bilah ikon",
+  "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.": "Kolom ikon di tepi kiri jendela. Nonaktif: kolom ini tersembunyi, dan menyentuh tepi kiri menggesernya masuk di samping bilah sisi sampai penunjuk pergi. Juga lewat pin di bagian atas bilah sisi.",
   "Send right away with a shortcut": "Kirim langsung dengan pintasan",
   "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Jika aktif, Cmd+Enter (Ctrl+Shift+Enter di Windows dan Linux) di kotak chat langsung mengirim pesan Anda, tanpa menunggu waktu batal kirim. Pesan yang masih menunggu dikirim lebih dulu. Enter tetap menunggu. Nonaktif secara bawaan, dan tampil selama waktu batal kirim aktif dan pengiriman memakai Enter.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex tidak dapat membuka jendelanya karena kartu grafis belum siap.\n\nTutup program lain yang memakai banyak memori grafis, atau mulai ulang komputer, lalu buka Ghostex lagi. Chat Anda tetap berjalan.",

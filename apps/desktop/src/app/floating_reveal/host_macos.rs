@@ -40,6 +40,8 @@ unsafe extern "C" {
         radii: *const f64,
         lights_tab: *const f64,
         closed_width: f64,
+        opens_from_left: bool,
+        hold: bool,
     ) -> bool;
     fn GhostexGpuiNativeSidebarRevealSetDismissed(popup: *mut c_void, dismissed: bool);
     fn GhostexGpuiRevealPointerX(root: *mut c_void, x: *mut f64) -> bool;
@@ -124,6 +126,13 @@ impl GhostexGpuiApp {
         // of the window and on no card.
         let radii = if self.floating_panel_joins_rail(content) {
             [0.0; 4]
+        } else if content.rail {
+            // The window's own left side.
+            let corner = match self.main_window_fullscreen {
+                true => 0.0,
+                false => crate::app::element::MACOS_WINDOW_CORNER_RADIUS,
+            };
+            [corner, 0.0, 0.0, corner]
         } else {
             floating_panel_corner_radii(
                 self.floating_reveal_full_height(content),
@@ -185,9 +194,15 @@ impl GhostexGpuiApp {
         keep_under_pointer: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.floating_reveal.panel.is_some() {
+            self.cover_docked_sidebar_once_out(cx);
+        }
+        let held_by_card = self.floating_rail_out() && self.sidebar_rail_card_open();
         if let Some(panel) = self.floating_reveal.panel.as_ref() {
             let controls = self.native_window_controls(panel.content);
             let closed_width = self.floating_reveal_closed_width();
+            let opens_from_left = self.floating_reveal_opens_from_left();
+            let hold = self.floating_reveal_held_by_rail();
             unsafe {
                 GhostexGpuiNativeSidebarRevealSetDismissed(
                     panel.native_view,
@@ -212,11 +227,16 @@ impl GhostexGpuiApp {
                     controls.radii.as_ptr(),
                     controls.lights_tab.as_ptr(),
                     crate::app::app_zoom::system_points(closed_width),
+                    opens_from_left,
+                    hold || held_by_card,
                 )
             };
             if !visible {
                 self.close_floating_reveal(cx);
             } else if unsafe { GhostexGpuiNativeSidebarRevealLeaving(panel.native_view) } {
+                if std::mem::take(&mut self.floating_reveal.docked_covered) {
+                    cx.notify();
+                }
                 self.dismiss_floating_reveal_chat_windows(cx);
             }
             return;
@@ -229,7 +249,7 @@ impl GhostexGpuiApp {
                 crate::app::app_zoom::system_points(width),
                 crate::app::app_zoom::system_points(self.floating_reveal_top(content)),
                 crate::app::app_zoom::system_points(self.floating_reveal_left_inset()),
-                self.floating_reveal.edge_hovered,
+                self.floating_reveal.edge_hovered && self.floating_reveal_edge_rested(),
                 requested,
                 keep_under_pointer,
             )
@@ -282,6 +302,8 @@ impl GhostexGpuiApp {
                 controls.radii.as_ptr(),
                 controls.lights_tab.as_ptr(),
                 crate::app::app_zoom::system_points(self.floating_reveal_closed_width()),
+                self.floating_reveal_opens_from_left(),
+                false,
             )
         };
         if !visible {
@@ -292,6 +314,31 @@ impl GhostexGpuiApp {
         // GPUI has to be told about that size the same way it is told about every other one.
         self.schedule_floating_reveal_bounds_refresh(cx);
         true
+    }
+
+    /// A floating rail stays for its own menus and opened icons.
+    fn floating_reveal_held_by_rail(&self) -> bool {
+        self.floating_rail_out() && self.sidebar_rail_holds_reveal()
+    }
+
+    /// The slide runs in AppKit, so the panel counts as out once its time is over.
+    fn cover_docked_sidebar_once_out(&mut self, cx: &mut gpui::Context<Self>) {
+        let now = std::time::Instant::now();
+        let since = *self.floating_reveal.out_since.get_or_insert(now);
+        // The spring takes about twice the slide's name to come to rest.
+        let slide = floating_reveal_slide_duration(cx.reduce_motion()) * 2;
+        let leaving = self
+            .floating_reveal
+            .panel
+            .as_ref()
+            .is_some_and(|panel| unsafe {
+                GhostexGpuiNativeSidebarRevealLeaving(panel.native_view)
+            });
+        if leaving {
+            self.floating_reveal.out_since = Some(now);
+        } else if now.duration_since(since) >= slide {
+            self.cover_docked_sidebar(cx);
+        }
     }
 
     /// The pointer over this window, or `None` off it. Read from AppKit: GPUI hears nothing of a
@@ -319,6 +366,8 @@ impl GhostexGpuiApp {
                 std::ptr::null(),
                 std::ptr::null(),
                 0.0,
+                false,
+                false,
             );
         }
     }

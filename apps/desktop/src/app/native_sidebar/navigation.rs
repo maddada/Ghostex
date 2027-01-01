@@ -72,6 +72,10 @@ impl GhostexGpuiApp {
         };
         #[cfg(ghostex_web)]
         let corner_leading_x = crate::app::helpers::sidebar_toggle_leading_x(reserved);
+        // With the rail hidden Toggle sidebar starts the row, as far in as the rows under it.
+        if !reserved && !crate::app::sidebar_rail::sidebar_rail_kept_open() {
+            return SIDEBAR_SIDE_INSET * scale;
+        }
         (corner_leading_x - self.sidebar_rail_width()).max(5.0 * scale)
     }
 
@@ -84,7 +88,8 @@ impl GhostexGpuiApp {
             return false;
         };
         let scale = SidebarAppearance::scale_of(&snapshot.hud);
-        let others = 1
+        let others = 2
+            + usize::from(!crate::app::sidebar_rail::sidebar_rail_kept_open())
             + usize::from(self.titlebar_notification_bell_visible())
             + ghostex_gx_core::extension_panel::extension_mode_buttons_at_most(
                 self.native_extension_sidebar_view().modes.len(),
@@ -253,6 +258,9 @@ fn floating_row_trailing_padding(scale: f32) -> f32 {
 /// icon measured at 2x at 90%, 100% and 110%, within a device pixel).
 const FLOATING_ROW_ICON_INSET: f32 = (SIDEBAR_TOP_ROW_BUTTON_WIDTH - 15.0) / 2.0 + 1.85;
 
+/// The top row, whose pin shows while the pointer is on it.
+pub(super) const TOP_ROW_GROUP: &str = "native-sidebar-top-row";
+
 impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-09-19 DECISION:
     /// User: the Search row and the Commands row are each one pixel taller.
@@ -372,6 +380,10 @@ impl GhostexGpuiApp {
         // starts where the header's and the floating sidebar's do (`mac_lights_tab_button_x`), so
         // its buttons keep the same room from the lights and stay put as the sidebar hides or
         // floats.
+        // The rail's pin is always the row's, and Toggle sidebar while the rail is hidden
+        // (sidebar_rail/pinned_open.rs).
+        let rail_pin = !cfg!(ghostex_web) && self.native_sidebar.focus_stops.recording();
+        let rail_hidden = rail_pin && !crate::app::sidebar_rail::sidebar_rail_kept_open();
         let corner_toggle_x = owns_window_corner.then(|| self.docked_top_row_leading(scale));
         // The floating sidebar's top row while the panel carries the traffic lights at its start
         // (`floating_sidebar_lights_row`). It holds the lights' centre line
@@ -466,9 +478,13 @@ impl GhostexGpuiApp {
             } else {
                 self.native_sidebar_side_insets(scale).right
             };
-            let room = width - leading - back_forward_width;
-            // The menu and the bell. Collapse All gives way before the extensions' buttons do.
-            let others = 1 + usize::from(bell_visible);
+            let toggle_width = match rail_hidden {
+                true => (SIDEBAR_TOP_ROW_BUTTON_WIDTH + TOP_ROW_TIGHT_GAP) * scale,
+                false => 0.0,
+            };
+            let room = width - leading - toggle_width - back_forward_width;
+            // The menu, the rail's pin and the bell. Collapse All gives way before the extensions' buttons do.
+            let others = 1 + usize::from(rail_pin) + usize::from(bell_visible);
             let extension_modes = ExtensionModeRow::new(
                 extension_modes,
                 top_row_holds(room, scale).saturating_sub(others),
@@ -499,8 +515,14 @@ impl GhostexGpuiApp {
             */
             .when(!toggle_here, |row| row.justify_end())
             .when_some(corner_toggle_x, |row, toggle_x| {
-                window_drag_region(row.pl(px(toggle_x)))
+                let row = row.pl(px(toggle_x));
+                // The floating panel is a window of its own, which its rows do not move.
+                match super::render::drawn_in_reveal() {
+                    true => row,
+                    false => window_drag_region(row),
+                }
             })
+            .group(TOP_ROW_GROUP)
             .when_some(floating_toggle_x, |row, toggle_x| row.pl(px(toggle_x)))
             .overflow_hidden()
             /*
@@ -519,10 +541,16 @@ impl GhostexGpuiApp {
             notification bell there, so this row draws its icon in the sidebar's icon grey rather
             than the header's bright one (since 2026-10-29 that grey is the header's own icon colour, see `SidebarAppearance::chrome_icon`).
             */
+            .when(rail_hidden, |row| {
+                row.child(self.render_native_sidebar_toggle(appearance, cx))
+            })
             .children(back_forward)
             // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
             // right of it keep their even slots.
             .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))
+            .when(rail_pin, |row| {
+                row.child(self.render_native_sidebar_rail_pin(appearance, cx))
+            })
             .children(self.render_native_sidebar_extension_mode_row(
                 &extension_modes,
                 appearance,

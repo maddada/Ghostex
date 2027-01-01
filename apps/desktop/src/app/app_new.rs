@@ -181,6 +181,7 @@ impl GhostexGpuiApp {
             };
 
         let main_window_bounds = window.bounds();
+        let main_window_edge = 0.0;
         let main_window_display_id = window.display(cx).map(|display| display.id());
         let app = cx.new(move |cx| {
             let mut this = Self {
@@ -550,6 +551,7 @@ impl GhostexGpuiApp {
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 cef_component_install_generation: 0,
                 main_window_bounds,
+                main_window_edge,
                 main_window_display_id,
                 app_toast_view: None,
                 sidebar_toast_view: None,

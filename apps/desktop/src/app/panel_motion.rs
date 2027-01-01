@@ -31,6 +31,8 @@ pub(crate) fn view_panel_would_slide_open() -> bool {
 /// header band read the same frame.
 #[derive(Debug, Default)]
 pub(crate) struct PanelMotions {
+    /// The icon rail, which slides away when its pin is taken out (sidebar_rail/pinned_open.rs).
+    pub(crate) rail: PanelMotion,
     pub(crate) sidebar: PanelMotion,
     pub(crate) view_panel: PanelMotion,
     /// The Agents Panel (the sessions column beside an open view), folded away by the Agents Panel
@@ -81,6 +83,7 @@ impl PanelMotions {
     /// The next frame shows every panel where it belongs, without a slide: the window switched
     /// between Gx Air and Gx Max.
     pub(crate) fn settle(&mut self) {
+        self.rail.reset();
         self.sidebar.reset();
         self.view_panel.reset();
         self.agents_column.reset();
@@ -95,7 +98,16 @@ impl GhostexGpuiApp {
     pub(crate) fn sample_panel_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.panel_motion.next_time(window.refresh_interval(cx));
         let reduce_motion = cx.reduce_motion();
+        let rail_width = self.sidebar_rail_width_at_rest();
         let motion = &mut self.panel_motion;
+        motion.rail.catch_up(now);
+        motion.rail.sample(
+            rail_width > 0.0,
+            crate::app::sidebar_rail::RAIL_WIDTH,
+            0.0,
+            reduce_motion,
+            now,
+        );
         motion.sidebar.catch_up(now);
         motion.view_panel.catch_up(now);
         motion.agents_column.catch_up(now);
@@ -155,12 +167,14 @@ impl GhostexGpuiApp {
                 .sample(open, extent, closed, reduce_motion, now);
         }
 
-        let animating = self.panel_motion.sidebar.frame().animating
+        let animating = self.panel_motion.rail.frame().animating
+            || self.panel_motion.sidebar.frame().animating
             || self.panel_motion.view_panel.frame().animating
             || self.panel_motion.agents_column.frame().animating
             || self.panel_motion.command_pane.frame().animating;
         let sidebar = self.panel_motion.sidebar.frame();
-        let others = self.panel_motion.view_panel.frame().animating
+        let others = self.panel_motion.rail.frame().animating
+            || self.panel_motion.view_panel.frame().animating
             || self.panel_motion.agents_column.frame().animating
             || self.panel_motion.command_pane.frame().animating;
         let slide = (sidebar.animating && !others).then_some(SidebarSlide {
@@ -187,7 +201,8 @@ impl GhostexGpuiApp {
         // The gap between the sidebar and the card comes and goes with the sidebar. Without it a chat
         // was laid out a few points too wide, and its text could wrap anew as the sidebar stopped.
         let gutter = self.work_area_gutter_at_rest() - self.work_area_gutter_now();
-        let to_come = -(motion.sidebar.frame().remaining
+        let to_come = -(motion.rail.frame().remaining
+            + motion.sidebar.frame().remaining
             + gutter
             + motion.view_panel.frame().remaining
             + if docked_right { command } else { 0.0 });
@@ -285,7 +300,7 @@ impl GhostexGpuiApp {
         let workspace_width = crate::app::model::command_pane_workspace_width(
             window,
             self.sidebar_extent_at_rest(),
-            self.sidebar_rail_width(),
+            self.sidebar_rail_width_at_rest(),
         );
         crate::app::model::command_pane_workspace_layout_plan(
             self.command_pane.mode,

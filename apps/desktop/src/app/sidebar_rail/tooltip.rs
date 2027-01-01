@@ -132,7 +132,8 @@ mod desktop {
             bounds: Bounds<Pixels>,
         ) -> Option<(AnyWindowHandle, Bounds<Pixels>)> {
             let panel = self.floating_reveal.panel.as_ref()?;
-            if !self.sidebar_layout_collapsed() {
+            // A rail in the panel shows its tooltips there itself.
+            if !self.sidebar_layout_collapsed() || panel.content.rail {
                 return None;
             }
             let origin =
@@ -222,6 +223,10 @@ mod desktop {
         /// The floating panel came out: the tooltip of the button under the pointer moves into it,
         /// once the panel has slid open and is wide enough to hold it.
         pub(crate) fn sidebar_rail_tooltip_panel_opened(&mut self, cx: &mut Context<Self>) {
+            if self.floating_rail_out() {
+                self.sidebar_rail.tooltip = RailTooltipState::default();
+                return;
+            }
             let open = Instant::now()
                 + crate::app::floating_reveal::model::floating_reveal_slide_duration(
                     cx.reduce_motion(),

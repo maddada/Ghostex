@@ -1,4 +1,7 @@
 {
+  "Keep the icon rail open": "Оставлять панель значков открытой",
+  "Hide the icon rail": "Скрыть панель значков",
+  "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.": "Столбец значков у левого края окна. Выключено: он скрыт и выезжает рядом с боковой панелью, когда вы касаетесь левого края, пока указатель не уйдёт. То же делает булавка вверху боковой панели.",
   "Send right away with a shortcut": "Отправлять сразу сочетанием клавиш",
   "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Если включено, Cmd+Enter (Ctrl+Shift+Enter в Windows и Linux) в поле чата отправляет сообщение сразу, не дожидаясь времени на отмену отправки. Сообщения, которые ещё ждут, уходят первыми. Enter по-прежнему ждёт. По умолчанию выключено; видно, пока отмена отправки включена, а отправка — по Enter.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex не смог открыть окно: видеокарта не готова.\n\nЗакройте другие программы, которым нужно много видеопамяти, или перезагрузите компьютер, а затем снова откройте Ghostex. Ваши чаты продолжают работать.",

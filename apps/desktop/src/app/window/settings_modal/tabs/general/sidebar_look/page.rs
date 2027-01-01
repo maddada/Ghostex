@@ -640,6 +640,18 @@ fn layout_rows(
             ),
         ));
     }
+    #[cfg(not(ghostex_web))]
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "sidebarRailKeepOpen",
+        "Keep the icon rail open",
+        "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.",
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarRailKeepOpen", row));
+    }
     // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
     // sidebar_view/merged.rs).

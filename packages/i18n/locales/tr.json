@@ -1,4 +1,7 @@
 {
+  "Keep the icon rail open": "Simge çubuğunu açık tut",
+  "Hide the icon rail": "Simge çubuğunu gizle",
+  "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.": "Pencerenin sol kenarındaki simge sütunu. Kapalıyken gizlenir; sol kenara dokununca, işaretçi ayrılana kadar kenar çubuğunun yanına kayar. Kenar çubuğunun üstündeki raptiyeyle de değişir.",
   "Send right away with a shortcut": "Kısayolla hemen gönder",
   "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Açıkken, sohbet kutusunda Cmd+Enter (Windows ve Linux'ta Ctrl+Shift+Enter) mesajınızı gönderimi geri alma süresini beklemeden hemen gönderir. Hâlâ bekleyen mesajlar önce gider. Enter yine bekler. Varsayılan olarak kapalıdır; gönderimi geri alma açıkken ve gönderme tuşu Enter iken görünür.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Grafik kartı hazır olmadığı için Ghostex penceresini açamadı.\n\nÇok grafik belleği kullanan diğer programları kapatın veya bilgisayarı yeniden başlatın, sonra Ghostex'i yeniden açın. Sohbetleriniz çalışmaya devam eder.",
