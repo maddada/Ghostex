@@ -255,6 +255,7 @@ pub(crate) async fn chat_of(
         true,
         false,
         false,
+        false,
     ))
     .await;
     if !routed.response.status().is_success() {

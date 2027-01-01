@@ -2281,10 +2281,11 @@ impl NativeChatView {
     }
 
     fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
-        if self.pictured {
+        if self.pictured && !cfg!(target_os = "macos") {
             return self.notify_if_shown(cx);
         }
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
         self.last_notified = Some(web_time::Instant::now());
@@ -2303,13 +2304,14 @@ impl NativeChatView {
     /// Elapsed time since a draw cannot tell whether a pane is hidden: an idle visible chat stopped painting model results after one second until a hover redrew it. Use the pane's existing visibility state. Claude's first-run cards on a new Windows install stayed blank the same way.
     fn notify_if_shown(&mut self, cx: &mut Context<Self>) {
         const NOTIFY_MIN_INTERVAL: Duration = Duration::from_millis(50);
-        /// Each one lays the whole chat out again for its picture.
+        /// Each one lays the whole chat out again for its picture. On the Mac the picture itself
+        /// sees to it that this is not too often (`FRESH_SMALL` in islands/picture.rs).
         const PICTURED_MIN_INTERVAL: Duration = Duration::from_millis(250);
         let hidden = self.pane_hidden && !self.pictured;
         if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
-        let min_interval = if self.pictured {
+        let min_interval = if self.pictured && !cfg!(target_os = "macos") {
             PICTURED_MIN_INTERVAL
         } else {
             NOTIFY_MIN_INTERVAL
