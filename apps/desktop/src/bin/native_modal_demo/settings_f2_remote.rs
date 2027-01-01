@@ -284,7 +284,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
             "tailscale": {
                 "account": "madda@github",
                 "installed": true,
-                "ip": "100.77.81.4",
+                "ip": "100.64.0.10",
                 "magicDnsName": "laptop.tail1a2b.ts.net",
                 "running": true,
                 "sshEnabled": false,
@@ -391,8 +391,8 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         settings.insert(
             "remoteMachines".into(),
             json!([
-                { "id": "story-windows", "name": "Windows", "sshHost": "100.105.82.19", "sshPasswordSaved": true, "sshUser": "madda" },
-                { "id": "story-macbook", "name": "Macbook", "shortName": "MC", "sshHost": "100.77.81.4", "sshPasswordSaved": true, "sshUser": "madda" },
+                { "id": "story-windows", "name": "Windows", "sshHost": "100.64.0.11", "sshPasswordSaved": true, "sshUser": "madda" },
+                { "id": "story-macbook", "name": "Macbook", "shortName": "MC", "sshHost": "100.64.0.10", "sshPasswordSaved": true, "sshUser": "madda" },
                 { "id": "story-repro", "name": "SSH repro test 2", "shortName": "R2", "sshHost": "localhost", "sshUser": "madda" },
                 { "id": "story-kubuntu", "name": "Kubuntu VM", "sshHost": "172.22.23.53", "sshUser": "madda", "disabled": true }
             ]),
@@ -412,7 +412,7 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         settings.insert(
             "remoteMachines".into(),
             json!([
-                { "id": "story-remote", "name": "Remote", "sshHost": "100.105.82.19", "sshPasswordSaved": true, "sshUser": "madda" },
+                { "id": "story-remote", "name": "Remote", "sshHost": "100.64.0.11", "sshPasswordSaved": true, "sshUser": "madda" },
                 { "id": "story-studio", "name": "Studio", "sshHost": "studio.local", "sshPasswordSaved": true, "sshUser": "madda" }
             ]),
         );
@@ -579,7 +579,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                     "v": 1,
                     "name": computer,
                     "host": "laptop.tail1a2b.ts.net",
-                    "ip": "100.77.81.4",
+                    "ip": "100.64.0.10",
                     "port": 22,
                     "user": user,
                 });
