@@ -850,6 +850,21 @@ fn question(does: &str) -> String {
     }
 }
 
+/// A command that takes a quoted text as text and hands it to no shell (a commit's message).
+fn only_reads_its_text(command: &Command) -> bool {
+    let Some((name, after)) = run(command) else {
+        return true;
+    };
+    let sub = after.first().map_or("", |word| word.text.as_str());
+    match name.as_str() {
+        "git" if sub == "push" => !has_option(after, &[], &["exec", "receive-pack"]),
+        "git" => matches!(sub, "add" | "commit" | "tag" | "status"),
+        "gh" => matches!(sub, "pr" | "issue" | "release"),
+        "cd" | "ls" | "mkdir" | "echo" | "printf" => true,
+        name => DELETES.contains(&name),
+    }
+}
+
 /// The request in plain words; `None` when there is nothing to say beyond the command.
 pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
     let note = short(request.note.unwrap_or_default(), LONGEST_NOTE);
@@ -858,9 +873,6 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
         project: project_name(request.project_path),
         ..PlainStep::default()
     };
-    if !request.never && request.limits.is_empty() {
-        return (!step.note.is_empty()).then_some(step);
-    }
     let tool = request.tool.to_ascii_lowercase();
     let files = changes_files(&tool);
     let reading = if files || super::connector::is_connector_or_mcp(&tool) {
@@ -872,6 +884,31 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
         .filter(|command| !command.quoted)
         .collect();
     let mut parts = Vec::new();
+    // `rm -rf "$DIR"` crosses no limit for certain, and a person should look at it all the same.
+    if request.unread && !request.limits.contains(&Limit::DeleteOutside) {
+        let part = deletes(request, &commands);
+        let deletes = commands.iter().any(|command| {
+            run(command).is_some_and(|(name, after)| {
+                DELETES.contains(&name.as_str())
+                    || (matches!(name.as_str(), "find" | "xargs")
+                        && after.iter().any(|word| {
+                            word.text == "-delete" || DELETES.contains(&named_program(word))
+                        }))
+            })
+        });
+        if deletes && !part.named {
+            parts.push((
+                None,
+                Part {
+                    does: "delete something Ghostex can't name".to_string(),
+                    ..part
+                },
+            ));
+        }
+    }
+    if !request.never && request.limits.is_empty() && parts.is_empty() {
+        return (!step.note.is_empty()).then_some(step);
+    }
     if request.never {
         parts.push((None, persons(request, &commands)));
     }
@@ -900,9 +937,12 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
         parts.extend(found.into_iter().map(|part| (Some(*limit), part)));
     }
     // Text that something may hand to a shell (`echo 'rm …' | sh`) can do more than the words say.
-    let hidden = (reading.commands.iter().filter(|command| command.quoted))
-        .filter_map(run)
-        .any(|(name, _)| DELETES.contains(&name.as_str()) || matches!(name.as_str(), "git" | "gh"));
+    let hidden = !commands.iter().all(|command| only_reads_its_text(command))
+        && (reading.commands.iter().filter(|command| command.quoted))
+            .filter_map(run)
+            .any(|(name, _)| {
+                DELETES.contains(&name.as_str()) || matches!(name.as_str(), "git" | "gh")
+            });
     let named = !request.unread && !hidden && parts.iter().all(|(_, part)| part.named);
     let mut does: Vec<String> = Vec::new();
     let mut targets = Vec::new();
@@ -967,15 +1007,21 @@ pub(crate) fn plain_prompt(
             Some(project.get("path")?.as_str()?.to_string())
         });
     let asked = super::asked(&tool.to_ascii_lowercase(), text, folder.as_deref(), false);
+    // What is hard to undo on GitHub too, whichever of it Autopilot is set to hold.
+    let mut limits: Vec<Limit> = (asked.limits)
+        .held_by(Some(crate::autopilot::GhCommands::HoldRisky))
+        .all_refused(&Default::default())
+        .collect();
+    if asked.writes_outside && !limits.contains(&Limit::WriteOutside) {
+        limits.push(Limit::WriteOutside);
+    }
     plain_step(&Request {
         tool,
         text,
         project_path: folder.as_deref(),
         note: note.as_deref(),
         never: asked.never,
-        limits: (asked.limits.held_by(None))
-            .all_refused(&Default::default())
-            .collect(),
+        limits,
         // A command gxserver shortened for the card is not all of what runs.
         unread: asked.unread || summary_omitted_chars.is_some_and(|count| count > 0),
         held: false,
@@ -1086,6 +1132,11 @@ mod tests {
     fn a_second_one_is_never_left_out() {
         let merges = held("bash", "gh pr merge 41 && gh pr merge 42");
         assert_eq!(merges.targets, ["#41", "#42"]);
+        let message = held(
+            "bash",
+            "git commit -m 'rm the old ones, git push later' && git push origin main",
+        );
+        assert!(message.named);
         let pushes = held(
             "bash",
             "git push origin main && git push backup --force old",
