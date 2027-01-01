@@ -223,6 +223,12 @@ impl GhostexGpuiApp {
             .is_some_and(IslandTerminal::is_zmx_client)
     }
 
+    /// Its session runs in this computer's own zmx (wmx on Windows).
+    pub(crate) fn island_terminal_is_on_local_zmx(&self, shell: TerminalSessionId) -> bool {
+        self.island_terminal(shell)
+            .is_some_and(|terminal| !terminal.remote && terminal.zmx_name.is_some())
+    }
+
     pub(crate) fn remember_island_terminal_recipe(
         &mut self,
         shell: TerminalSessionId,
@@ -881,8 +887,9 @@ impl GhostexGpuiApp {
         if terminal.shown || !terminal.is_zmx_client() || terminal.recipe.is_none() {
             return None;
         }
-        // Then every terminal stays attached, to hear its bell.
-        if self.terminal_bell_notifications_enabled() {
+        // Then every terminal stays attached, to hear its bell. On Windows they always do: coming
+        // back would take a PowerShell start (`agents_terminal_viewer_may_wait`).
+        if cfg!(windows) || self.terminal_bell_notifications_enabled() {
             return None;
         }
         let keep = self.project_switch_keep_alive().unwrap_or_default();

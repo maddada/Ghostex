@@ -503,7 +503,12 @@ impl GhostexGpuiApp {
             if stage.update(cx, |stage, cx| stage.unblur(cx)) {
                 self.islands_reconcile(cx);
             }
-            return self.wake_focused_island_terminal(cx);
+            if !self.wake_focused_island_terminal(cx) {
+                return false;
+            }
+            // It may be the first letter of a command, which would be another one without it.
+            self.waking_terminal_keeps_key(event, window, cx);
+            return true;
         }
         false
     }

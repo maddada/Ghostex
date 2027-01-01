@@ -14,7 +14,6 @@ use super::chats::{content_id, shell_id};
 use crate::app::core::*;
 use crate::app::model::TerminalSessionId;
 use crate::app::model::focus_and_keyboard::*;
-use crate::shared_settings;
 use crate::terminal_element::{TerminalView, may_be_typed_later};
 
 /// Later nobody expects an Enter from back then any more.
@@ -145,8 +144,6 @@ impl GhostexGpuiApp {
 
     /// Types what waited for the terminal, which is attached now, in the order it came.
     pub(super) fn type_what_came_early(&mut self, id: ContentId, cx: &mut Context<Self>) {
-        let asks_first = shared_settings::shared_sidebar_settings_snapshot()
-            .terminal_clipboard_paste_protection();
         loop {
             let Some(terminal) = self.islands.terminals.get_mut(&id) else {
                 return;
@@ -173,16 +170,24 @@ impl GhostexGpuiApp {
                 Some(Input::Paste {
                     text: Some(text), ..
                 }) => {
-                    let asks = asks_first
-                        && view.update(cx, |view, _| view.paste_requires_confirmation(&text));
-                    if !asks {
-                        view.update(cx, |view, cx| view.paste_text(&text, cx));
-                    } else if self.ask_before_terminal_paste(text, view, cx) {
-                        if let Some(terminal) = self.islands.terminals.get_mut(&id) {
+                    // Also with paste protection off: the program has not said yet that it takes a
+                    // paste as a whole, so each line break would be an Enter.
+                    let asks = view.update(cx, |view, _| view.paste_requires_confirmation(&text));
+                    let goes_on = if asks {
+                        let asked = self.ask_before_terminal_paste(text, view, cx);
+                        if asked && let Some(terminal) = self.islands.terminals.get_mut(&id) {
                             terminal.typed_early.asks = true;
                         }
+                        asked
                     } else {
-                        self.lose_what_came_early(id, cx);
+                        text.is_empty() || view.update(cx, |view, cx| view.paste_text(&text, cx))
+                    };
+                    if !goes_on {
+                        if let Some(terminal) = self.islands.terminals.get_mut(&id) {
+                            terminal.typed_early.clear();
+                        }
+                        self.say_typing_was_lost(id, cx);
+                        return;
                     }
                 }
                 Some(Input::Paste { text: None, .. }) | None => return,
@@ -221,6 +226,10 @@ impl GhostexGpuiApp {
         if !terminal.is_some_and(|terminal| terminal.typed_early.clear()) {
             return;
         }
+        self.say_typing_was_lost(id, cx);
+    }
+
+    fn say_typing_was_lost(&mut self, id: ContentId, cx: &mut Context<Self>) {
         let title = self
             .island_title_for_shell_session(shell_id(id))
             .unwrap_or_else(|| "The terminal".to_string());
