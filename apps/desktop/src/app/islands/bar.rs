@@ -19,6 +19,7 @@ use super::middle_click::BarButton;
 use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
+use super::terminal_computer::TabComputer;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -73,6 +74,7 @@ pub(super) fn menu_trigger(id: TileId) -> String {
 enum Icon {
     Drawn(&'static str, Hsla),
     Site(Favicon),
+    Computer(TabComputer),
 }
 
 /// A tab's title, icon, dot and speaker.
@@ -101,6 +103,9 @@ fn icon(face: &Face) -> Option<Icon> {
     if let Some(page) = &face.page {
         return Some(Icon::Site(page.favicon.clone()));
     }
+    if let Some(computer) = &face.computer {
+        return Some(Icon::Computer(computer.clone()));
+    }
     if let Some(path) = face.view_icon {
         return Some(Icon::Drawn(path, titlebar_icon_color()));
     }
@@ -118,6 +123,7 @@ fn icon(face: &Face) -> Option<Icon> {
 pub(super) fn face_icon(face: &Face, size: f32) -> Option<AnyElement> {
     let icon = match icon(face)? {
         Icon::Drawn(path, color) => titlebar_svg_icon(path, size, color).into_any_element(),
+        Icon::Computer(computer) => computer.icon(size, size / ICON),
         Icon::Site(Favicon { image, fetch }) => {
             browser_favicon_element(size, image.as_ref(), fetch.as_ref())
         }

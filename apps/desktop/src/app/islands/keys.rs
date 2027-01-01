@@ -243,7 +243,8 @@ impl GhostexGpuiApp {
     /// A new terminal opens beside the focused island, in its lane (`gx_store_flow_chat_made`), so a
     /// split is the same thing.
     pub(super) fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
-        self.gx_store_create_terminal(None, cx).detach();
+        let group = self.new_terminal_group(cx);
+        self.gx_store_create_terminal(group.as_deref(), cx).detach();
     }
 
     /// The key of Classic's Commands pane: the terminal of this strip that was used last, or a new
