@@ -69,12 +69,17 @@ pub(crate) fn suggestion_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
 
 /// A ping's place among the others, in a project and in Urgent over all of them: the newest first
 /// (CDXC:Inbox 2027-01-01 in gx-chat-core `extras/work_cards/dock.rs`). Secret requests still lead
-/// (CDXC:Secrets 2026-12-25 there in `extras/secret_requests.rs`), then what gxserver itself is asked
-/// for, the newest first in both. An approval that names no time waits now, so it is the newest.
+/// (CDXC:Secrets 2026-12-25 there in `extras/secret_requests.rs`), then the other notices:
+/// what gxserver itself is asked for, and a chat's or thread's approval, sign-in or usage limit
+/// (CDXC:Inbox 2026-12-26 there in `extras/notice_rows.rs`), the newest first in both. An
+/// approval that names no time waits now, so it is the newest.
 pub fn ping_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
     let rank = if row["kind"] == "secret" {
         0
-    } else if row["approvalRequest"].is_object() {
+    } else if row["approvalRequest"].is_object()
+        || row["kind"] == "approval"
+        || row["kind"] == "wait"
+    {
         1
     } else {
         2
@@ -433,6 +438,7 @@ mod tests {
                     { "id": "secret-old", "kind": "secret", "urgent": true, "at": 10 },
                     { "id": "a-new", "urgent": true, "at": 50 },
                     { "id": "a-old", "urgent": true, "at": 20 },
+                    { "id": "approval-old", "kind": "approval", "urgent": true, "at": 12 },
                 ] },
                 { "projectId": "b", "name": "b", "pings": [
                     { "id": "secret-new", "kind": "secret", "urgent": true, "at": 15 },
@@ -452,6 +458,7 @@ mod tests {
                 "secret-new",
                 "secret-old",
                 "b-now",
+                "approval-old",
                 "b-newest",
                 "a-new",
                 "b-middle",

@@ -460,7 +460,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         {
             continue;
         }
-        let at = at_ms(text(item, "at")).unwrap_or(0);
+        let at = at_ms(text(item, "at")).unwrap_or(now_ms);
         needs.push((at, work_row(item, &turns, now_ms, None)));
     }
     // What was dismissed here waits in Recent with Mark as unread, as every dismissed ping does.
