@@ -452,6 +452,16 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
   return lab.wifi(phone, true);
 }
 
+/** The same steps with the computer on a line this slow, from the start of the app on. */
+const onSlowLine = (one: Case, oneWay: number, roundTrip: string): Case => ({
+  ...one,
+  title: `${one.title}; ${roundTrip} round trip`,
+  run(lab, phone, sent) {
+    lab.network.cable('home', { delay: oneWay, mbit: 100 });
+    return one.run(lab, phone, sent);
+  },
+});
+
 /** The phone is paired through Easy Connect alone, by scanning the computer's code; from the Approve on. */
 const afterPairing = (what: string, { oneWay, tap }: { oneWay?: number; tap?: true } = {}): Case => ({
   title: `The first 25 s after a pairing through Easy Connect only was approved, ${what}`,
@@ -706,6 +716,8 @@ const cases: Record<string, Case> = {
     lab.tailscaleSilent()
   ),
   '4a': away(10_000, true, 'tailscale'),
+  '4a3': onSlowLine(away(10_000, true, 'tailscale'), 140.5, '300 ms'),
+  '4a6': onSlowLine(away(10_000, true, 'tailscale'), 290.5, '600 ms'),
   '4b': away(10_000, false, 'tailscale'),
   '4h': {
     ...away(10_000, true, 'addressOnly'),
@@ -986,6 +998,8 @@ const cases: Record<string, Case> = {
     route: 'tailscale',
     run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS),
   },
+  '5r3': onSlowLine(followsAfter(1000), 140.5, '300 ms'),
+  '5r6': onSlowLine(followsAfter(1000), 290.5, '600 ms'),
   '5f600': followsAfter(600),
   '5f700': followsAfter(700),
   '5f800': followsAfter(800),
@@ -1028,6 +1042,9 @@ const cases: Record<string, Case> = {
   }),
   '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
     lab.network.cable('home', { delay: 140.5, mbit: 100 })
+  ),
+  '7s6': startWith('Cold start, 600 ms round trip, over Tailscale', 'tailscale', (lab) =>
+    lab.network.cable('home', { delay: 290.5, mbit: 100 })
   ),
   '7w': andStays(
     startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
