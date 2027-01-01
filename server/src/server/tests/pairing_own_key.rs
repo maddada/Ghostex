@@ -54,7 +54,7 @@ impl Phone {
 }
 
 impl Computer {
-    fn db(&self) -> rusqlite::Connection {
+    fn db(&self) -> crate::storage::GxserverDatabase {
         crate::storage::open_gxserver_database(&self.state.paths).unwrap()
     }
 
