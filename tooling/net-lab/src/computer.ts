@@ -274,6 +274,21 @@ export class Computer {
     }
   }
 
+  /** One more session, made now, with a long chat that no phone has anything of. */
+  async newChat(title: string): Promise<Session> {
+    const { projectId } = this.sessions[0]!;
+    const made = this.ghostex('create-agent', 'acp-lab', '--project-id', projectId, '--title', title, '--json');
+    const { sessionId } = made.session;
+    const size = () =>
+      Number(this.do(['sh', '-c', `cat ${STATE}/acp-mirror/*-${sessionId}.jsonl 2>/dev/null | wc -c`]).trim());
+    for (let before = -1, now = 0, tries = 0; now === 0 || now !== before; tries++) {
+      if (tries === 100) throw new Error(`net-lab: the new session ${sessionId} got no chat within 20 s`);
+      await Bun.sleep(200);
+      [before, now] = [now, size()];
+    }
+    return { projectId, sessionId, title };
+  }
+
   /** So many more sessions in the list, all asleep like the third one; the first `chats` of them have a chat of their own. */
   async addSleeping(count: number, chats = 0): Promise<void> {
     await this.stopServer();

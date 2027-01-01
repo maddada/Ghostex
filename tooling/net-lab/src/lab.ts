@@ -15,7 +15,10 @@ export type Setup = {
   programs: string;
   folder: string;
   turns: number;
-  /** What the chats say: `docs` is another piece of a manual in every answer, which packs as real chats do; otherwise one text over and over. */
+  /**
+   * What the chats say: `docs` is another piece of a manual in every answer, which packs as real chats do; `pages` the same,
+   * ten times as long; otherwise one text over and over.
+   */
   text: string;
   sessions: number;
   /** So many of them have a chat of their own. */
@@ -32,10 +35,16 @@ export type Route =
   | 'easyConnect'
   | 'easyConnectNew'
   | 'easyConnectOnly'
+  | 'threeComputers'
   | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
+/** What the phone knows beside the first computer. */
+const MORE: Partial<Record<Route, string[]>> = {
+  threeComputers: ['Van', 'Shop'],
+  fourComputers: ['Van', 'Shop', 'Mill'],
+};
 const MOBILE_ROUTE = ['default', 'via', '10.64.0.1', 'dev', 'cell0', 'metric', '600'];
 
 /** The phone's own port of the stand-in for Tailscale (src/network.sh). */
@@ -60,6 +69,8 @@ export class Lab {
 
   private tailscaleIsSlow = false;
   private stillUnderWayMs = 0;
+  /** The way of the phone that runs now. */
+  private route: Route = 'tailscale';
 
   constructor(private readonly setup: Setup) {
     this.network = new Network(setup.built, join(setup.folder, 'network'));
@@ -248,7 +259,7 @@ export class Lab {
   private async keptFor(route: Route): Promise<string> {
     const known = this.kept.get(route);
     if (known !== undefined) return known;
-    if (route === 'fourComputers' && this.second === undefined) {
+    if (MORE[route] !== undefined && this.second === undefined) {
       this.second = new Computer(this.network, join(this.setup.folder, 'computer2'), this.setup.programs, 'pc2');
       await this.second.start();
       this.second.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
@@ -271,7 +282,7 @@ export class Lab {
     }
     const phone = only ? await this.pairedOnly() : await this.phone(route, first);
     if (!only) phone.tell('start');
-    await this.useOnce(phone, route === 'fourComputers' ? ['Van', 'Shop', 'Mill'] : [], route !== 'easyConnectNew');
+    await this.useOnce(phone, MORE[route] ?? [], route !== 'easyConnectNew');
     const kept = join(this.setup.folder, `kept-${route}`);
     await phone.stop();
     cpSync(join(phone.folder, 'data'), kept, { recursive: true, filter: (path) => !path.endsWith('.sock') });
@@ -355,6 +366,7 @@ export class Lab {
   async phone(route: Route, data?: string): Promise<Phone> {
     data ??= await this.keptFor(route);
     this.restore();
+    this.route = route;
     const phone = new Phone(
       this.network,
       this.setup.built,
@@ -476,6 +488,12 @@ export class Lab {
     if (ports.length === 0) throw new Error('net-lab: the phone has no connection to silence.');
     this.silence('tcp', ports);
     return ports;
+  }
+
+  /** What the app is connected through goes silent, Tailscale or its tunnel over Easy Connect; whatever it opens anew works. */
+  connectionDies(): void {
+    if (this.route === 'easyConnectOnly') this.tunnelDies();
+    else this.killConnections();
   }
 
   /** Nothing comes or goes any more at these ports of the phone. */

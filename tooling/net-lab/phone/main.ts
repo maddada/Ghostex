@@ -67,6 +67,8 @@ function lookAtList(): void {
 }
 
 let open: { chat: Chat; host: any; marker: string | null } | null = null;
+/** The most rows the open chat had so far. */
+let most = 0;
 const sending = new Map<string, number>();
 /** Every message written in this run, and how it stands in the chat now: in the transcript, waiting, or "Not sent". */
 const rows = new Map<string, string>();
@@ -78,6 +80,7 @@ function lookAtChat(): void {
   // A message stands inside its row; the answer of a finished turn is that row's last line, under the folded work.
   const items = (state.items as any[]).flatMap((item) => (item.final ? [item, item.final] : [item.message ?? item]));
   if (items.length > 0) once('chat.painted', { by: 'core' });
+  if (items.length > most) say('chat.rows', { count: (most = items.length) });
   const title: string = state.document?.computerNotice?.title ?? '';
   if (title !== notice && title !== '') say('notice', { title });
   notice = title;
@@ -345,6 +348,7 @@ const commands: Record<string, (args: any) => unknown> = {
     const { host } = app.acquireRustChatHost({ machine, projectId: chat.projectId, sessionId: chat.sessionId });
     if (open?.host !== host) traceChatBox(host, (text) => say('returned', { text }));
     open = { chat, host, marker: marker ?? null };
+    most = 0;
     host.subscribe(lookAtChat);
     host.subscribe(lookAtQueue);
     lookAtChat();

@@ -45,6 +45,19 @@ g.WebSocket = class extends bun.WebSocket {
       ...(protocols !== undefined && { protocols }),
       headers: { origin: new bun.URL(url).origin.replace(/^ws/, 'http'), ...options?.headers },
     } as unknown as string[]);
+    // For whoever reads phone.log: when a socket was asked for and was there, its first three messages and every large one.
+    const { pathname, searchParams } = new bun.URL(url);
+    const name = `socket ${searchParams.get('stream') ?? pathname.split('/').at(-1)}`;
+    const asked = performance.now();
+    const after = () => `after ${Math.round(performance.now() - asked)} ms`;
+    let count = 0;
+    trace(`${name} opens${searchParams.has('listPosition') ? ', with the list it has' : ''}`);
+    this.addEventListener('open', () => trace(`${name} is open ${after()}`));
+    this.addEventListener('message', ({ data }) => {
+      const size = typeof data === 'string' ? data.length : data.byteLength;
+      if (++count <= 3 || size > 20_000) trace(`${name} message ${count} ${after()}: ${size} bytes`);
+    });
+    this.addEventListener('close', () => trace(`${name} ended ${after()}`));
   }
 };
 

@@ -120,15 +120,24 @@ async function goneDirect(phone: Phone): Promise<void> {
 }
 
 /** The phone is put away for `ms` while something new comes on the computer: the new answer. */
-async function sleep(lab: Lab, phone: Phone, ms: number, dead: boolean): Promise<string> {
+async function sleep(
+  lab: Lab,
+  phone: Phone,
+  ms: number,
+  dead: boolean,
+  meanwhile = async (): Promise<void> => undefined
+): Promise<string> {
   phone.tell('background');
   await Bun.sleep(1000);
   phone.freeze();
-  if (dead) lab.killConnections();
+  if (dead) lab.connectionDies();
   const { title, answer } = lab.change();
   // The phone sleeps for a few real seconds; only its own clocks are told the rest.
   const real = Math.min(ms, 10_000) - 1000;
-  await Bun.sleep(real);
+  const began = Date.now();
+  await meanwhile();
+  if (Date.now() - began > real) throw new Error(`net-lab: what happened meanwhile took longer than ${real} ms`);
+  await Bun.sleep(began + real - Date.now());
   phone.thaw();
   phone.tell('slept', { ms: ms - real - 1000 });
   phone.tell('watch', { title, answer });
@@ -542,7 +551,7 @@ const tapWhileAhead = (
       await Bun.sleep(Math.max(0, tap + dies - Date.now()));
       if (phone.reports.some(({ event, at }) => event === 'chat.live' && at >= tap))
         throw new Error(`The chat was there before its connection could go silent ${dies} ms after the tap.`);
-      lab.killConnections();
+      lab.connectionDies();
     }
     const silentAt = Date.now();
     const [chatSaved, chatFresh] = await Promise.all([
@@ -556,6 +565,92 @@ const tapWhileAhead = (
     if (writes) await keepsWriting(phone, 8000);
     await Bun.sleep(Math.max(0, Math.max(from + listFresh + 25_000, tap + 10_000) - Date.now()));
     return { ...noticed(phone, dies > 0 ? silentAt : from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
+  },
+});
+
+/** Good mobile data: what a phone has most of the day. */
+const goodMobileData = (lab: Lab) => lab.slowLine(50, 20);
+const GOOD_MOBILE = '50 ms and 20 Mbit/s';
+const OVER = { easyConnectOnly: 'paired through Easy Connect only', threeComputers: 'over Tailscale, three computers' };
+const lasted = (ms: number) =>
+  ms < 120_000 ? `${ms / 1000} s` : ms < 3_600_000 ? `${ms / 60_000} min` : `${ms / 3_600_000} h`;
+
+/** The list on screen and no chat open, the app is left for `ms` and comes back; its connection was kept. Wants a long list: --sessions 400. */
+const listAfter = (ms: number, route: keyof typeof OVER): Case => ({
+  title: `${GOOD_MOBILE}: back in front after ${lasted(ms)} with the list on screen, connection kept; ${OVER[route]}`,
+  route,
+  async run(lab, phone) {
+    goodMobileData(lab);
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('start');
+    await phone.event('list.fresh', LIMIT);
+    // What the app reads by itself after a start is over.
+    await Bun.sleep(8000);
+    await sleep(lab, phone, ms, false);
+    const told = Date.now();
+    phone.tell('active');
+    const { at: from } = await phone.event('app.resume', 10, told);
+    const listFresh = await after(phone, 'list.fresh', from);
+    await Bun.sleep(3000);
+    return { ...noticed(phone, from), listFresh };
+  },
+});
+
+/**
+ * A long chat that this phone never had anything of is tapped: until its newest message is there, and until the last of its
+ * rows are. `away` 0: the first chat after a start, 1 s after the list; otherwise 3 s after coming back from so long away,
+ * with the connection kept. Wants chats as large as the longest people have: --text pages.
+ */
+const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', writesAtOnce = false): Case => ({
+  title: `${GOOD_MOBILE}: a long chat this phone never had, tapped ${
+    away === 0
+      ? 'as the first one 1 s after the list of a cold start'
+      : `3 s after coming back from ${lasted(away)} away, connection kept`
+  }${writesAtOnce ? ', and a message sent as soon as its newest one is there' : ''}; ${route === 'tailscale' ? 'over Tailscale' : OVER[route]}`,
+  route,
+  async run(lab, phone, sent) {
+    goodMobileData(lab);
+    const make = async () => {
+      const chat = await lab.computer.newChat(lab.marker('New'));
+      const answer = lab.marker('answer');
+      lab.computer.appendAnswer(chat, `Something new: ${answer}`);
+      return { chat, answer };
+    };
+    let made = away === 0 ? await make() : undefined;
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('start');
+    let { at: from } = await phone.event('app.start', 30);
+    let listFresh = await after(phone, 'list.fresh', from);
+    if (listFresh === null) return { listFresh };
+    if (away > 0) {
+      await Bun.sleep(8000);
+      // Somebody began it on the computer meanwhile.
+      await sleep(lab, phone, away, false, async () => void (made = await make()));
+      const told = Date.now();
+      phone.tell('active');
+      ({ at: from } = await phone.event('app.resume', 10, told));
+    }
+    await Bun.sleep(Math.max(0, from + (away > 0 ? 3000 : listFresh + 1000) - Date.now()));
+    const { chat, answer } = made!;
+    phone.tell('open', { chat, marker: answer });
+    const { at: tap } = await phone.event('chat.open', 10, from);
+    const [chatSaved, chatFresh] = await Promise.all([
+      after(phone, 'chat.painted', tap),
+      after(phone, 'chat.live', tap),
+    ]);
+    if (phone.reports.some(({ event, at, by }) => event === 'chat.painted' && at >= tap && by === 'saved rows'))
+      phone.faults.push('the phone had rows of this chat before the tap');
+    // While the rest of it may still be on its way.
+    const early = writesAtOnce ? await send(lab, phone, sent) : undefined;
+    // All of it is there when no more rows have come for 4 s. The message sent meanwhile and its answer are up to three more.
+    const rows = () => phone.reports.filter(({ event, at }) => event === 'chat.rows' && at >= tap);
+    for (const until = Date.now() + LIMIT * 1000; Date.now() < until; await Bun.sleep(200))
+      if (Date.now() - Math.max(rows().at(-1)?.at ?? Infinity, tap + (chatFresh ?? 0)) > 4000) break;
+    const all = rows().at(-1)?.count ?? Infinity;
+    const chatWhole = (rows().find(({ count }) => count >= all - 3)?.at ?? NaN) - tap || null;
+    if (away > 0) listFresh = await after(phone, 'list.fresh', from);
+    const sendAccepted = early === undefined ? await send(lab, phone, sent) : early;
+    return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, chatWhole, sendAccepted };
   },
 });
 
@@ -1456,6 +1551,15 @@ const cases: Record<string, Case> = {
     () => undefined,
     { threeTabs: true }
   ),
+  '25a': listAfter(75_000, 'easyConnectOnly'),
+  '25b': listAfter(1_200_000, 'easyConnectOnly'),
+  '25c': newLongChat(0, 'easyConnectOnly'),
+  '25d': newLongChat(3_600_000, 'easyConnectOnly'),
+  '25e': newLongChat(0, 'easyConnectOnly', true),
+  '25at': listAfter(75_000, 'threeComputers'),
+  '25bt': listAfter(1_200_000, 'threeComputers'),
+  '25ct': newLongChat(0, 'tailscale'),
+  '25dt': newLongChat(3_600_000, 'tailscale'),
   '9c': tapWhileAhead('400 kbit/s and 300 ms: a chat opened between two other tabs', 'nothing', 7500, slowWay, {
     threeTabs: true,
   }),
@@ -1660,6 +1764,15 @@ async function moveToCellular(
   const sendAccepted = send(lab, phone, sent);
   const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
   return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted };
+}
+
+/**
+ * The same on a phone that was paired through Easy Connect alone. Only there an app reaches the server straight through its
+ * tunnel, chats included; a computer with an address of its own is always reached through SSH, over Easy Connect as well.
+ */
+for (const name of ['1b', '1c', '4a', '4c', '4u', '8e', '8m', '9b', '9c', '9f', '9v', '9z', '12', '13']) {
+  const one = cases[name]!;
+  cases[`${name}o`] = { ...one, title: `${one.title}; paired through Easy Connect only`, route: 'easyConnectOnly' };
 }
 
 export const CASES: Readonly<Record<string, Case>> = cases;

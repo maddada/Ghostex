@@ -24,6 +24,7 @@ const WORDS: Record<string, string> = {
   listFresh: 'fresh list',
   chatSaved: 'saved chat',
   chatFresh: 'fresh chat',
+  chatWhole: 'whole chat',
   sendAccepted: 'message accepted',
   dropNoticed: 'drop noticed',
   nativeAnswer: 'longest wait for a native answer',

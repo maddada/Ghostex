@@ -18,6 +18,7 @@ const USAGE = `net-lab: how long the phone app waits on bad networks, measured w
       Runs each case that many times and prints a table. --server: a folder with gxserver, ghostex, zmx and tailcat.
       --app: a phone app other than the checkout's own.
       --sessions 400: a list as long as people's lists get; without it there are three. --chats 20: so many of them have a chat to read.
+      --text docs: answers of a few paragraphs that pack as real chats do; --text pages: ten times as long. --turns 200: so many of them.
       --capture: the time and length of every packet of each run, never what is in it, beside the phone's logs; keeps the files.
   bun tooling/net-lab/src/main.ts compare <before> <after> [--case …] [--runs 20] [--out <folder>]
       Two result files, or two checkouts, which then run in turns. A checkout is a folder, or <folder>=<server folder>,<phone app folder>.

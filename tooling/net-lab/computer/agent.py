@@ -14,7 +14,8 @@ ANSWER = (
 
 # With LAB_TEXT=docs every answer is another piece of Python's own manual: prose and code that pack as people's chats do.
 # ANSWER over and over packs to almost nothing, and a slow line then looks fast.
-VARIED = os.environ.get("LAB_TEXT") == "docs"
+# "pages" are ten times as long: the newest 150 questions with their answers are about 2.7 MB, the size of a large real chat.
+VARIED = {"docs": (300, 2500), "pages": (6000, 28000)}.get(os.environ.get("LAB_TEXT"))
 
 
 def texts(session):
@@ -27,7 +28,7 @@ def texts(session):
         return manual[begin : begin + dice.randint(least, most)].strip()
 
     while True:
-        yield piece(30, 300), piece(300, 2500)
+        yield piece(30, 300), piece(*VARIED)
 
 
 def out(message):
