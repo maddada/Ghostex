@@ -59,6 +59,10 @@ pub(crate) fn raise_staying_list(cx: &mut gpui::App) {
     crate::linux_hyprland::raise_staying_menu();
     // It may be the window whose click is being handled.
     cx.defer(move |cx| {
+        // macOS would put it over the app the user went to meanwhile.
+        if cfg!(target_os = "macos") && cx.active_window().is_none() {
+            return;
+        }
         let _ = list.update(cx, |_, window, _| {
             if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
                 crate::app::ghostex_capture::platform::raise_among_own(native as usize);

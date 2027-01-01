@@ -287,8 +287,9 @@ pub(crate) fn raise_window(native: NativeWindow) {
 /// Puts one of Ghostex's own windows over its others, without the keyboard and without pinning it
 /// over other apps.
 pub(crate) fn raise_among_own(native: NativeWindow) {
-    #[cfg(target_os = "macos")]
-    show_window(native, false);
+    if cfg!(target_os = "macos") {
+        show_window(native, false);
+    }
     #[cfg(target_os = "windows")]
     windows::to_top(native);
     #[cfg(target_os = "linux")]
