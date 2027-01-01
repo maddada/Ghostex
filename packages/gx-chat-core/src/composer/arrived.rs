@@ -116,7 +116,7 @@ pub(super) fn ask_first(
         .find_map(|unsent| unsent.send_request_id.clone())?;
     let at = position(state, &id);
     if !computer::reachable(state) || state.composer.arrivals.asks[at].over {
-        return Some(grant(state, &id, wish, Answer::None));
+        return Some(grant(state, context, &id, wish, Answer::None));
     }
     let ask = &mut state.composer.arrivals.asks[at];
     ask.wish = Some((wish, context.now_ms + WISH_WAIT_MS));
@@ -211,7 +211,13 @@ enum Answer {
 }
 
 /// Edit or Remove goes ahead.
-fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Effect> {
+fn grant(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: &str,
+    wish: Wish,
+    answer: Answer,
+) -> Vec<Effect> {
     let Some(prompt_id) =
         row(state, id).map(|row| format!("{UNSENT_PROMPT_PREFIX}{}", row.echo.id))
     else {
@@ -220,7 +226,7 @@ fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Eff
     let ask = state.composer.arrivals.asks.iter();
     let ask = ask.filter(|ask| ask.id == id && !ask.over).cloned().next();
     let mut effects = match wish {
-        Wish::Edit => delivery::give_to_box(state, &prompt_id),
+        Wish::Edit => delivery::give_to_box(state, context, &prompt_id),
         Wish::Remove => delivery::drop_unsent(state, &prompt_id),
     };
     match answer {
@@ -359,13 +365,13 @@ fn answered(
             } else {
                 Answer::No
             };
-            wish.map(|(wish, _)| grant(state, &id, wish, answer))
+            wish.map(|(wish, _)| grant(state, context, &id, wish, answer))
                 .unwrap_or_default()
         }
         RpcOutcome::Err { code, .. } => {
             ask.over = !unanswered(code.as_deref());
             ask.again_at_ms = context.now_ms + ASK_AGAIN_MS;
-            wish.map(|(wish, _)| grant(state, &id, wish, Answer::None))
+            wish.map(|(wish, _)| grant(state, context, &id, wish, Answer::None))
                 .unwrap_or_default()
         }
     }
@@ -406,7 +412,7 @@ pub(crate) fn settle(state: &mut ChatState, event: &Event, context: &ChatContext
         }
     }
     for (id, wish) in overdue {
-        effects.extend(grant(state, &id, wish, Answer::None));
+        effects.extend(grant(state, context, &id, wish, Answer::None));
     }
     effects.extend(ask_due(state, context));
     let asks = state.composer.arrivals.asks.iter();

@@ -181,6 +181,8 @@ struct Message {
     boxed: bool,
     /// The app was closed so soon after Enter that they are still there.
     stayed: bool,
+    /// They came back to the chat box, and the person wrote something else there.
+    read: bool,
 }
 
 struct World {
@@ -533,7 +535,21 @@ impl World {
         }
     }
 
+    /// The app can end between any two things it does.
+    fn cut_off(&mut self) -> bool {
+        let messages = self.messages.iter().any(|known| known.sent_at.is_finite());
+        if self.calm || !messages || self.rng.next() % 1_000 >= 2 {
+            return false;
+        }
+        self.happen(What::Kill);
+        self.soon(SECOND, 40.0 * SECOND, What::Open);
+        true
+    }
+
     fn perform(&mut self, effect: Effect) {
+        if self.cut_off() {
+            return;
+        }
         let run = self.run;
         match effect {
             Effect::WriteStorage { .. } | Effect::WriteStorageBatch { .. } => {
@@ -848,9 +864,13 @@ impl World {
             closed_on_cancel: false,
             boxed: false,
             stayed: false,
+            read: false,
         });
         let text = self.messages[number].text.clone();
         let Some(app) = &mut self.app else { return };
+        for message in &mut self.messages {
+            message.read |= message.sent_at.is_finite() && app.field.contains(&message.text);
+        }
         app.field = text;
         app.version = (format!("draft-{number}"), 1);
         let event = action(json!({ "type": "editDraft", "text": app.field,
@@ -1500,7 +1520,7 @@ impl World {
             match at {
                 None => {
                     assert!(
-                        message.boxed || shown || message.stayed,
+                        field.contains(text) || shown || message.read,
                         "LOST: {text:?} is neither with the agent nor anywhere on the phone"
                     );
                     assert!(

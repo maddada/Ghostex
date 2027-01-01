@@ -356,6 +356,15 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
             .then(Vec::new);
     }
     let submission = state.composer.submitting.take()?;
+    // A call with it may have arrived: as a row, its Remove or Edit asks the computer to take it
+    // back ([`advance`]).
+    if submission.tried && crate::session::computer::remote(state).is_some() {
+        let reason =
+            crate::composer::delivery_words::cant_reach(&crate::session::computer::name(state));
+        return Some(crate::composer::send::keep_as_row(
+            state, context, submission, &reason,
+        ));
+    }
     crate::composer::attaching::release(state, submission.attaching.as_ref());
     let mut effects: Vec<Effect> =
         (crate::composer::unsend::drop_copy(state, submission.unsend.clone()))

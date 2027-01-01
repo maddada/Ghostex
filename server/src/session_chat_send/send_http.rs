@@ -119,6 +119,23 @@ pub(crate) fn resolve_handoff_send_body(
     if !retired {
         return Ok((body.clone(), None));
     }
+    // CDXC:SessionChat 2027-01-01 WHY:
+    // The send ledger is per session. A phone sends a message whose answer it never got again under
+    // the same id, hours later when the computer was away. With the chat handed off in between, the
+    // successor's ledger did not know the id, and the message was delivered there a second time.
+    let taken_before_the_handoff = params
+        .get(crate::session_chat_send_requests::SEND_REQUEST_ID_PARAM)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .is_some_and(|id| {
+            let key =
+                crate::session_chat_send_requests::SendRequestKey::new(project_id, session_id, id);
+            crate::session_chat_send_requests::was_attempted(&state.paths, &key)
+        });
+    if taken_before_the_handoff {
+        return Ok((body.clone(), None));
+    }
     let target_lifecycle = repository
         .get_session(&key.0, &key.1)
         .ok()
@@ -1673,4 +1690,47 @@ async fn session_prompt_open(
         return Some(CLAUDE_QUESTION_OPEN);
     }
     None
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+    use crate::session_chat_send_requests::{begin, Begin, Outcome, SendRequestKey};
+
+    /// A message the retired chat took already is answered from its own ledger; any other one is
+    /// never typed there.
+    #[tokio::test]
+    async fn a_repeat_of_a_message_taken_before_the_handoff_stays_with_the_old_chat() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let state = crate::server::tests::helpers::test_app_state(paths.clone());
+        let db = open_gxserver_database(&paths).expect("database");
+        db.execute(
+            "INSERT INTO role_handoffs (handoffId, roleKind, sourceServerId, sourceProjectId, \
+             sourceSessionId, sourceGlobalRef, state, createdAt, updatedAt) \
+             VALUES ('H1', 'coordinator', 'S7k', 'P1', 'G1', 'S7k:P1:G1', 'committed', 't', 't')",
+            [],
+        )
+        .expect("handoff");
+        let message = |id: &str| {
+            json!({ "params": { "projectId": "P1", "sessionId": "G1",
+            "text": "hello", "sendRequestId": id } })
+        };
+        let redirected = |id: &str| resolve_handoff_send_body(&state, &message(id), true);
+        assert_eq!(
+            redirected("id-1").map(|_| ()).unwrap_err().code,
+            "targetRetired"
+        );
+
+        let key = SendRequestKey::new("P1", "G1", "id-1");
+        let Ok(Begin::Send(attempt)) = begin(&paths, &key, "/api/sendSessionChatMessage", &[])
+        else {
+            panic!("the first attempt goes");
+        };
+        attempt.settle(Outcome::Sent(json!({ "queued": true })));
+        let (body, route) = redirected("id-1").expect("answered where it was taken");
+        assert_eq!(body["params"]["sessionId"], "G1");
+        assert!(route.is_none());
+        assert!(redirected("id-2").is_err());
+    }
 }

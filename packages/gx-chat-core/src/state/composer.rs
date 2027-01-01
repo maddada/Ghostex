@@ -321,6 +321,8 @@ pub struct Submission {
     /// Since when the session's computer owes this message an answer, epoch milliseconds, on a
     /// host that keeps sending to it for a while (`session/computer.rs`, `may_try`).
     pub unanswered_since: Option<i64>,
+    /// When it was sent first, epoch milliseconds, also where it goes again.
+    pub sent_at_ms: i64,
     /// A delivery call left and was not answered: the agent may have it.
     pub tried: bool,
     /// It was refused a place behind the messages another computer holds, so it goes past them.

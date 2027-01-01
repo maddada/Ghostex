@@ -384,6 +384,7 @@ pub fn begin_with_pause(
         retry: None,
         slow: false,
         unanswered_since: None,
+        sent_at_ms: context.now_millis(),
         tried,
         past_held: false,
         resend: false,
@@ -1000,7 +1001,7 @@ const STOPPED: &str = "You stopped it.";
 
 /// A message that does not go on now, and that its computer may have already: it stays in the chat
 /// as "Not sent" under its own id.
-fn keep_as_row(
+pub(crate) fn keep_as_row(
     state: &mut ChatState,
     context: &ChatContext,
     submission: Submission,
@@ -1331,9 +1332,25 @@ pub fn release_held(
     if !again && (!parked || crate::composer::document::send_blocked(state, context).is_some()) {
         return Vec::new();
     }
-    let effects = run_head(state, context);
+    let effects = if again && too_old(state, context) {
+        hold_head(state, context)
+    } else {
+        run_head(state, context)
+    };
     state.core.publish_after(&effects);
     effects
+}
+
+/// Whether the head message is from so long ago that its computer may have forgotten its id: an app
+/// that slept for a day with the call out must not send it a second time. What becomes of it then
+/// is what becomes of a message kept for a day (`session/computer.rs`, `settle_kept`).
+fn too_old(state: &ChatState, context: &ChatContext) -> bool {
+    let head = state.composer.submitting.as_ref();
+    crate::session::computer::keeps_here(state)
+        && head.is_some_and(|head| {
+            let sent_at_ms = head.sent_at_ms;
+            head.tried && !crate::session::computer::still_keeps(sent_at_ms, context.now_millis())
+        })
 }
 
 /// Undoes one [`AgentSend`] whose call never reached the agent.
@@ -1534,8 +1551,9 @@ pub fn settle_request(
         {
             // A phone changing networks is back in a moment: the same send goes again until the
             // host's time for it is over.
-            if !(crate::session::computer::may_try(state, context)
-                && crate::composer::delivery::retry_later(state, context, code.as_deref()))
+            if too_old(state, context)
+                || !crate::session::computer::may_try(state, context)
+                || !crate::composer::delivery::retry_later(state, context, code.as_deref())
             {
                 // Answered now, so nothing is listened for any more.
                 if let Some(submission) = state.composer.submitting.as_mut() {

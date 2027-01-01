@@ -34,6 +34,9 @@ const KEPT_TRY_MS: f64 = 30_000.0;
 /// try may take. gxserver forgets an id a day after its last use
 /// (server/src/session_chat_send_requests.rs), and one it forgot would be typed twice.
 const KEPT_FOR_MS: i64 = (24 * 60 - 5) * 60 * 1000;
+/// How long after it was sent another computer may still be asked to hold a message: it counts a
+/// whole day of its own from then, and the chat's computer forgets an id after one.
+const HANDED_ON_FOR_MS: i64 = 5 * 60 * 1000;
 const TIMER_HELD_POLL: &str = "a:computer-held-poll";
 const TIMER_CHECK: &str = "a:computer-check";
 const TIMER_RETRY: &str = "a:computer-retry";
@@ -594,7 +597,9 @@ pub(crate) fn hold(
     }
     // Behind one that is kept here, so that the order holds. Another computer would give a paused
     // one to the agent, and this device knows how to put it into the queue as it is.
-    if unsent.waits && (unsent.paused || keeps_earlier(state)) {
+    let sent_ms_ago = context.now_millis() - unsent.echo.sent_at_ms;
+    let stays = unsent.paused || keeps_earlier(state) || sent_ms_ago > HANDED_ON_FOR_MS;
+    if unsent.waits && stays {
         return keep_here(state, context, unsent);
     }
     let computer = &mut state.session.computer;
@@ -720,6 +725,11 @@ fn doubt_hold(state: &mut ChatState, context: &ChatContext, id: Option<&str>, re
         revoked,
     });
     arm_poll(state, context);
+}
+
+/// The app was closed while another computer was asked to hold the message: it may do so.
+pub(crate) fn may_be_held(state: &mut ChatState, context: &ChatContext, id: Option<&str>) {
+    doubt_hold(state, context, id, false);
 }
 
 /// If another computer may hold the message, that copy comes off hold when the list shows it.

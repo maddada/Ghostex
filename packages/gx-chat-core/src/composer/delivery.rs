@@ -276,7 +276,12 @@ pub(super) fn unsent_of(
                 .iter()
                 .position(|entry| entry.id == id)
                 .unwrap_or(0);
-            state.pending.sends.remove(at)
+            let echo = state.pending.sends.remove(at);
+            // One that goes again keeps its time, which its place and its day count from.
+            PendingSend {
+                sent_at_ms: submission.sent_at_ms,
+                ..echo
+            }
         }
     };
     as_unsent(state, submission, echo)
@@ -392,9 +397,7 @@ pub(super) fn as_kept(
             id,
             submission.typed_text(),
             &submission.image_paths,
-            submission
-                .unanswered_since
-                .unwrap_or_else(|| context.now_millis()),
+            submission.sent_at_ms,
         ),
     };
     let mut unsent = as_unsent(state, submission, echo);
@@ -512,19 +515,30 @@ pub(crate) struct KeptUnsent {
     /// It goes by itself once its computer is there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     waits: bool,
+    /// Another computer was being asked to hold it, and may do so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    asked: bool,
     /// The row's own words for why.
     error: String,
 }
 
 impl KeptUnsent {
     /// What may change of it while it is on the record: whether it goes by itself, whether the agent
-    /// may have it, and whether it is paused there.
-    pub(crate) fn mark(&self) -> (bool, bool, bool) {
-        (self.waits, self.uncertain, self.paused)
+    /// may have it, whether it is paused there, and whether another computer may hold it.
+    pub(crate) fn mark(&self) -> [bool; 4] {
+        [self.waits, self.uncertain, self.paused, self.asked]
     }
 
     pub(crate) fn sent_at_ms(&self) -> i64 {
         self.row.sent_at_ms
+    }
+
+    /// Another computer is being asked to hold it.
+    pub(crate) fn asked(self) -> Self {
+        Self {
+            asked: true,
+            ..self
+        }
     }
 
     /// A message of an earlier run that this device sends again. A call with it may have left.
@@ -547,6 +561,7 @@ impl KeptUnsent {
             uncertain: unsent.uncertain,
             paused: unsent.paused,
             waits: unsent.waits,
+            asked: false,
             error: unsent
                 .echo
                 .startup_delivery
@@ -559,7 +574,12 @@ impl KeptUnsent {
 
 /// Puts a row an earlier run of this chat kept back where it stood, with its Retry, Edit and
 /// Remove. `typed` is what the reader wrote.
-pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: String) {
+pub(crate) fn restore_unsent(
+    state: &mut ChatState,
+    context: &ChatContext,
+    kept: KeptUnsent,
+    typed: String,
+) {
     let mut echo = kept.row.echo();
     if state
         .composer
@@ -576,6 +596,9 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         wait_reason: None,
         slow_start: None,
     });
+    if kept.asked {
+        crate::session::computer::may_be_held(state, context, kept.send_request_id.as_deref());
+    }
     // The chat's own copy of the echo, read back beside this record, is this same message.
     state.pending.sends.retain(|send| send.id != echo.id);
     state.composer.unsent.push(UnsentSend {
@@ -715,6 +738,7 @@ pub(crate) fn resend(
         retry: None,
         slow: false,
         unanswered_since: crate::session::computer::count_from_now(state, context),
+        sent_at_ms: unsent.echo.sent_at_ms,
         tried: unsent.uncertain,
         past_held,
         resend: true,
@@ -730,15 +754,21 @@ pub(crate) fn resend(
 /// may have arrived is asked about first (`composer/arrived.rs`).
 pub fn edit_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> Vec<Effect> {
     crate::composer::arrived::ask_first(state, context, prompt_id, Wish::Edit)
-        .unwrap_or_else(|| give_to_box(state, prompt_id))
+        .unwrap_or_else(|| give_to_box(state, context, prompt_id))
 }
 
-pub(super) fn give_to_box(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
+pub(super) fn give_to_box(
+    state: &mut ChatState,
+    context: &ChatContext,
+    prompt_id: &str,
+) -> Vec<Effect> {
     let Some(unsent) = take_unsent(state, prompt_id) else {
         return Vec::new();
     };
     let mut effects =
         crate::session::computer::revoke_hold(state, unsent.send_request_id.as_deref());
+    let typed = crate::extras::reply_cards::for_editing(state, unsent.typed);
+    crate::composer::unsend::hand_to_box(state, &unsent.echo.id, &typed);
     if unsent.away {
         // Sent again unchanged, it is the same message to the computer.
         state.composer.failed_send =
@@ -752,7 +782,7 @@ pub(super) fn give_to_box(state: &mut ChatState, prompt_id: &str) -> Vec<Effect>
     }
     effects.push(crate::composer::send::submission_failed(
         unsent.mode,
-        &crate::extras::reply_cards::for_editing(state, unsent.typed),
+        &typed,
     ));
     effects
 }

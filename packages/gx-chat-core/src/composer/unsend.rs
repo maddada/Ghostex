@@ -219,6 +219,9 @@ struct Kept {
     /// ([`keep_left_over`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     goes: Option<KeptUnsent>,
+    /// Its words went back to the chat box, whose draft does not have them yet ([`hand_to_box`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    boxed: bool,
     /// It came with its chat from another session ([`hand_over`]): it is delivered, and this is its
     /// bubble.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +244,8 @@ pub struct UnsendState {
     left_over: Vec<LeftOver>,
     /// The questions about messages that need no answer any more ([`keep_left_over`]).
     unasked: Vec<u64>,
+    /// Words on their way back into the chat box.
+    handed: Vec<Handed>,
     /// The record was asked for, and it is here. In between it is not written: what an earlier run
     /// left would be gone.
     record_read: bool,
@@ -1400,7 +1405,8 @@ pub(crate) fn keep_left_over(state: &mut ChatState, context: &ChatContext) -> bo
             continue;
         };
         state.composer.unsend.unasked.extend(left.request);
-        crate::composer::delivery::restore_unsent(state, goes.may_have_arrived(), left.kept.text);
+        let goes = goes.may_have_arrived();
+        crate::composer::delivery::restore_unsent(state, context, goes, left.kept.text);
         kept = true;
     }
     if kept {
@@ -1437,6 +1443,15 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 cancel.request = Some(request_id);
                 effects.push(cancel_call(request_id, &cancel.id));
             }
+        }
+    }
+    settle_handed(state, event);
+    // This entry may be another computer now (`session/computer.rs`, `settle_kept`).
+    if crate::session::computer::remote(state).is_some()
+        && !crate::session::computer::keeps_here(state)
+    {
+        for left in &mut state.composer.unsend.left_over {
+            left.kept.goes = None;
         }
     }
     // Nobody can be asked now, and the reader sees what waits.
@@ -1531,12 +1546,19 @@ fn kept(state: &ChatState, context: &ChatContext) -> Vec<Kept> {
                 until_ms: 0,
                 unsent: None,
                 goes: delivery::as_kept(state, context, submission).and_then(|kept| whole(&kept)),
+                boxed: false,
                 moved: None,
             })
         });
     // One another computer is being asked to hold is nowhere else until that answers.
-    let holding = crate::session::computer::holding(state);
-    let not_sent = composer.unsent.iter().chain(holding).map(as_row);
+    let holding = crate::session::computer::holding(state).map(|unsent| {
+        let row = as_row(unsent);
+        Kept {
+            unsent: row.unsent.map(KeptUnsent::asked),
+            ..row
+        }
+    });
+    let not_sent = composer.unsent.iter().map(as_row).chain(holding);
     let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
         id: waiting.id.clone(),
         text: masked(text_of(&waiting.action)),
@@ -1545,6 +1567,7 @@ fn kept(state: &ChatState, context: &ChatContext) -> Vec<Kept> {
         until_ms: waiting.due_ms + COPY_GRACE_MS,
         unsent: None,
         goes: goes_later(state, waiting).and_then(|kept| whole(&kept)),
+        boxed: false,
         moved: None,
     });
     composer
@@ -1555,6 +1578,17 @@ fn kept(state: &ChatState, context: &ChatContext) -> Vec<Kept> {
         .chain(not_sent)
         .chain(on_their_way)
         .chain(waiting)
+        .chain(composer.unsend.handed.iter().map(|handed| Kept {
+            id: handed.id.clone(),
+            text: handed.text.clone(),
+            version: None,
+            echo: None,
+            until_ms: 0,
+            unsent: None,
+            goes: None,
+            boxed: true,
+            moved: None,
+        }))
         .collect()
 }
 
@@ -1571,6 +1605,7 @@ fn as_row(unsent: &UnsentSend) -> Kept {
         until_ms: 0,
         unsent: whole(unsent),
         goes: None,
+        boxed: false,
         moved: None,
     }
 }
@@ -1634,7 +1669,7 @@ fn goes_later(state: &ChatState, waiting: &WaitingMessage) -> Option<UnsentSend>
 
 /// A message on the record: its id, its words, and what may still change of its row, or of how it
 /// goes.
-type Mark = (String, String, [Option<(bool, bool, bool)>; 2]);
+type Mark = (String, String, [Option<[bool; 4]>; 2]);
 
 /// What tells one state of the record from the next.
 fn marks(kept: &[Kept]) -> Vec<Mark> {
@@ -1655,6 +1690,7 @@ fn sync_record(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if composer.unsend.recorded.is_empty()
         && composer.unsend.waiting.is_empty()
         && composer.unsend.left_over.is_empty()
+        && composer.unsend.handed.is_empty()
         && composer.submitting.is_none()
         && composer.waiting.is_empty()
         && composer.unsent.is_empty()
@@ -1677,17 +1713,68 @@ fn sync_record(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
 
 /// The record is written before the draft it takes over from is marked as sent: with the app closed
 /// between the two writes, the message was neither in the chat box nor on the record. In both,
-/// it is only on its way (`draft_sync::sent_before_closing`).
+/// it is only on its way (`draft_sync::sent_before_closing`). And it is written before the computer
+/// is asked to take a message back: one that still waited there would go again, as a new one.
 pub(crate) fn record_first(effects: &mut Vec<Effect>) {
     let writes = |store: &str, effect: &Effect| matches!(effect, Effect::WriteStorage { key, value: Some(_), .. } if key.store == store);
-    let record = (effects.iter()).position(|effect| writes(UNSEND_STORE, effect));
-    let draft =
-        (effects.iter()).position(|effect| writes(crate::composer::storage::DRAFTS_STORE, effect));
-    if let (Some(record), Some(draft)) = (record, draft) {
-        if draft < record {
-            let record = effects.remove(record);
-            effects.insert(draft, record);
+    let takes_back = |effect: &Effect| matches!(effect, Effect::SendRpc { params, .. } if params["takeBack"] == true);
+    let Some(record) = (effects.iter()).position(|effect| writes(UNSEND_STORE, effect)) else {
+        return;
+    };
+    let later = (effects[..record].iter()).position(|effect| {
+        writes(crate::composer::storage::DRAFTS_STORE, effect) || takes_back(effect)
+    });
+    if let Some(later) = later {
+        let record = effects.remove(record);
+        effects.insert(later, record);
+    }
+}
+
+/// Words on their way back into the chat box: the host puts them into the field, and the draft
+/// that has them is written after that.
+#[derive(Clone, Debug, PartialEq)]
+struct Handed {
+    id: String,
+    text: String,
+    in_box: bool,
+}
+
+impl Handed {
+    fn new(id: String, text: String) -> Self {
+        Self {
+            id,
+            text,
+            in_box: false,
         }
+    }
+}
+
+/// A message this device kept goes back to the chat box: its words stay on the record until the
+/// draft that holds them is written, so that closing the app in between does not lose them.
+pub(super) fn hand_to_box(state: &mut ChatState, id: &str, typed: &str) {
+    if crate::session::computer::keeps_here(state) && !typed.trim().is_empty() {
+        let handed = Handed::new(id.to_string(), masked(typed));
+        state.composer.unsend.handed.push(handed);
+    }
+}
+
+fn settle_handed(state: &mut ChatState, event: &Event) {
+    if state.composer.unsend.handed.is_empty() {
+        return;
+    }
+    match event {
+        Event::Action(action) if action.kind == ActionKind::RestoreSubmission => {
+            let text = masked(text_of(action));
+            for handed in &mut state.composer.unsend.handed {
+                handed.in_box |= text.contains(&handed.text);
+            }
+        }
+        Event::StorageWritten { key, error: None }
+            if *key == crate::composer::storage::draft_key(&state.identity.session_key) =>
+        {
+            state.composer.unsend.handed.retain(|handed| !handed.in_box);
+        }
+        _ => {}
     }
 }
 
@@ -1725,6 +1812,7 @@ pub fn hand_over(
                 until_ms: 0,
                 unsent: None,
                 goes: None,
+                boxed: false,
                 moved: Some(KeptSend {
                     queued_prompt_id: prompt_id.clone(),
                     ..KeptSend::of(echo)
@@ -1790,6 +1878,20 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
         ));
     }
     for kept in stored {
+        if kept.boxed {
+            if !masked(&state.composer.text).contains(&kept.text) {
+                effects.push(crate::composer::send::submission_failed(
+                    SubmissionMode::Send,
+                    &kept.text,
+                ));
+                state
+                    .composer
+                    .unsend
+                    .handed
+                    .push(Handed::new(kept.id, kept.text));
+            }
+            continue;
+        }
         let known = state.composer.taken_send_ids.contains(&kept.id)
             || state
                 .composer
@@ -1809,7 +1911,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
             continue;
         }
         if let Some(unsent) = kept.unsent {
-            crate::composer::delivery::restore_unsent(state, unsent, kept.text);
+            crate::composer::delivery::restore_unsent(state, context, unsent, kept.text);
             continue;
         }
         // A clock that was set back never makes this wait longer than a copy can.

@@ -2327,10 +2327,10 @@ fn a_message_closed_on_goes_ahead_of_a_new_one() {
     assert_eq!(again.ids(Send), ["id-0", "id-1"]);
 }
 
-/// A computer from before these questions can't say whether it has the message: the person decides,
-/// as before.
+/// A computer from before these questions can't say whether it has the message: it most likely has,
+/// so nothing goes again, as before.
 #[test]
-fn a_message_closed_on_comes_back_when_an_older_computer_can_not_be_asked() {
+fn a_message_closed_on_does_not_go_again_to_an_older_computer() {
     let mut phone = Phone::keeping();
     phone.send("hello", "id-1");
     phone.ok(Save);
@@ -2339,5 +2339,108 @@ fn a_message_closed_on_comes_back_when_an_older_computer_can_not_be_asked() {
     again.refused(Ask, "unknownMethod");
     again.wait(120_000.0);
     assert_eq!(again.called(Send), 0);
+    assert!(again.boxed.is_empty() && again.kept().is_empty());
+}
+
+/// Every opening of the chat tries a kept message once while the computer is not known to be away
+/// yet. None of these tries starts its day anew, or puts it behind a later one.
+#[test]
+fn a_kept_message_that_queues_keeps_its_time_over_failed_tries() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.stash("message 0", "id-0");
+    phone.wait(1_000.0);
+    phone.stash("message 1", "id-1");
+    for _ in 0..4 {
+        phone.wait(5.0 * 3_600_000.0);
+        phone.offline(false);
+        phone.lose_all();
+        phone.offline(true);
+        phone.wait(ALONE_MS);
+        phone.lose_all();
+        assert_eq!(phone.kept(), ["message 0", "message 1"]);
+    }
+    phone.wait(4.0 * 3_600_000.0);
+    assert!(phone.kept().is_empty(), "a day after it was sent");
+    assert_eq!(phone.boxed.len(), 2);
+}
+
+/// Another computer counts a day of its own from when it is asked, so it gets no older message.
+#[test]
+fn a_message_kept_for_a_while_is_not_handed_to_another_computer() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("hello", "id-1");
+    phone.refused(Hold, "noHoldComputer");
+    phone.wait(3_600_000.0);
+    phone.offline(false);
+    phone.offline(true);
+    phone.wait(ALONE_MS);
+    phone.lose_all();
+    assert_eq!(phone.called(Hold), 1);
+    assert_eq!(phone.kept(), ["hello"]);
+}
+
+/// The app was suspended for more than a day with the call out. The computer may have taken it then
+/// and have forgotten its id since.
+#[test]
+fn a_call_from_the_day_before_is_not_made_again() {
+    let mut phone = Phone::keeping();
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    assert_eq!(phone.called(Send), 1);
+    phone.now_ms += 26.0 * 3_600_000.0;
+    phone.lost(Send);
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Send), 1);
+    phone.says_of_it(json!({ "waiting": false, "sent": false, "takenBack": true }));
+    assert_eq!(phone.boxed, ["hello"]);
+}
+
+/// Closed while another computer is asked to hold the message, which then does: Cancel takes it off
+/// there once its list can be read.
+#[test]
+fn a_cancel_reaches_the_computer_that_was_asked_before_the_app_closed() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("hello", "id-1");
+    assert_eq!(phone.called(Hold), 1);
+    let mut again = phone.reopened(true);
+    again.holder_away = true;
+    again.wait(6_000.0);
+    assert_eq!(again.kept(), ["hello"]);
+    again.press("removeQueue", "hello");
     assert_eq!(again.boxed, ["hello"]);
+    again.holder_away = false;
+    again.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    again.wait(6_000.0);
+    assert_eq!(again.called(Unhold), 1);
+}
+
+/// The words of a message that goes back to the chat box stay on the record until the draft that
+/// holds them is written.
+#[test]
+fn words_on_their_way_to_the_chat_box_survive_closing_the_app() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("hello", "id-1");
+    phone.refused(Hold, "noHoldComputer");
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    let mut again = phone.reopened(true);
+    assert_eq!(again.boxed, ["hello"]);
+    assert!(again.kept().is_empty());
+    for phone in [&mut phone, &mut again] {
+        for action in [
+            json!({ "type": "restoreSubmission", "text": "hello", "current": "" }),
+            json!({ "type": "editDraft", "text": "hello",
+                "draftVersion": { "draftId": "draft-9", "revision": 2 } }),
+        ] {
+            let action: UserAction = serde_json::from_value(action).expect("the action parses");
+            phone.drive(Event::Action(Box::new(action)));
+        }
+        phone.wait(1_000.0);
+        assert!(phone.record.is_none(), "{:?}", phone.record);
+    }
 }

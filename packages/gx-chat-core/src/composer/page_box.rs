@@ -147,6 +147,7 @@ pub fn submit(
             retry: None,
             slow: false,
             unanswered_since: None,
+            sent_at_ms: context.now_millis(),
             tried: false,
             past_held: false,
             resend: false,
