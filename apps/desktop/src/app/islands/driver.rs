@@ -64,6 +64,11 @@ impl IslandsStage {
 
     /// The same where the window is not at hand: drawing the stage asks for the frame.
     pub(super) fn nudge(&mut self, cx: &mut Context<Self>) {
+        // With motion off the next frame has everything in its place already. It used to have the
+        // chats' new lines in the old cards.
+        if self.scene.reduce_motion {
+            self.scene.tick(self.driver.clock);
+        }
         self.driver.moving = true;
         self.driver.drawn_at_rest = false;
         cx.notify();
