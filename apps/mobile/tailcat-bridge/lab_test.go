@@ -5,15 +5,22 @@ package tailcatbridge
 //
 //	go test -c -race -o bridge.test . && unshare -Urn sh -c \
 //	  'ip link set lo up; tc qdisc add dev lo root netem delay 25ms; ./bridge.test -test.v -test.run Lab'
+//
+// With LAB_LOSES=1 a silence loses every packet, as out of reach of the network; without it they arrive late, as in a
+// stall. That needs nft and a network of its own, as above.
 
 import (
 	"crypto/tls"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -273,6 +280,10 @@ func (l *pausableLink) cut() {
 
 // hold lets nothing through in either direction, as in a gap of the network, until it is called with false.
 func (l *pausableLink) hold(on bool) {
+	if os.Getenv("LAB_LOSES") != "" {
+		l.lose(on)
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if on && l.held == nil {
@@ -280,6 +291,20 @@ func (l *pausableLink) hold(on bool) {
 	} else if !on && l.held != nil {
 		close(l.held)
 		l.held = nil
+	}
+}
+
+// lose drops every packet to and from the link's port. Who sent one learns nothing and sends it again in its own time.
+func (l *pausableLink) lose(on bool) {
+	table := fmt.Sprintf("inet lab%d", l.port())
+	rules := "delete table " + table + "\n"
+	if on {
+		rules = fmt.Sprintf("table %s {\nchain gap {\ntype filter hook input priority 0;\ntcp dport %d drop\ntcp sport %d drop\n}\n}\n", table, l.port(), l.port())
+	}
+	nft := exec.Command("nft", "-f", "-")
+	nft.Stdin = strings.NewReader(rules)
+	if said, err := nft.CombinedOutput(); err != nil {
+		panic(fmt.Sprintf("nft: %v: %s", err, said))
 	}
 }
 
