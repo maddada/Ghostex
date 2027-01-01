@@ -536,7 +536,7 @@ pub fn trim() {
     let left: u64 = others.iter().map(|folder| size(folder)).sum();
     if left > OUTPUT_LIMIT {
         run::say(&format!(
-            "{} GB of build output was here before cargo up, so it stays. Delete these folders once, and cargo up keeps them below 20 GB from then on: {}",
+            "{} GB of build output was here before cargo up. Builds use it and go faster with it, so it stays. If you ever need the room, delete these folders; the next build is a full one and cargo up keeps them below 20 GB from then on: {}",
             left / GB,
             others
                 .iter()
