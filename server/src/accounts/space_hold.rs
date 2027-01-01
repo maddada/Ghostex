@@ -84,6 +84,25 @@ pub(super) fn before_start(
     }
 }
 
+/// Whether [`before_start`] would do anything to this chat.
+pub(super) fn must_move(
+    repository: &DomainRepository<'_>,
+    project: &Value,
+    session: &Value,
+) -> bool {
+    if is_held(session) {
+        return true;
+    }
+    let Some(provider) = launch::provider(project, session) else {
+        return false;
+    };
+    let Some(pool) = space_pool::of_session(repository.db, session, provider) else {
+        return false;
+    };
+    !launch::session_uses_own_login(provider, session)
+        && store::read(repository.db).map_or(true, |registry| must_leave(&registry, session, &pool))
+}
+
 /// Whether `session` has to start on one of its Space's accounts: it is on none of them and no
 /// person put it where it is. An account set to Manual (rigid) keeps its chats.
 fn must_leave(registry: &Registry, session: &Value, pool: &Pool) -> bool {
