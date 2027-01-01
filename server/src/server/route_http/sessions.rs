@@ -1289,7 +1289,7 @@ pub(super) async fn route_sessions_http(
                     .get("params")
                     .and_then(|params| params.get("op"))
                     .and_then(Value::as_str),
-                Some("runCommand" | "stopCommand")
+                Some("runCommand" | "stopCommand" | "connectOpened")
             ) =>
         {
             let caller = caller.clone();
