@@ -292,7 +292,7 @@ pub(crate) fn note_next_model(db: &Connection, thread: &Value, text: &str) {
         text: clip(text, TEXT_MAX_CHARS),
         at: now_ms(),
         from: Sender {
-            thread: super::thread_title_of(thread).to_string(),
+            thread: super::thread_title_of(thread),
             thread_ref: format!("{}:{}", id("projectId"), id("sessionId")),
         },
     };
