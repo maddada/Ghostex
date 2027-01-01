@@ -88,6 +88,13 @@ pub(crate) fn read_claude_json_summary(path: &Path) -> Option<ClaudeJsonSummary>
     summary
 }
 
+/// The email Claude Code is signed in with on this computer.
+pub(crate) fn claude_login_email(home: &Path) -> Option<String> {
+    read_claude_json_summary(&ghostex_paths::agent_homes::claude_json_path(&home))?
+        .email_address
+        .filter(|email| !email.trim().is_empty())
+}
+
 fn parse_claude_json_summary(path: &Path) -> Option<ClaudeJsonSummary> {
     let raw = std::fs::read(path).ok()?;
     let data: Value = serde_json::from_slice(&raw).ok()?;
