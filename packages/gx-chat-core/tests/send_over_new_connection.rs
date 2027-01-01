@@ -34,6 +34,9 @@ struct Phone {
     held: Vec<Value>,
     /// That computer can't be reached itself.
     holder_away: bool,
+    /// The questions for its list get no answer: these are out.
+    list_hangs: bool,
+    lists: Vec<u64>,
     /// The device's record of messages that are not delivered yet.
     record: Option<(StorageKey, String)>,
 }
@@ -67,6 +70,8 @@ impl Phone {
             toasts: Vec::new(),
             held: Vec::new(),
             holder_away: false,
+            list_hangs: false,
+            lists: Vec::new(),
             record: None,
         }
     }
@@ -127,6 +132,11 @@ impl Phone {
                             self.calls.push((method.clone(), (*params).clone()));
                             self.out.push((request_id, method, *params));
                         }
+                        Effect::SendRpc {
+                            request_id,
+                            method: ChatRpcMethod::ListHeldSessionChatSends,
+                            ..
+                        } if self.list_hangs => self.lists.push(request_id),
                         Effect::SendRpc {
                             request_id,
                             method: ChatRpcMethod::ListHeldSessionChatSends,
@@ -211,6 +221,18 @@ impl Phone {
             request_id,
             outcome: Box::new(outcome),
         });
+    }
+
+    /// The questions for the other computer's list that hung are answered after all.
+    fn late_lists(&mut self, sends: &[Value]) {
+        for request_id in std::mem::take(&mut self.lists) {
+            self.drive(Event::RpcSettled {
+                request_id,
+                outcome: Box::new(RpcOutcome::Ok {
+                    result: json!({ "sends": sends }),
+                }),
+            });
+        }
     }
 
     fn ok(&mut self, method: ChatRpcMethod) {
@@ -2667,22 +2689,7 @@ fn a_kept_message_waits_for_the_list_of_another_computer() {
     there(&mut again);
     assert_eq!(again.ids(Send), ["id-2"], "nothing is held");
 
-    let beside_a_holder = |away: bool| {
-        let (key, record) = phone.record.clone().expect("the device keeps it");
-        let mut again = Phone::untold(None);
-        again.now_ms = phone.now_ms + 5_000.0;
-        again.computer.keeps_sends = true;
-        again.holder_away = away;
-        again.held = vec![
-            json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" }),
-        ];
-        again.offline(true);
-        again.drive(Event::StorageLoaded {
-            key,
-            value: Some(record),
-        });
-        again
-    };
+    let beside_a_holder = |away: bool| beside_a_holder(&phone, away);
     let mut again = beside_a_holder(false);
     there(&mut again);
     assert_eq!(again.called(Send), 0);
@@ -2715,6 +2722,110 @@ fn a_kept_message_waits_for_the_list_of_another_computer() {
     again.holder_away = false;
     again.wait(6_000.0);
     assert_eq!(again.ids(Send), ["id-2"]);
+}
+
+/// The app closes and opens again, with another computer that holds "hello".
+fn beside_a_holder(phone: &Phone, away: bool) -> Phone {
+    let (key, record) = phone.record.clone().expect("the device keeps it");
+    let mut again = Phone::untold(None);
+    again.now_ms = phone.now_ms + 5_000.0;
+    again.computer.keeps_sends = true;
+    again.holder_away = away;
+    again.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    again.offline(true);
+    again.drive(Event::StorageLoaded {
+        key,
+        value: Some(record),
+    });
+    again
+}
+
+/// The list is asked for on a connection that is gone. Without a second question the messages here
+/// waited out their 30 s and went past the ones the other computer was just sending.
+#[test]
+fn a_list_that_gets_no_answer_is_asked_for_again() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("second", "id-2");
+    phone.refused(Hold, "noHoldComputer");
+    let mut again = beside_a_holder(&phone, false);
+    let more =
+        json!({ "id": "held-8", "text": "message 1", "heldAtMs": 2, "sendRequestId": "id-3" });
+    again.held.push(more);
+    again.list_hangs = true;
+    again.computer.send_wait_ms = Some(ALONE_MS);
+    again.offline(false);
+    again.wait(9_000.0);
+    assert_eq!(again.lists.len(), 1);
+    again.wait(2_000.0);
+    assert_eq!(again.lists.len(), 2, "asked again");
+
+    again.list_hangs = false;
+    let both = again.held.clone();
+    again.held.remove(0);
+    again.wait(11_000.0);
+    assert_eq!(again.kept(), ["message 1", "second"]);
+    // The first questions are answered after all: that is old, and the next one is asked as ever.
+    again.wait(6_000.0);
+    again.late_lists(&both);
+    assert_eq!(again.kept(), ["message 1", "second"]);
+    // The 30 s count from the one that went.
+    again.wait(17_000.0);
+    assert_eq!(again.called(Send), 0);
+    again.held.clear();
+    again.wait(6_000.0);
+    assert_eq!(again.ids(Send), ["id-2"]);
+}
+
+/// A list from before the message was on it comes after the other computer took the message.
+#[test]
+fn an_older_list_does_not_hide_a_message_that_was_just_held() {
+    let mut phone = Phone::untold(Some(WITH_HOLDER_MS));
+    phone.list_hangs = true;
+    phone.tell();
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    let held = json!({ "id": "held-1", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let result = json!({ "held": held });
+    phone.answer(Hold, RpcOutcome::Ok { result });
+    assert_eq!(phone.lists.len(), 1);
+    phone.late_lists(&[]);
+    assert_eq!(phone.kept(), ["hello"]);
+    phone.list_hangs = false;
+    phone.held = vec![held];
+    phone.wait(6_000.0);
+    assert_eq!(phone.kept(), ["hello"]);
+    phone.held.clear();
+    phone.wait(6_000.0);
+    assert!(phone.kept().is_empty());
+}
+
+/// Cancelled while another computer was asked to hold it, and its own computer says that it has the
+/// message. That the other one doesn't hold it any more is no second news.
+#[test]
+fn too_late_is_said_once() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    let hold = phone.out.remove(0);
+    assert_eq!(hold.1, Hold);
+    phone.offline(false);
+    phone.says_of_it(json!({ "waiting": false, "sent": true }));
+    assert_eq!(phone.toasts.len(), 1);
+    phone.out.insert(0, hold);
+    let held = json!({ "id": "held-1", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let result = json!({ "held": held });
+    phone.answer(Hold, RpcOutcome::Ok { result });
+    let result = json!({ "cancelled": false });
+    phone.answer(Unhold, RpcOutcome::Ok { result });
+    while !phone.out.is_empty() {
+        phone.says_of_it(json!({ "waiting": false, "sent": true }));
+    }
+    assert_eq!(phone.toasts.len(), 1, "{:?}", phone.toasts);
 }
 
 /// Closed while another computer is asked to hold the message, which then does: Cancel takes it off
