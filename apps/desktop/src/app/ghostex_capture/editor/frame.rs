@@ -17,6 +17,9 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        if super::super::platform::window_snapped(native) {
+            return;
+        }
         let Some(frame) = placement::live_frame(handle, native, cx) else {
             return;
         };
