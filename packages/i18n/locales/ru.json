@@ -5106,6 +5106,7 @@
   "It needs {needed} of free space, and there is {free}.": "Нужно {needed} свободного места, а есть {free}.",
   "It never sees the end.": "Он не видит конец файла.",
   "It never sees “{heading}” and what comes after.": "Он не видит «{heading}» и всё, что дальше.",
+  "It only resets {scope}'s limit.": "Сбрасывает только лимит {scope}.",
   "It opens {url}, which sees whatever you type into it.": "Оно открывает {url}, и эта страница видит всё, что вы в ней вводите.",
   "It plans and reports": "Он планирует и отчитывается",
   "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ей не хватило памяти. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",

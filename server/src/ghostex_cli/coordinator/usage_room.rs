@@ -34,6 +34,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Local, Utc};
+use ghostex_gx_protocol::limit_resets::{self, ResetFit};
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::{accounts as accounts_cli, agents, args::Flags, rpc::call_gxserver_rpc};
@@ -390,6 +391,10 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "manualRoom": manual_room,
             "signInNeeded": sign_in,
             "limitResetsCount": limit_resets_count,
+            "limitResetsToOffer": account_details
+                .iter()
+                .map(|detail| resets_to_offer(detail).0)
+                .sum::<u64>(),
             "accountDetails": account_details,
             "usedBy": { "coordinator": coordinator, "threads": threads },
             "inUse": in_use,
@@ -621,7 +626,7 @@ fn print_room(room: &Value, compact: bool) {
             room_text(agent, compact)
         );
         if compact {
-            let resets = agent["limitResetsCount"].as_u64().unwrap_or(0);
+            let resets = agent["limitResetsToOffer"].as_u64().unwrap_or(0);
             if resets > 0 {
                 line.push_str(&format!(
                     " · {resets} reset{}",
@@ -710,12 +715,36 @@ fn print_room(room: &Value, compact: bool) {
     }
 }
 
+/// An account's resets worth offering the user, and how many: not those for one model that still
+/// has room (gx-protocol `limit_resets.rs`).
+fn resets_to_offer(detail: &Value) -> (u64, Vec<&Value>) {
+    let resets = &detail["limitResets"];
+    match resets["resets"].as_array() {
+        Some(list) if !list.is_empty() => {
+            let offered: Vec<&Value> = list
+                .iter()
+                .filter(|reset| {
+                    let fit = if reset["helpsNow"] == true {
+                        ResetFit::Helps
+                    } else {
+                        ResetFit::NotNow
+                    };
+                    limit_resets::worth_suggesting(limit_resets::scope(reset), fit)
+                })
+                .collect();
+            (offered.len() as u64, offered)
+        }
+        // Only a count: when they expire and what they clear could not be read.
+        _ => (resets["count"].as_u64().unwrap_or(0), Vec::new()),
+    }
+}
+
 /// Short summary of available limit resets for the LOW/OUT hint, preferring the account the
 /// coordinator itself runs on when known (e.g. `"#1 has 2 resets, first expires Nov 24 18:00"`).
 fn reset_hint(agent: &Value) -> Option<String> {
     let details = agent["accountDetails"].as_array()?;
     let format_one = |detail: &Value| -> Option<String> {
-        let count = detail["limitResets"]["count"].as_u64().unwrap_or(0);
+        let (count, offered) = resets_to_offer(detail);
         if count == 0 {
             return None;
         }
@@ -723,10 +752,8 @@ fn reset_hint(agent: &Value) -> Option<String> {
         // GitHub #1656: a reset that only covers Fable ("scope") can't free an account at its
         // all-usage limit, so the hint names it; an all-usage reset adds no word.
         let mut scopes = std::collections::BTreeMap::<&str, u64>::new();
-        for scope in detail["limitResets"]["resets"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for scope in offered
+            .iter()
             .filter_map(|reset| reset["scope"].as_str())
             .filter(|scope| !scope.is_empty())
         {
@@ -743,10 +770,8 @@ fn reset_hint(agent: &Value) -> Option<String> {
             }
             None => format!("{count} {resets}"),
         };
-        let first_expiry = detail["limitResets"]["resets"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let first_expiry = offered
+            .iter()
             .filter_map(|reset| reset["expiresAt"].as_str())
             .find_map(local);
         Some(match first_expiry {
@@ -768,5 +793,34 @@ fn reset_hint(agent: &Value) -> Option<String> {
         None
     } else {
         Some(parts.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coordinator_is_not_offered_a_reset_for_a_model_with_room() {
+        let agent = |resets: Value| {
+            json!({"accountDetails": [{
+                "account": "#1",
+                "limitResets": {"count": resets.as_array().unwrap().len(), "resets": resets},
+            }]})
+        };
+        let fable = |helps: bool| json!({"expiresAt": null, "scope": "Fable", "helpsNow": helps});
+        let all = json!({"expiresAt": null, "helpsNow": false});
+        assert_eq!(
+            reset_hint(&agent(json!([fable(false), fable(false)]))),
+            None
+        );
+        assert_eq!(
+            reset_hint(&agent(json!([fable(true)]))).as_deref(),
+            Some("#1 has 1 Fable reset")
+        );
+        assert_eq!(
+            reset_hint(&agent(json!([fable(false), all]))).as_deref(),
+            Some("#1 has 1 reset")
+        );
     }
 }

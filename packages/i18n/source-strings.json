@@ -5048,6 +5048,7 @@
  "It needs {needed} of free space, and there is {free}.",
  "It never sees the end.",
  "It never sees “{heading}” and what comes after.",
+ "It only resets {scope}'s limit.",
  "It opens {url}, which sees whatever you type into it.",
  "It ran out of memory. Reload opens it again, but text you typed there may be lost.",
  "It reached its account's usage limit.",

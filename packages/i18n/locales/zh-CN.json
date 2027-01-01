@@ -5108,6 +5108,7 @@
   "It needs {needed} of free space, and there is {free}.": "需要 {needed} 可用空间，目前有 {free}。",
   "It never sees the end.": "它看不到结尾部分。",
   "It never sees “{heading}” and what comes after.": "它看不到“{heading}”及其后的内容。",
+  "It only resets {scope}'s limit.": "只重置 {scope} 的限额。",
   "It opens {url}, which sees whatever you type into it.": "它会打开 {url}，该页面能看到你在其中输入的所有内容。",
   "It plans and reports": "它负责规划和汇报",
   "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "页面内存不足。点击“重新加载”可再次打开，但你在其中输入的文字可能会丢失。",

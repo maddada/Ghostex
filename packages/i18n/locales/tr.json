@@ -5105,6 +5105,7 @@
   "It needs {needed} of free space, and there is {free}.": "{needed} boş alan gerekiyor, {free} var.",
   "It never sees the end.": "Sonunu hiç görmez.",
   "It never sees “{heading}” and what comes after.": "“{heading}” başlığını ve sonrasını hiç görmez.",
+  "It only resets {scope}'s limit.": "Yalnızca {scope} sınırını sıfırlar.",
   "It opens {url}, which sees whatever you type into it.": "{url} adresini açar; bu sayfa içine yazdığınız her şeyi görür.",
   "It plans and reports": "Planlar ve rapor verir",
   "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Sayfanın belleği yetmedi. Yeniden yükle sayfayı tekrar açar, ancak oraya yazdığınız metin kaybolabilir.",
