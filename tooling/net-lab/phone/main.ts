@@ -174,6 +174,31 @@ const commands: Record<string, (args: any) => unknown> = {
       }
     }, 20);
   },
+  /**
+   * The chats in the tabs beside the open one, which newer apps start before anybody goes there. The lab draws no screens, so
+   * this is `useChatsAhead` (src/chat/native/WarmChats.tsx) once more: one after the other, each once the open chat is there
+   * for 0.7 s, no chat is opening and, where the app asks that, its line is fast enough. Apps without it do nothing here.
+   */
+  beside({ chats }: { chats: Chat[] }) {
+    const { anyRustChatOpening, acquireRustChatHost } = app.chatHosts;
+    if (anyRustChatOpening === undefined) return;
+    const machine = app.useMachinesStore.getState().machines[0];
+    const shownAt = clock();
+    const look = async (left: Chat[]): Promise<void> => {
+      while (left.length > 0) {
+        await Bun.sleep(250);
+        const { projectId, sessionId, title } = left[0]!;
+        const target = { machine, projectId, sessionId };
+        if (clock() - shownAt < 700 || anyRustChatOpening()) continue;
+        if (app.besideAhead !== undefined && !app.besideAhead.besideMayLoad(target)) continue;
+        left.shift();
+        say('beside.starts', { title });
+        acquireRustChatHost(target, true).host.setShown(false);
+      }
+    };
+    // The next commands don't wait for it.
+    void look([...chats]);
+  },
   /** Adds the computer with an SSH key, as after typing its details; `route` adds the paired Easy Connect to it. */
   async addComputer({ machine, key }: { machine: object; key: string }) {
     while (!app.useMachinesStore.getState().hydrated) await Bun.sleep(5);

@@ -3,7 +3,7 @@
  * doesn't pay for compiling 1,500 files; the packages the lab stands in for stay outside, phone/app.ts answers them.
  * `system.js` is what React Native and Expo put into `globalThis` before it, and `phone.js` the lab's own part.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 
@@ -36,6 +36,12 @@ const HANDLES: Record<string, string> = {
 };
 
 const app = process.env.NETLAB_APP!;
+/** What only newer apps have. */
+const newer = Object.fromEntries(
+  Object.entries({ '* as besideAhead': 'src/chat/rust/besideAhead' }).filter(([, file]) =>
+    existsSync(join(app, `${file}.ts`))
+  )
+);
 const LAB = process.env.NETLAB_RENDERER!;
 const out = process.argv[2]!;
 const load = createRequire(join(app, 'node_modules/babel-preset-expo/index.js'));
@@ -118,7 +124,7 @@ await loadApp();
     files: {
       [entry]: [
         `export * as start from './index';`,
-        ...Object.entries(HANDLES).map(
+        ...Object.entries({ ...HANDLES, ...newer }).map(
           ([names, file]) => `export ${names.startsWith('*') ? names : `{ ${names} }`} from './${file}';`
         ),
       ].join('\n'),

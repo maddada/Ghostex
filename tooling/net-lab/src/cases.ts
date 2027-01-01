@@ -457,7 +457,13 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
  * ahead: its rows, or a whole chat. An app that doesn't read ahead gets the tap `orMs` after the fresh list. The run goes
  * on until 25 s after the list, for what is read ahead later.
  */
-const tapWhileAhead = (title: string, behind: 'asks' | 'whole', orMs: number, slow: (lab: Lab) => void): Case => ({
+const tapWhileAhead = (
+  title: string,
+  behind: 'asks' | 'whole',
+  orMs: number,
+  slow: (lab: Lab) => void,
+  threeTabs = false
+): Case => ({
   title,
   route: 'tailscale',
   async run(lab, phone, sent) {
@@ -476,11 +482,14 @@ const tapWhileAhead = (title: string, behind: 'asks' | 'whole', orMs: number, sl
     const began = await phone.maybe(`ahead.${behind}`, Math.max(0, until - Date.now()) / 1000, from);
     await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
     phone.tell('open', { chat: other, marker: answer });
+    if (threeTabs) phone.tell('beside', { chats: [lab.computer.sessions[2]!, lab.chat] });
     const { at: tap } = await phone.event('chat.open', 10, from);
     const [chatSaved, chatFresh] = await Promise.all([
       after(phone, 'chat.painted', tap),
       after(phone, 'chat.live', tap),
     ]);
+    // Somebody reads for a moment before writing; that is when the chats beside come.
+    if (threeTabs) await Bun.sleep(1500);
     const sendAccepted = await send(lab, phone, sent);
     await Bun.sleep(Math.max(0, Math.max(from + listFresh + 25_000, tap + 10_000) - Date.now()));
     return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
@@ -612,6 +621,8 @@ const pictureUp = async (lab: Lab, phone: Phone): Promise<Measures> => {
 };
 
 const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 });
+/** Just above the speed from which an app reads chats ahead (src/chat/rust/lineSpeed.ts: about 2.7 Mbit/s). */
+const fairWay = (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 3 });
 
 /**
  * No answer comes back to the phone for a fixed time, with a chat open and a message just sent, and Android says nothing about it.
@@ -1119,6 +1130,22 @@ const cases: Record<string, Case> = {
     lab.slowLine(600)
   ),
   '9a': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while rows are read ahead', 'asks', 1700, slowWay),
+  '1a': tapWhileAhead(
+    '30 ms and no limit on the speed: a chat tapped while rows are read ahead',
+    'asks',
+    2700,
+    () => undefined
+  ),
+  '1b': tapWhileAhead(
+    '30 ms and no limit on the speed: a chat tapped while a whole chat is read ahead',
+    'whole',
+    7500,
+    () => undefined
+  ),
+  '3a': tapWhileAhead('3 Mbit/s and 100 ms: a chat tapped while rows are read ahead', 'asks', 3100, fairWay),
+  '3b': tapWhileAhead('3 Mbit/s and 100 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, fairWay),
+  '3c': tapWhileAhead('3 Mbit/s and 100 ms: a chat opened between two other tabs', 'whole', 7500, fairWay, true),
+  '9c': tapWhileAhead('400 kbit/s and 300 ms: a chat opened between two other tabs', 'whole', 7500, slowWay, true),
   '9b': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, slowWay),
   '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) =>
     lab.slowTailscale(0.1)

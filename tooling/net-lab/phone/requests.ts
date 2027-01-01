@@ -174,6 +174,13 @@ class NativeResponse {
   }
 }
 
+/** Which chat is read, and up to how many messages of it. */
+function whichChat(body: Uint8Array | null): string {
+  const text = body === null ? '' : new TextDecoder().decode(body);
+  const of = (name: string) => new RegExp(`"${name}":"?([^",}]+)`).exec(text)?.[1] ?? '?';
+  return ` for ${of('sessionId')}, limit ${of('limit')}`;
+}
+
 class NativeRequest {
   private readonly stop = new own.AbortController();
   private isCancelled = false;
@@ -198,7 +205,7 @@ class NativeRequest {
       };
       if (this.isCancelled) return free();
       if (from - asked > 1) said(`waited ${Math.round(from - asked)} ms for one of the ${PER_HOST} places`);
-      said('leaves');
+      said(`leaves${method === 'readSessionChat' ? whichChat(body) : ''}`);
       if (method !== undefined) for (const heard of leaving) heard(method);
       // bun takes the packing off again, as TransparentCompressionInterceptor.kt does.
       const headers: [string, string][] = init.headers.some(([name]) => name.toLowerCase() === 'accept-encoding')
