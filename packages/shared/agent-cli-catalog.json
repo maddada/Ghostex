@@ -72,6 +72,7 @@
     "docsUrl": "https://opencode.ai/v2/docs",
     "npmPackage": "@opencode/cli",
     "brewFormula": "anomalyco/tap/opencode-v2",
+    "brewReplaces": "opencode",
     "native": {
       "install": "curl -fsSL https://opencode.ai/v2/install | bash",
       "update": "opencode upgrade",

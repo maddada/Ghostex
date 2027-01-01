@@ -123,6 +123,26 @@ pub(super) fn move_conversation(
     Ok(updated)
 }
 
+/// Whether a wake would start this chat's agent just as it is now: on the account it has, which can
+/// be used. Changes nothing, so an account that needs a sign-in counts as no: [`rebind_target`]
+/// would restore its login to find out.
+pub(crate) fn starts_as_it_is(
+    repository: &DomainRepository<'_>,
+    project: &Value,
+    session: &Value,
+) -> bool {
+    let current = session["runtimeSettings"]["accountId"].as_str();
+    let needs_sign_in = super::runtime::current_snapshot()
+        .accounts
+        .iter()
+        .any(|d| Some(endpoint::account_id(d).as_str()) == current && d.status == "loginRequired");
+    !needs_sign_in
+        && !super::space_hold::must_move(repository, project, session)
+        && matches!(rebind_target(repository, project, session), Ok(None))
+        && refuse_turned_off(repository, project, session).is_ok()
+        && launch::validate_session(repository, session).is_ok()
+}
+
 /// A wake that stays on an account the user turned off (no working account to move to) is refused with a message saying so, instead of typing a command cswap can only refuse.
 fn refuse_turned_off(
     repository: &DomainRepository<'_>,

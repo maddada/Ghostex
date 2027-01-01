@@ -1289,7 +1289,7 @@ pub(super) async fn route_sessions_http(
                     .get("params")
                     .and_then(|params| params.get("op"))
                     .and_then(Value::as_str),
-                Some("runCommand" | "stopCommand")
+                Some("runCommand" | "stopCommand" | "connectOpened")
             ) =>
         {
             let caller = caller.clone();
@@ -1366,6 +1366,15 @@ pub(super) async fn route_sessions_http(
             super::super::session_clear_http::handle_clear_session_http(
                 &state,
                 &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        super::super::session_clear_http::COMPACTION_PROGRESS_ENDPOINT => {
+            super::super::session_clear_http::handle_compaction_progress_http(
+                &state,
                 endpoint.path,
                 request_id,
                 &body_json,

@@ -555,10 +555,8 @@ fn a_hex_with_another_api_version_is_refused_before_any_upload() {
 
 #[test]
 fn a_dead_port_fails_at_once_with_open_hex() {
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("free port");
-        listener.local_addr().unwrap().port()
-    };
+    let closed = crate::test_home::RefusingPort::bind();
+    let port = closed.port();
     let temp = tempfile::tempdir().expect("temp");
     let audio = wav_file(temp.path());
     let started = Instant::now();

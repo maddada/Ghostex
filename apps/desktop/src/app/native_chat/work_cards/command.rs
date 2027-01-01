@@ -268,6 +268,9 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if row["connect"].is_object() {
+            return self.connect_card(key, row, compact, p, cx);
+        }
         let raw_command = text(row, "command");
         let trimmed = raw_command.trim();
         if trimmed.is_empty() {

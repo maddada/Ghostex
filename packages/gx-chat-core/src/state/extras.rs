@@ -288,6 +288,8 @@ pub struct PanelsState {
     pub command_runs: std::collections::BTreeMap<String, serde_json::Value>,
     /// In-flight `runCommand` / `stopCommand` RPCs by request id: `(row_key, is_stop)`.
     pub command_run_requests: std::collections::BTreeMap<u64, (String, bool)>,
+    /// Connect card steps whose page was just opened, by request id (`extras::connect_card`).
+    pub connect_presses: std::collections::BTreeMap<u64, crate::extras::connect_card::Press>,
 }
 
 impl Default for PanelsState {
@@ -370,6 +372,7 @@ impl Default for PanelsState {
             collab_typing_request: None,
             command_runs: Default::default(),
             command_run_requests: Default::default(),
+            connect_presses: Default::default(),
         }
     }
 }

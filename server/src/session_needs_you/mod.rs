@@ -19,6 +19,8 @@
 
 mod answer_details;
 mod api;
+pub(crate) mod connect;
+mod connect_watch;
 mod merge_asks;
 mod news;
 mod recent_reply;
@@ -55,6 +57,7 @@ pub(crate) use api::{
     turn_ended, update_ghostex_item, update_ghostex_question, withdraw_todos_with, GhostexQuestion,
     StatusNoteExtras,
 };
+pub(crate) use connect_watch::start as start_connect_watch;
 pub(crate) use news::{is_filed, News, Stands, AUTO_CLOSED};
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{

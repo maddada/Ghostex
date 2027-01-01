@@ -68,6 +68,15 @@ pub(super) fn is_subworker(db: &Connection, project_id: &str, session_id: &str) 
     read_subworker_link(db, "", project_id, session_id).is_some()
 }
 
+/// The chat whose subworker this cloud session is.
+pub(super) fn opener_of(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Option<(String, String)> {
+    read_subworker_link(db, "", project_id, session_id).map(|link| link.opener_key())
+}
+
 /// Refuses a worker's fourth open cloud subworker, before its session is made, and one that would
 /// not be counted: a coordinator's worker starts cloud sessions only as its subworkers.
 pub(crate) fn refuse_one_more_subworker(
@@ -318,6 +327,9 @@ fn turn_news(record: &CloudRecord, reference: &str, words: &str) -> String {
 }
 
 fn failed_start_news(record: &CloudRecord) -> String {
+    if let Some(news) = super::github_access::refused_news(record) {
+        return news;
+    }
     format!(
         "Your Claude cloud subworker could not start.\n\n{}\n\nAsk the user with `ghostex needs-you add`, answers \"Try again\" and \"Run it here\". Don't take the part over before they answer.",
         record.error.as_deref().unwrap_or("Claude gave no reason.")
