@@ -209,8 +209,10 @@ fn row_key(thread: &SessionKey) -> String {
     format!("{}:{}", thread.0, thread.1)
 }
 
+/// An entry this Ghostex can't read, such as a kind of message a newer one added, is left out by
+/// itself: its worker's next word replaces it (`write_one`), and the others stay readable.
 fn read_all(db: &Connection) -> Result<BTreeMap<String, Words>, DomainStateError> {
-    Ok(db
+    let all: BTreeMap<String, Value> = db
         .query_row(
             "SELECT value FROM metadata WHERE key = ?1",
             [WORDS_KEY],
@@ -219,7 +221,11 @@ fn read_all(db: &Connection) -> Result<BTreeMap<String, Words>, DomainStateError
         .optional()
         .map_err(sql_error)?
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    Ok(all
+        .into_iter()
+        .filter_map(|(key, words)| Some((key, serde_json::from_value(words).ok()?)))
+        .collect())
 }
 
 fn change<T>(
@@ -671,6 +677,23 @@ mod tests {
         // Nothing came with the next one: what was there before is not its own.
         assert!(!put_words(&new, &here, None).unwrap());
         assert!(standing_wait(&new, &here, 0).is_none());
+    }
+
+    #[test]
+    fn an_entry_of_a_newer_ghostex_hides_no_other() {
+        let db = database();
+        let [strange, other] = ["G1", "G2"].map(|id| ("P1".to_string(), id.to_string()));
+        db.execute(
+            "INSERT INTO metadata (key, value) VALUES (?1, ?2)",
+            [WORDS_KEY, r#"{"P1:G1":{"word":"singing"}}"#],
+        )
+        .unwrap();
+        let said = |thread| note_word(&db, thread, WordKind::Waiting, "paint", None, 0).unwrap();
+        said(&other);
+        assert!(standing_wait(&db, &other, 1).is_some());
+        assert!(standing_wait(&db, &strange, 1).is_none());
+        said(&strange);
+        assert!(standing_wait(&db, &strange, 1).is_some());
     }
 
     #[test]
