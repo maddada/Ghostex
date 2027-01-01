@@ -21,7 +21,7 @@
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User, on the Title Generation Agent's picker: "please show this picker everywhere in settings we show ability to pick a model so we don't block picking models, for example in coordinator picks also, no need for 2 dropdowns just show this picker instead". Each Thread models row is one picker button (agent, model and effort) instead of the agent · model and effort selects. Supersedes the 2026-12-07 two-select rows (the effort list is the picker's Reasoning list, every level the model has).
-//! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/coordinators/work_picker.rs (the rows).
+//! SEE-ALSO: apps/desktop/src/app/window/work_kinds.rs (the rows).
 
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_PROVIDERS;
 use ghostex_gx_chat_core::menus::picker::model_picker::{
@@ -122,19 +122,29 @@ fn standalone(agents: &[LineupAgent], saved: &Value) -> Option<StandalonePick> {
     })
 }
 
-/// `noRoom` of a `/api/readCoordinatorSettings` asked with `{ room: true }`: the models of its
-/// Thread models that new threads skip now, `[{ agent, model, until, signedOut }]`. Read from the
-/// accounts as Ghostex keeps them; left out while those can't be read.
+/// `noRoom` of a `/api/readCoordinatorSettings` or a Control panel's read asked with
+/// `{ room: true }`: the models of its Thread models that new threads skip now,
+/// `[{ agent, model, until, signedOut }]`. Read from the accounts as Ghostex keeps them; left out
+/// while those can't be read.
 pub(crate) fn add_models_without_room(state: &crate::server::AppState, page: &mut Value) {
-    if !page["setup"].is_object() {
+    let kinds = |list: &Value| list.as_array().cloned().unwrap_or_default();
+    let setup = if page["setup"].is_object() {
+        page["setup"].clone()
+    } else if page["shared"]["allKinds"].is_array() {
+        let mut all = kinds(&page["shared"]["allKinds"]);
+        for draft in [&page["draft"], &page["pending"]["draft"]] {
+            all.extend(kinds(&draft["config"]["work"]));
+        }
+        json!({ "allKinds": all })
+    } else {
         return;
-    }
+    };
     let mut roster = Map::new();
     roster.insert("operation".into(), json!("roster"));
     roster.insert("cachedOnly".into(), json!(true));
     if let Ok(roster) = crate::accounts::endpoint::dispatch(state, &roster) {
         page["noRoom"] = json!(crate::coordinators::agent_room::models_without_room(
-            &page["setup"],
+            &setup,
             &roster,
             chrono::Utc::now()
         ));

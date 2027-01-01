@@ -2,10 +2,15 @@
 use super::native_modal_kit::*;
 use super::settings_modal::{
     catalog::SettingOption,
-    fields::{self, ButtonVariant, RowSpec},
+    fields::{self, ButtonVariant, RowSpec, model_picker::PickerHost, row::Here},
     page::CONTENT_GUTTER,
     palette::SettingsPalette,
     rail, shell,
+};
+use super::work_kinds::{
+    CARRY_ON, CLOSE_FINISHED, CONTINUE_WORKERS, KindRow, LOW_USAGE, RULES, SWITCH_TO, WorkKinds,
+    WorkKindsEvent, WorkKindsLook, agent_name, computer_options, kinds_of, low_usage_words,
+    names_several, pick_label, same_kind,
 };
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
 use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
@@ -26,7 +31,7 @@ use std::{collections::HashMap, rc::Rc};
 /// A text box grows up to this many lines, then it scrolls.
 const BOX_LINES: usize = 9;
 const TABS: [&str; 8] = [
-    "Thread rules",
+    "Thread models",
     "Goal & instructions",
     "Memory",
     "Playbook",
@@ -115,34 +120,6 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
     if a == b {
         return;
     }
-    if a.get("computer").is_some() || b.get("computer").is_some() {
-        let describe = |v: &Value| {
-            if v.is_null() {
-                return "No case".to_string();
-            }
-            let mut parts: Vec<_> = ["when", "agent", "model", "effort", "computer"]
-                .into_iter()
-                .map(|k| text(&v[k]))
-                .filter(|s| !s.is_empty())
-                .collect();
-            if text(&v["agent"]).is_empty() {
-                parts.push("Default model".into())
-            }
-            if text(&v["computer"]).is_empty() {
-                parts.push("Inherited computer".into())
-            }
-            parts.join("  ·  ")
-        };
-        out.push((
-            path.trim()
-                .trim_start_matches("config  ")
-                .replace("rules #", "Case ")
-                .replace("fallback", "Everything else"),
-            describe(a),
-            describe(b),
-        ));
-        return;
-    }
     if a.is_object() && b.is_object() {
         let mut keys = std::collections::BTreeSet::new();
         for v in [a, b] {
@@ -226,33 +203,23 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
     }
 }
 
-/// What tells one rule of a list from the others: a standing rule's id, or the task a thread rule
-/// is about, which no two share. `None` for any other list item.
-fn rule_key(item: &Value) -> Option<String> {
-    let id = item["id"].as_str().map(str::trim).unwrap_or_default();
-    if !id.is_empty() {
-        return Some(format!("id {id}"));
-    }
-    item.get("model")?;
-    let case = item["when"].as_str()?.trim().to_lowercase();
-    (!case.is_empty()).then(|| format!("when {case}"))
+/// What tells one item of a list from the others: the id of a standing rule or a kind of work.
+fn rule_key(item: &Value) -> Option<&str> {
+    item["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
 }
 
 fn same_rule<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
     let key = rule_key(item)?;
-    list.iter()
-        .find(|other| rule_key(other).as_ref() == Some(&key))
+    list.iter().find(|other| rule_key(other) == Some(key))
 }
-
-/// Picked together: a model belongs to its agent and an effort to its model.
-const ONE_PICK: [&str; 3] = ["agent", "model", "effort"];
 
 /// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
 fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
         let keys: std::collections::BTreeSet<_> = edited.keys().chain(latest.keys()).collect();
-        let picked = ONE_PICK.iter().all(|k| edited.contains_key(*k))
-            && ONE_PICK.iter().any(|k| draft[*k] != old[*k]);
         return keys
             .into_iter()
             .filter(|k| match (edited.get(*k), old.get(k)) {
@@ -260,14 +227,7 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
                 (None, Some(_)) => false,
                 (mine, was) => mine != was || latest.contains_key(*k),
             })
-            .map(|k| {
-                let merged = if picked && ONE_PICK.contains(&k.as_str()) {
-                    draft[k].clone()
-                } else {
-                    rebase(&old[k], &draft[k], &new[k])
-                };
-                (k.clone(), merged)
-            })
+            .map(|k| (k.clone(), rebase(&old[k], &draft[k], &new[k])))
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
@@ -304,29 +264,147 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     draft.clone()
 }
 
-/// Where the rule open at `edit` is once `before` became `now`; empty when it is gone.
-fn moved_edit(edit: &str, before: &Value, now: &Value) -> String {
-    let still = || {
-        now.pointer(edit)
-            .map_or(String::new(), |_| edit.to_string())
+/// The keys of a draft's `config` that stand for the rows Settings has too.
+const OWN_ROWS: [&str; 5] = [
+    "work",
+    "lowUsage",
+    "computerRules",
+    "continueWorkers",
+    "closeFinished",
+];
+
+/// Writes the rows a `config` has nothing for down as such. gxserver leaves them out, and reads a
+/// missing `work` as an app that doesn't know it.
+fn with_own_rows(config: &mut Value) {
+    let Some(config) = config.as_object_mut() else {
+        return;
     };
-    if !edit.starts_with("/config/rules/") {
-        return still();
+    for key in OWN_ROWS {
+        config.entry(key).or_insert(match key {
+            "work" => json!([]),
+            "lowUsage" => json!({ "carryOn": null, "choice": null, "otherAgent": null }),
+            "computerRules" => json!({}),
+            _ => Value::Null,
+        });
     }
-    let (Some(rule), Some(rules)) = (before.pointer(edit), now["config"]["rules"].as_array())
-    else {
-        return String::new();
+}
+
+/// [`with_own_rows`] in every draft of a panel's answer.
+fn with_all_own_rows(mut data: Value) -> Value {
+    if data["shared"]["allKinds"].is_array() {
+        for draft in ["/draft/config", "/pending/draft/config"] {
+            data.pointer_mut(draft).into_iter().for_each(with_own_rows);
+        }
+        let profiles = data["profiles"].as_object_mut().into_iter().flatten();
+        profiles.for_each(|(_, profile)| with_own_rows(profile));
+    }
+    data
+}
+
+/// What changes in the rows Settings has too, each as its row says it.
+fn own_row_changes(
+    a: &Value,
+    b: &Value,
+    agents: &Value,
+    computers: &Value,
+    out: &mut Vec<(String, String, String)>,
+) {
+    let (said, settings) = (
+        |words: &str| ghostex_i18n::tr(words).to_string(),
+        || ghostex_i18n::tr("As in Settings").to_string(),
+    );
+    let ids =
+        |c: &Value| -> Vec<String> { rows(&c["work"]).iter().map(|k| text(&k["id"])).collect() };
+    let mut kinds = ids(a);
+    kinds.extend(ids(b).into_iter().filter(|id| !ids(a).contains(id)));
+    for id in kinds {
+        let of = |c: &Value| pick(&c["work"], "id", &json!(id));
+        let (before, after) = (of(a), of(b));
+        if before == after {
+            continue;
+        }
+        let known = if after.is_null() { &before } else { &after };
+        let only = known["only"] == true;
+        let describe = |kind: &Value| {
+            if kind.is_null() {
+                return if only { said("None") } else { settings() };
+            }
+            if kind["unused"] == true {
+                return said("Not used here");
+            }
+            let mut parts: Vec<String> = rows(&kind["models"]).iter().map(pick_label).collect();
+            if only {
+                parts.insert(0, text(&kind["name"]));
+            }
+            parts.push(text(&kind["when"]));
+            if kind["otherProvider"] == true {
+                parts.push(said("Another provider than the work"));
+            }
+            if kind["mostLeft"] == true {
+                parts.push(said("Most left to use first"));
+            }
+            parts.push(match text(&kind["computer"]).as_str() {
+                "auto" => said("Any free computer"),
+                "main" => said("Main computer"),
+                "" => String::new(),
+                id => text(&pick(computers, "serverId", &json!(id))["name"]),
+            });
+            parts.retain(|part| !part.is_empty());
+            parts.join("  ·  ")
+        };
+        out.push((text(&known["name"]), describe(&before), describe(&after)));
+    }
+    let switch = |v: &Value| match v.as_bool() {
+        Some(_) => said(&summary(v)),
+        None => settings(),
     };
-    let key = rule_key(rule);
-    rules
-        .iter()
-        .position(|other| other == rule)
-        .or_else(|| {
-            rules
-                .iter()
-                .position(|other| key.is_some() && rule_key(other) == key)
-        })
-        .map_or(String::new(), |index| format!("/config/rules/{index}"))
+    let chosen = |choices: &[(&str, &str)], v: &Value| {
+        choices
+            .iter()
+            .find(|(value, _)| v == value)
+            .map_or_else(settings, |(_, label)| said(label))
+    };
+    let agent = |v: &Value| match v.as_str() {
+        Some(_) => agent_name(&text(&pick(agents, "agentId", v)["name"])).to_string(),
+        None => settings(),
+    };
+    let low = |key: &str| (a["lowUsage"][key].clone(), b["lowUsage"][key].clone());
+    let (before, after) = low("carryOn");
+    let mut more = vec![(said(CARRY_ON.0), switch(&before), switch(&after))];
+    let (before, after) = low("choice");
+    let choices = (chosen(&LOW_USAGE, &before), chosen(&LOW_USAGE, &after));
+    more.push((said("When an agent runs low"), choices.0, choices.1));
+    let (before, after) = low("otherAgent");
+    more.push((said(SWITCH_TO.0), agent(&before), agent(&after)));
+    let mut ids = std::collections::BTreeSet::new();
+    for c in [a, b] {
+        ids.extend(
+            c["computerRules"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(id, _)| id),
+        );
+    }
+    for id in ids {
+        let (before, after) = (&a["computerRules"][id], &b["computerRules"][id]);
+        let known = if after.is_null() { before } else { after };
+        more.push((
+            text(&known["name"]),
+            chosen(&RULES, &before["rule"]),
+            chosen(&RULES, &after["rule"]),
+        ));
+    }
+    for (key, (label, _)) in [
+        ("continueWorkers", CONTINUE_WORKERS),
+        ("closeFinished", CLOSE_FINISHED),
+    ] {
+        more.push((said(label), switch(&a[key]), switch(&b[key])));
+    }
+    out.extend(
+        more.into_iter()
+            .filter(|(_, before, after)| before != after),
+    );
 }
 
 /// "24 Dec, 2:05 PM" on this computer's clock.
@@ -394,7 +472,8 @@ pub(crate) struct ControlPanel {
     data: Value,
     draft: Value,
     tab: usize,
-    edit: String,
+    /// The Thread models rows (work_kinds.rs).
+    kinds: Entity<WorkKinds>,
     screen: &'static str,
     busy: bool,
     pending_refresh: bool,
@@ -406,7 +485,6 @@ pub(crate) struct ControlPanel {
     inputs: HashMap<String, Entity<TextareaState>>,
     subscriptions: Vec<Subscription>,
     fields: fields::FieldStates,
-    effort_drag: Entity<EffortDrag>,
 }
 impl ControlPanel {
     pub(crate) fn new(
@@ -427,6 +505,14 @@ impl ControlPanel {
         if has_cache && let Some(d) = &initial {
             data["draft"] = d.clone();
         }
+        let data = with_all_own_rows(data);
+        let on = PickerHost::Window(remote.clone());
+        let kinds = cx.new(|cx| WorkKinds::new(on, true, cx));
+        cx.observe(&kinds, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&kinds, |this: &mut Self, _, event, cx| {
+            this.change_kinds(event, cx)
+        })
+        .detach();
         let draft = if has_cache {
             data["draft"].clone()
         } else {
@@ -448,7 +534,7 @@ impl ControlPanel {
             data,
             draft,
             tab: 0,
-            edit: String::new(),
+            kinds,
             screen: "",
             busy: false,
             pending_refresh: false,
@@ -456,11 +542,10 @@ impl ControlPanel {
             loading_timer_gen: 0,
             error: String::new(),
             proposal: false,
-            aux: json!({"name":"","section":"","test":"fallback","preview":"Coordinator"}),
+            aux: json!({"name":"","section":"","test":"","preview":"Coordinator"}),
             inputs: HashMap::new(),
             subscriptions: vec![],
             fields: fields::FieldStates::default(),
-            effort_drag: EffortDrag::new(cx),
         };
         if has_cache {
             // Cached data renders immediately on frame 0; refresh quietly in the background while
@@ -549,6 +634,7 @@ impl ControlPanel {
         let remote = self.remote.clone();
         let mut ask = self.ids.clone();
         ask["op"] = json!("read");
+        ask["room"] = json!(true);
         let seen = self.data["stamp"].clone();
         let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
@@ -594,6 +680,7 @@ impl ControlPanel {
         .detach();
     }
     fn take_latest(&mut self, latest: Value) {
+        let latest = with_all_own_rows(latest);
         let before = std::mem::take(&mut self.draft);
         let same_proposal = latest["pending"]["id"] == self.data["pending"]["id"];
         if self.proposal && !same_proposal {
@@ -607,7 +694,6 @@ impl ControlPanel {
         } else {
             self.draft = rebase(&self.data["draft"], &before, &latest["draft"]);
         }
-        self.edit = moved_edit(&self.edit, &before, &self.draft);
         // A text box keeps its own copy: drop the ones whose text just changed.
         let draft = &self.draft;
         self.inputs
@@ -634,6 +720,8 @@ impl ControlPanel {
         self.error.clear();
         let mut q = self.ids.clone();
         q["op"] = json!(op);
+        // Which models have no room now.
+        q["room"] = json!(op == "read");
         q["revision"] = self.data["revision"].clone();
         q["proposalId"] = self.data["pending"]["id"].clone();
         q["draft"] = self.draft.clone();
@@ -668,9 +756,9 @@ impl ControlPanel {
                             if let Some(d) = &this.initial {
                                 this.data["draft"] = d.clone()
                             }
+                            this.data = with_all_own_rows(std::mem::take(&mut this.data));
                             this.draft = this.data["draft"].clone();
                             this.screen = "";
-                            this.edit.clear();
                             this.proposal = false;
                             this.reset()
                         }
@@ -696,6 +784,7 @@ impl ControlPanel {
                         }
                         "saveProfile" => {
                             this.data["profiles"] = v["profiles"].clone();
+                            this.data = with_all_own_rows(std::mem::take(&mut this.data));
                             if let Some(hooks) = &this.cache_hooks {
                                 (hooks.on_cache)(this.data.clone(), false, started_details_gen, cx);
                             }
@@ -893,22 +982,11 @@ impl ControlPanel {
                     }
                     "profile" => {
                         this.draft["config"] = this.data["profiles"][v].clone();
-                        this.screen = "";
-                        this.edit.clear()
+                        this.screen = ""
                     }
                     "section" | "test" | "preview" => this.aux[id] = json!(v),
                     "mode" => this.draft["config"]["mode"] = json!(v),
-                    _ => {
-                        if let Some(r) = this.draft.pointer_mut(&this.edit) {
-                            r[id] = json!(v);
-                            if id == "agent" {
-                                r["model"] = json!("")
-                            }
-                            if id == "agent" || id == "model" {
-                                r["effort"] = json!("")
-                            }
-                        }
-                    }
+                    _ => {}
                 }
                 this.reset();
                 cx.notify()
@@ -940,422 +1018,428 @@ impl ControlPanel {
         )
     }
 
-    /// The Effort row of a rule: Default leaves the level to the model, the slider sets one.
-    fn effort_row(
-        &mut self,
-        steps: Vec<EffortStep>,
-        value: String,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.p;
-        let current = steps.iter().position(|step| step.value == value);
-        let values: Vec<String> = steps.iter().map(|step| step.value.clone()).collect();
-        let panel = cx.weak_entity();
-        let slider = effort_slider(
-            "coordinator-rule-effort",
-            steps,
-            current,
-            value.clone(),
-            &self.effort_drag,
-            EffortLook {
-                text: hsla(p.foreground),
-                muted: hsla(p.muted),
-                ink: gpui::rgb(if p.light { 0x000000 } else { 0xffffff }).into(),
-                scale: 1.0,
-                disabled: self.busy,
-                takes_focus: true,
-            },
-            Rc::new(move |index, _, _, cx| {
-                let Some(value) = values.get(index).cloned() else {
-                    return;
-                };
-                let _ = panel.update(cx, |this, cx| this.set_rule_effort(value, cx));
-            }),
-            w,
-            cx,
-        );
-        let default = h_flex().flex_shrink_0().child(fields::settings_button(
-            &p,
-            "coordinator-rule-effort-default",
-            "Default".to_string(),
-            None,
-            if value.is_empty() {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Outline
-            },
-            self.busy,
-            None,
-            |this: &mut Self, _, cx| this.set_rule_effort(String::new(), cx),
-            cx,
-        ));
-        let control = h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
-            .child(default)
-            .child(slider);
-        fields::editor_row(
-            &self.p,
-            "effort",
-            RowSpec::new("Effort").stacked(self.stacked),
-            control.into_any_element(),
-        )
+    /// Whether that computer's Ghostex has the rows of Settings here.
+    fn follows_settings(&self) -> bool {
+        self.data["shared"]["allKinds"].is_array()
     }
 
-    fn set_rule_effort(&mut self, value: String, cx: &mut Context<Self>) {
+    /// Settings' kinds of work as this coordinator uses them, and those it has beside them.
+    fn kind_rows(&self) -> Vec<KindRow> {
+        let own = rows(&self.draft["config"]["work"]);
+        let mut all: Vec<KindRow> = kinds_of(&self.data["shared"])
+            .into_iter()
+            .map(|base| {
+                let instead = own
+                    .iter()
+                    .find(|kind| kind["id"] == base["id"] && kind["only"] != true);
+                let Some(instead) = instead else {
+                    return KindRow {
+                        kind: base,
+                        ..KindRow::default()
+                    };
+                };
+                let mut kind = instead.clone();
+                kind["name"] = base["name"].clone();
+                if rows(&kind["models"]).is_empty() {
+                    kind["models"] = base["models"].clone();
+                }
+                KindRow {
+                    changed: !same_kind(&kind, &base),
+                    kind,
+                    only: false,
+                }
+            })
+            .collect();
+        all.extend(
+            own.iter()
+                .filter(|kind| kind["only"] == true)
+                .map(|kind| KindRow {
+                    kind: kind.clone(),
+                    only: true,
+                    changed: false,
+                }),
+        );
+        all
+    }
+
+    /// Takes a change of a Thread models row into the draft. A row that says the same as Settings
+    /// follows it again.
+    fn change_kinds(&mut self, event: &WorkKindsEvent, cx: &mut Context<Self>) {
+        let (id, next) = match event {
+            WorkKindsEvent::Put { kind, .. } => {
+                let base = kinds_of(&self.data["shared"])
+                    .into_iter()
+                    .find(|base| base["id"] == kind["id"]);
+                let follows =
+                    kind["only"] != true && base.is_some_and(|base| same_kind(kind, &base));
+                (text(&kind["id"]), (!follows).then(|| kind.clone()))
+            }
+            WorkKindsEvent::Remove(id) | WorkKindsEvent::UseSettings(id) => (id.clone(), None),
+            WorkKindsEvent::Page(_) => return,
+            WorkKindsEvent::Failed(error) => {
+                self.error = error.clone();
+                cx.notify();
+                return;
+            }
+        };
+        self.error.clear();
+        if let Some(own) = self.draft["config"]["work"].as_array_mut() {
+            let at = own.iter().position(|kind| kind["id"] == id.as_str());
+            match (at, next) {
+                (Some(at), Some(kind)) => own[at] = kind,
+                (Some(at), None) => {
+                    own.remove(at);
+                }
+                (None, Some(kind)) => own.push(kind),
+                (None, None) => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// "Changed here" with its way back, for a row whose own value is at `path` of the draft.
+    fn changed_here(&self, path: &str, cx: &mut Context<Self>) -> Option<Here> {
+        self.draft
+            .pointer(path)
+            .filter(|own| !own.is_null())
+            .map(|_| {
+                let path = path.to_string();
+                Here::Changed(bind_press(cx, move |this: &mut Self, _, cx| {
+                    this.put_own(&path, Value::Null, &Value::Null, cx)
+                }))
+            })
+    }
+
+    /// Sets a row's own value at `path` of the draft; the same as Settings' `base` is none.
+    fn put_own(&mut self, path: &str, value: Value, base: &Value, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        if let Some(rule) = self.draft.pointer_mut(&self.edit) {
-            rule["effort"] = json!(value);
+        let value = if value == *base { Value::Null } else { value };
+        if let Some(own) = self.draft.pointer_mut(path) {
+            *own = value;
         }
         self.reset();
         cx.notify();
     }
 
-    /// The Computer row of a rule: the app's computer dropdown, with the choices that are no single
-    /// computer first.
-    fn computer_row(
+    fn own_switch(
         &mut self,
-        inherit: bool,
-        value: String,
-        w: &mut Window,
+        id: &'static str,
+        (label, description): (&'static str, &'static str),
+        path: &'static str,
+        base: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.p;
-        let mut options: Vec<_> = self
-            .machines(inherit)
-            .into_iter()
-            .map(|(id, name)| {
-                let mut option = fields::ComputerOption::choice(id, name);
-                let known = pick(&self.data["computers"]["rows"], "id", &json!(option.id));
-                option.icon = (!known.is_null())
-                    .then(|| crate::app::gx_chat::session_directory::place_icon(&option.id));
-                option
-            })
-            .collect();
-        if !options.iter().any(|option| option.id == value) {
-            options.push(fields::ComputerOption::choice(
-                value.clone(),
-                format!("{value} · unavailable"),
+        let on = self
+            .draft
+            .pointer(path)
+            .and_then(Value::as_bool)
+            .unwrap_or(base);
+        let control = fields::switch_control(
+            &p,
+            format!("{id}-switch"),
+            label,
+            on,
+            self.busy,
+            None,
+            move |this: &mut Self, next, _, cx| this.put_own(path, json!(next), &json!(base), cx),
+            cx,
+        );
+        let spec = RowSpec::new(label)
+            .description(description)
+            .here(self.changed_here(path, cx));
+        fields::editor_switch_row(&p, id, spec, control)
+    }
+
+    /// When usage runs low, as in Settings.
+    fn low_usage(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.p;
+        let shared = self.data["shared"].clone();
+        let own = self.draft["config"]["lowUsage"].clone();
+        let kinds: Vec<Value> = self.kind_rows().into_iter().map(|row| row.kind).collect();
+        let mut list = Vec::new();
+        // Only a list of models has a next one.
+        if names_several(&kinds) {
+            list.push(self.own_switch(
+                "coordinator-panel-carry-on",
+                CARRY_ON,
+                "/config/lowUsage/carryOn",
+                shared["carryOn"] != false,
+                cx,
             ));
         }
-        let trigger = fields::computer_dropdown(
+        let base = shared["lowUsage"]["choice"].clone();
+        let choice = text(if own["choice"].is_null() {
+            &base
+        } else {
+            &own["choice"]
+        });
+        let options = LOW_USAGE.map(|(value, label)| SettingOption {
+            value: value.into(),
+            label: label.into(),
+        });
+        let control = fields::settings_segmented(
             &p,
-            "coordinator-rule-computer",
-            options,
-            &value,
-            fields::ComputerDropdownLook {
-                disabled: self.busy.into(),
-                ..fields::ComputerDropdownLook::fill()
+            "coordinator-panel-low-usage",
+            &options,
+            Some(choice.as_str()),
+            move |this: &mut Self, next, _, cx| {
+                this.put_own("/config/lowUsage/choice", json!(next), &base, cx)
             },
-            |this: &mut Self, value, _, cx| {
-                if let Some(rule) = this.draft.pointer_mut(&this.edit) {
-                    rule["computer"] = json!(value);
-                }
-                this.reset();
-                cx.notify()
-            },
-            w,
             cx,
         );
-        let control = div()
+        list.push(fields::editor_row(
+            &p,
+            "coordinator-panel-low-usage",
+            RowSpec::new("When an agent runs low")
+                .description(low_usage_words(&choice))
+                .here(self.changed_here("/config/lowUsage/choice", cx))
+                .stacked(self.stacked),
+            control,
+        ));
+        if choice == "switch" {
+            let base = shared["lowUsage"]["otherAgent"].clone();
+            let agent = text(if own["otherAgent"].is_null() {
+                &base
+            } else {
+                &own["otherAgent"]
+            });
+            let options: Vec<_> = rows(&self.data["agents"])
+                .iter()
+                .map(|agent| SettingOption {
+                    label: ghostex_i18n::tr_args(
+                        "{agent}, matched by kind",
+                        &[("agent", &agent_name(&text(&agent["name"])))],
+                    ),
+                    value: text(&agent["agentId"]),
+                })
+                .collect();
+            let busy = self.busy;
+            let control = fields::settings_select(
+                self,
+                &p,
+                "coordinator-panel-switch-to",
+                &options,
+                &agent,
+                Some(240.),
+                busy,
+                None,
+                move |this, next, _, cx| {
+                    this.put_own("/config/lowUsage/otherAgent", json!(next), &base, cx)
+                },
+                w,
+                cx,
+            );
+            list.push(fields::editor_row(
+                &p,
+                "coordinator-panel-switch-to",
+                RowSpec::new(SWITCH_TO.0)
+                    .description(SWITCH_TO.1)
+                    .dependent()
+                    .here(self.changed_here("/config/lowUsage/otherAgent", cx)),
+                control,
+            ));
+        }
+        fields::settings_section(&p, "When usage runs low", None, None, list)
+            .map(|section| section.into_any_element())
+    }
+
+    /// Where threads run: a rule per computer, as in Settings.
+    fn computer_rules(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.p;
+        let options = RULES.map(|(value, label)| SettingOption {
+            value: value.into(),
+            label: label.into(),
+        });
+        let mut list = Vec::new();
+        for computer in rows(&self.data["computerRules"].clone()) {
+            let (id, name) = (text(&computer["serverId"]), text(&computer["name"]));
+            if id.is_empty() {
+                continue;
+            }
+            let base = text(&computer["rule"]);
+            let own = self.draft["config"]["computerRules"][&id]["rule"].clone();
+            let rule = own.as_str().unwrap_or(&base).to_string();
+            let label = if computer["local"] == true {
+                ghostex_i18n::tr_args("{name} (this computer)", &[("name", &name)])
+            } else {
+                name.clone()
+            };
+            let back = id.clone();
+            let here = own.is_string().then(|| {
+                Here::Changed(bind_press(cx, move |this: &mut Self, _, cx| {
+                    this.put_rule(&back, None, cx)
+                }))
+            });
+            let element = format!("coordinator-panel-computer-{id}");
+            let busy = self.busy;
+            let control = fields::settings_select(
+                self,
+                &p,
+                element.clone(),
+                &options,
+                &rule,
+                Some(200.),
+                busy,
+                None,
+                move |this, next, _, cx| {
+                    let next =
+                        (next != base).then(|| json!({ "name": name.clone(), "rule": next }));
+                    this.put_rule(&id, next, cx)
+                },
+                w,
+                cx,
+            );
+            let mut spec = RowSpec::named(label).here(here);
+            if computer["offline"] == true {
+                spec = spec.description("Not connected now.");
+            }
+            list.push(fields::editor_row(&p, element, spec, control));
+        }
+        fields::settings_section(
+            &p,
+            "Where threads run",
+            Some("When agents may start work on each computer.".into()),
+            None,
+            list,
+        )
+        .map(|section| section.into_any_element())
+    }
+
+    fn put_rule(&mut self, id: &str, rule: Option<Value>, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if let Some(rules) = self.draft["config"]["computerRules"].as_object_mut() {
+            match rule {
+                Some(rule) => rules.insert(id.to_string(), rule),
+                None => rules.remove(id),
+            };
+        }
+        self.reset();
+        cx.notify();
+    }
+
+    /// Try thread: what a thread for a kind of work starts on.
+    fn try_thread(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let kinds: Vec<Value> = self
+            .kind_rows()
+            .into_iter()
+            .map(|row| row.kind)
+            .filter(|kind| kind["unused"] != true)
+            .collect();
+        let mut options: Choices = kinds
+            .iter()
+            .map(|kind| (text(&kind["id"]), text(&kind["name"])))
+            .collect();
+        options.push(("follow".into(), "Implement the approved design".into()));
+        let mut key = text(&self.aux["test"]);
+        if !options.iter().any(|option| option.0 == key) {
+            key = options[0].0.clone();
+        }
+        let mut body =
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .gap_3()
+                .child(self.note(
+                    "Choose a kind of work. The coordinator makes this choice for new tasks.",
+                ))
+                .child(self.menu("test", options, key.clone(), w, cx));
+        if let Some(kind) = kinds.iter().find(|kind| kind["id"] == key.as_str()) {
+            let models: Vec<_> = rows(&kind["models"]).iter().map(pick_label).collect();
+            let computer = match text(&kind["computer"]).as_str() {
+                "auto" => "Any free computer".to_string(),
+                "main" => "Main computer".to_string(),
+                "" => "Default computer".to_string(),
+                id => text(&pick(&self.data["computerRules"], "serverId", &json!(id))["name"]),
+            };
+            let starts = if models.len() > 1 && kind["mostLeft"] == true {
+                "Starts with the one that has the most left to use before its reset."
+            } else if models.len() > 1 {
+                "Starts with the first that has room."
+            } else {
+                "A model you name in the chat takes priority."
+            };
+            body = body
+                .child(format!("{}  ·  {computer}", models.join(", ")))
+                .child(self.note(starts));
+        } else {
+            body = body.child("Continue with the original designer in the same thread. If unavailable, keep the work waiting until you choose a replacement.");
+        }
+        body.child(self.btn("list", "Back to thread models", false, |t, _| t.go(""), cx))
+            .into_any_element()
+    }
+
+    /// The rows of Settings > Coordinators, as this coordinator uses them.
+    fn rules(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if !self.follows_settings() {
+            return self
+                .note("Update Ghostex on that computer to change this coordinator's thread models here.")
+                .into_any_element();
+        }
+        if self.screen == "try" {
+            return self.try_thread(w, cx);
+        }
+        let p = self.p;
+        let look = WorkKindsLook {
+            palette: p,
+            rows: self.kind_rows(),
+            agents: rows(&self.data["agents"]).to_vec(),
+            no_room: self.data["noRoom"].clone(),
+            computers: computer_options(&self.data["computerRules"]),
+            own_kinds: true,
+            lists: true,
+            coming: false,
+        };
+        let list = self.kinds.update(cx, |kinds, cx| {
+            kinds.show(look);
+            kinds.rows(|_| true, cx)
+        });
+        let mut foot = h_flex().w_full().flex_wrap().gap_2();
+        if !self.fresh() {
+            foot = foot.child(self.btn("ask", "Ask agent", false, |t, _| t.go("ask"), cx))
+        }
+        let foot = foot
+            .child(self.btn("try", "Try thread", false, |t, _| t.go("try"), cx))
+            .child(div().flex_1())
+            .child(fields::settings_button(
+                &p,
+                "coordinator-panel-add-kind",
+                "Add kind of work",
+                Some(fields::icon::PLUS),
+                ButtonVariant::Outline,
+                self.busy,
+                None,
+                |this: &mut Self, window, cx| {
+                    this.kinds.update(cx, |kinds, cx| kinds.add(window, cx));
+                },
+                cx,
+            ));
+        let models = fields::settings_section(
+            &p,
+            "Thread models",
+            Some(
+                "The same as in Settings. What you change here counts only in this coordinator."
+                    .into(),
+            ),
+            None,
+            list,
+        )
+        .map(|section| section.child(foot));
+        let usage = self.low_usage(w, cx);
+        let computers = self.computer_rules(w, cx);
+        v_flex()
             .w_full()
             .min_w_0()
-            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
-            .child(trigger);
-        fields::editor_row(
-            &p,
-            "computer",
-            RowSpec::new("Computer").stacked(self.stacked),
-            control.into_any_element(),
-        )
-    }
-
-    fn machines(&self, inherit: bool) -> Choices {
-        let m = &self.data["computers"];
-        let name = |v: &Value| {
-            let r = pick(&m["rows"], "id", v);
-            if r.is_null() {
-                if v.is_null() {
-                    "Not set".into()
-                } else {
-                    format!("{} · offline", text(v))
-                }
-            } else {
-                format!(
-                    "{}{}",
-                    text(&r["name"]),
-                    if r["available"] == true {
-                        ""
-                    } else {
-                        " · unavailable"
-                    }
-                )
-            }
-        };
-        let mut items = vec![];
-        if inherit {
-            items.push(("".into(), "Use Everything else".into()))
-        }
-        items.push((
-            "default".into(),
-            format!("Default computer · {}", name(&m["host"])),
-        ));
-        items.push((
-            "main".into(),
-            format!("Main machine · {}", name(&m["main"])),
-        ));
-        // Whichever is free when the thread starts, by the rules in Settings > Coordinators.
-        items.push(("auto".into(), "Any free computer".into()));
-        items.extend(
-            rows(&m["rows"])
-                .iter()
-                .map(|r| (text(&r["id"]), format!("Pin to {}", name(&r["id"])))),
-        );
-        items
-    }
-    fn choice(&self, r: &Value) -> (String, String) {
-        let fb = &self.draft["config"]["fallback"];
-        let model = if text(&r["agent"]).is_empty() { fb } else { r };
-        let a = pick(&self.data["agents"], "agentId", &model["agent"]);
-        let m = pick(&a["models"], "value", &model["model"]);
-        let name = if text(&model["agent"]).is_empty() {
-            "Shared work settings".into()
-        } else if text(&model["model"]).is_empty() {
-            text(&a["name"])
-        } else if m.is_null() {
-            format!("{} · unavailable", text(&model["model"]))
-        } else {
-            text(&m["label"])
-        };
-        let mut id = text(&r["computer"]);
-        if id.is_empty() {
-            id = text(&fb["computer"])
-        }
-        if id.is_empty() {
-            id = "default".into()
-        }
-        (
-            format!("{name}  {}", text(&model["effort"])),
-            self.machines(false)
-                .into_iter()
-                .find(|p| p.0 == id)
-                .map(|p| p.1)
-                .unwrap_or_else(|| format!("{id} · unavailable")),
-        )
-    }
-
-    fn rules(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
-        let mut body = v_flex().w_full().min_w_0().flex_shrink_0().gap_3();
-        let cfg = self.draft["config"].clone();
-        let rules = rows(&cfg["rules"]);
-        if self.screen == "try" {
-            let mut options: Choices = rules
-                .iter()
-                .enumerate()
-                .map(|(i, r)| (i.to_string(), format!("{}  {}", i + 1, text(&r["when"]))))
-                .collect();
-            options.push(("fallback".into(), "Everything else".into()));
-            options.push(("follow".into(), "Implement the approved design".into()));
-            let key = text(&self.aux["test"]);
-            body=body.child(self.note("Choose the first case that fits. The coordinator makes this choice for new tasks.")).child(self.menu("test",options,key.clone(),w,cx));
-            if key == "follow" {
-                body=body.child("Continue with the original designer in the same thread. If unavailable, keep the work waiting until you choose a replacement.")
-            } else {
-                let r = key
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|i| rules.get(i))
-                    .unwrap_or(&cfg["fallback"]);
-                let (m, c) = self.choice(r);
-                body = body.child(format!("{m}  ·  {c}")).child(self.note(
-                    "A one-time pick takes priority. The target checks availability before launch.",
-                ))
-            }
-            return body
-                .child(self.btn("list", "Back to rules", false, |t, _| t.go(""), cx))
-                .into_any_element();
-        }
-        // A path the draft no longer has draws the list of rules.
-        let edited = (!self.edit.is_empty())
-            .then(|| self.draft.pointer(&self.edit).cloned())
-            .flatten();
-        if let Some(r) = edited {
-            let fallback = self.edit.ends_with("fallback");
-            let i = self
-                .edit
-                .rsplit('/')
-                .next()
-                .unwrap()
-                .parse::<usize>()
-                .unwrap_or(0);
-            if !fallback {
-                body = body.child("When the task is about").child(self.field(
-                    &format!("{}/when", self.edit),
-                    text(&r["when"]),
-                    w,
-                    cx,
-                ))
-            } else {
-                body = body.child("Everything else")
-            }
-            let agents = &self.data["agents"];
-            let a = pick(agents, "agentId", &r["agent"]);
-            let m = pick(&a["models"], "value", &r["model"]);
-            let mut opts = vec![(
-                "".into(),
-                if fallback {
-                    "Shared work settings".into()
-                } else {
-                    "Use Everything else".into()
-                },
-            )];
-            opts.extend(
-                rows(agents)
-                    .iter()
-                    .map(|a| (text(&a["agentId"]), text(&a["name"]))),
-            );
-            let mut picks = vec![self.option_row("agent", "Agent", opts, text(&r["agent"]), w, cx)];
-            if !a.is_null() {
-                let mut opts = vec![("".into(), "Agent default".into())];
-                opts.extend(
-                    rows(&a["models"])
-                        .iter()
-                        .map(|v| (text(&v["value"]), text(&v["label"]))),
-                );
-                picks.push(self.option_row("model", "Model", opts, text(&r["model"]), w, cx));
-                if !rows(&m["efforts"]).is_empty() {
-                    let steps = rows(&m["efforts"])
-                        .iter()
-                        .map(|v| EffortStep::plain(text(&v["value"]), text(&v["label"])))
-                        .collect();
-                    picks.push(self.effort_row(steps, text(&r["effort"]), w, cx));
-                }
-            }
-            let mut machine = text(&r["computer"]);
-            if fallback && machine.is_empty() {
-                machine = "default".into()
-            }
-            picks.push(self.computer_row(!fallback, machine, w, cx));
-            body=body.children(fields::settings_section(&p,"",None,None,picks)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
-            let mut actions = h_flex().flex_wrap().gap_2();
-            if !fallback {
-                for (id, label, step) in [("up", "Move up", -1), ("down", "Move down", 1)] {
-                    if let Some(j) = i.checked_add_signed(step).filter(|j| *j < rules.len()) {
-                        actions = actions.child(self.btn(
-                            id,
-                            label,
-                            false,
-                            move |t, _| {
-                                t.draft["config"]["rules"]
-                                    .as_array_mut()
-                                    .unwrap()
-                                    .swap(i, j);
-                                t.edit = format!("/config/rules/{j}");
-                                t.reset()
-                            },
-                            cx,
-                        ))
-                    }
-                }
-                actions = actions.child(self.btn(
-                    "remove",
-                    "Remove",
-                    false,
-                    move |t, _| {
-                        t.draft["config"]["rules"].as_array_mut().unwrap().remove(i);
-                        t.edit.clear();
-                        t.go("")
-                    },
-                    cx,
-                ))
-            }
-            return body
-                .child(actions.child(div().flex_1()).child(self.btn(
-                    "back",
-                    "Back to rules",
-                    false,
-                    |t, _| {
-                        t.edit.clear();
-                        t.go("")
-                    },
-                    cx,
-                )))
-                .into_any_element();
-        }
-        let mut bar = h_flex().flex_wrap().gap_2().child(self.btn(
-            "add",
-            "+ Add case",
-            false,
-            |t, _| {
-                let rules = t.draft["config"]["rules"].as_array_mut().unwrap();
-                t.edit = format!("/config/rules/{}", rules.len());
-                rules.push(json!({"when":"","agent":"","model":"","effort":"","computer":""}));
-                t.reset()
-            },
-            cx,
-        ));
-        if !self.fresh() {
-            bar = bar.child(self.btn("ask", "Ask agent", false, |t, _| t.go("ask"), cx))
-        }
-        body = body.child(bar.child(div().flex_1()).child(self.btn(
-            "try",
-            "Try thread",
-            false,
-            |t, _| t.go("try"),
-            cx,
-        )));
-        let mut list = Vec::new();
-        for (i, r) in rules.iter().chain([&cfg["fallback"]]).enumerate() {
-            let (model, computer) = self.choice(r);
-            let last = i == rules.len();
-            let label = if last {
-                "Everything else".into()
-            } else {
-                format!("{:02}   {}", i + 1, text(&r["when"]))
-            };
-            let detail = format!("{model}  ·  {computer}");
-            list.push(
-                div()
-                    .id(("case", i))
-                    .w_full()
-                    .role(gpui::Role::Button)
-                    .aria_label(label.clone())
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hsla(ui_hover_wash(p.foreground))))
-                    .child(fields::settings_list_item_wrapped(
-                        &p,
-                        label,
-                        div().child(detail).into_any_element(),
-                        Some(fields::muted_icon(&p, fields::icon::CHEVRON_RIGHT, 16.)),
-                    ))
-                    .on_press(cx, move |t, _, cx| {
-                        if t.busy {
-                            return;
-                        }
-                        t.edit = if last {
-                            "/config/fallback".into()
-                        } else {
-                            format!("/config/rules/{i}")
-                        };
-                        t.go("");
-                        cx.notify()
-                    })
-                    .into_any_element(),
-            );
-        }
-        body.children(fields::settings_section(&p, "", None, None, list))
-            .child(
-                self.note(
-                    "First match wins for new work. Follow-ups stay with their original worker.",
-                ),
-            )
-            .child(self.note("Unavailable picks wait for you. No automatic substitutions."))
+            .flex_shrink_0()
+            .gap(px(28.))
+            .children(models)
+            .children(usage)
+            .children(computers)
             .into_any_element()
     }
     fn editor(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1366,7 +1450,7 @@ impl ControlPanel {
         match self.screen {
             "saveAs" => return body.child("Profile name")
                   .child(self.field("@name",text(&self.aux["name"]),w,cx))
-                  .child(self.note("Copies rules, prompts and checks. Goal, instructions, standing rules, memory and first message stay private."))
+                  .child(self.note("Copies thread models, prompts and checks. Goal, instructions, standing rules, memory and first message stay private."))
                   .child(self.btn("save-profile","Save profile",true,|t,cx|t.request("saveProfile",cx),cx))
                   .into_any_element(),
             "ask" => {
@@ -1384,7 +1468,25 @@ impl ControlPanel {
             }
             "review" => {
                 let mut diff=vec![];
-                changes("",&self.data["draft"],&self.draft,&mut diff);
+                // The rows Settings has too are said as their rows say them; `rules` and `fallback`
+                // are only how an older Ghostex reads the kinds of work.
+                let rest = |draft: &Value| {
+                    let mut draft = draft.clone();
+                    if let Some(config) = draft["config"].as_object_mut() {
+                        config.retain(|key, _| {
+                            !OWN_ROWS.contains(&key.as_str()) && key != "rules" && key != "fallback"
+                        });
+                    }
+                    draft
+                };
+                own_row_changes(
+                    &self.data["draft"]["config"],
+                    &self.draft["config"],
+                    &self.data["agents"],
+                    &self.data["computerRules"],
+                    &mut diff,
+                );
+                changes("", &rest(&self.data["draft"]), &rest(&self.draft), &mut diff);
                 let touches_shared = self.draft["sharedMemory"] != self.data["draft"]["sharedMemory"]
                     || self.draft["sharedStandingRules"] != self.data["draft"]["sharedStandingRules"];
                 body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else if touches_shared{"Shared items apply to every coordinator in this project; other changes apply only to this coordinator."}else{"Only this coordinator will change."}));
@@ -1764,6 +1866,25 @@ impl ControlPanel {
                     w,
                     cx,
                 )];
+                if self.follows_settings() {
+                    let workers = vec![
+                        self.own_switch(
+                            "coordinator-panel-continue-workers",
+                            CONTINUE_WORKERS,
+                            "/config/continueWorkers",
+                            d["continueWorkers"] == true,
+                            cx,
+                        ),
+                        self.own_switch(
+                            "coordinator-panel-close-finished",
+                            CLOSE_FINISHED,
+                            "/config/closeFinished",
+                            d["closeFinished"] == true,
+                            cx,
+                        ),
+                    ];
+                    body = body.children(fields::settings_section(&p, "", None, None, workers));
+                }
                 if effective(&c, &d, "mode") == "custom" {
                     body = body
                         .children(fields::settings_section(&p, "", None, None, rows_for_mode))
@@ -2084,7 +2205,6 @@ impl ControlPanel {
         };
         self.last_page[group] = index;
         self.tab = index;
-        self.edit.clear();
         self.go("");
         if index == 7 {
             self.request("preview", cx)
@@ -2252,7 +2372,6 @@ impl Render for ControlPanel {
                             t.draft = t.data["pending"]["draft"].clone();
                             t.proposal = true;
                             // The rule that was open may not exist in the proposal.
-                            t.edit.clear();
                             t.go("review")
                         },
                         cx,
@@ -2318,7 +2437,6 @@ impl Render for ControlPanel {
                     false,
                     |t, _| {
                         t.draft = t.data["draft"].clone();
-                        t.edit.clear();
                         t.proposal = false;
                         t.go("")
                     },
@@ -2368,6 +2486,7 @@ impl Render for ControlPanel {
             ));
         }
 
+        let dialog = self.kinds.update(cx, |kinds, cx| kinds.dialog(w, cx));
         let status = if self.busy && (self.data.is_object() || self.loading_visible) {
             "Working…"
         } else if self.fresh() {
@@ -2476,6 +2595,7 @@ impl Render for ControlPanel {
                 }
             }))
             .child(shell::settings_layout(nav, fixed.child(body).child(bottom)))
+            .children(dialog)
     }
 }
 

@@ -17,7 +17,7 @@
 //! the item indexes; wrap each item in `reorder_row(page, list, index, slot, item, on_move, cx)`
 //! and its grip in `reorder_handle(..)`; `reorder_options` sets the list's look and gesture.
 use super::super::palette::SettingsPalette;
-use super::SettingsPage;
+use super::SelectOwner;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, AppContext as _, Bounds, Context, CursorStyle, DragMoveEvent,
@@ -424,15 +424,15 @@ pub(crate) fn move_index<T: Clone>(items: &[T], from: usize, to: usize) -> Vec<T
     next
 }
 
-fn state_of<'a, V: SettingsPage>(page: &'a mut V, list: &str) -> &'a mut ReorderState {
-    page.field_states()
+fn state_of<'a, V: SelectOwner>(page: &'a mut V, list: &str) -> &'a mut ReorderState {
+    page.select_fields()
         .reorders
         .entry(SharedString::from(list.to_string()))
         .or_default()
 }
 
 /// Keeps a frame ticker running while the list animates, drags or auto-scrolls.
-fn ensure_ticker<V: SettingsPage>(page: &mut V, list: &str, cx: &mut Context<V>) {
+fn ensure_ticker<V: SelectOwner>(page: &mut V, list: &str, cx: &mut Context<V>) {
     let state = state_of(page, list);
     if state.ticking {
         return;
@@ -474,12 +474,12 @@ fn ensure_ticker<V: SettingsPage>(page: &mut V, list: &str, cx: &mut Context<V>)
 }
 
 /// Sets how list `list` looks and starts while dragged (keep it the same on every render).
-pub(crate) fn reorder_options<V: SettingsPage>(page: &mut V, list: &str, options: ReorderOptions) {
+pub(crate) fn reorder_options<V: SelectOwner>(page: &mut V, list: &str, options: ReorderOptions) {
     state_of(page, list).options = options;
 }
 
 /// Registers the scroll container the list auto-scrolls while an item is dragged near its edges.
-pub(crate) fn reorder_scroll_container<V: SettingsPage>(
+pub(crate) fn reorder_scroll_container<V: SelectOwner>(
     page: &mut V,
     list: &str,
     handle: ScrollHandle,
@@ -489,7 +489,7 @@ pub(crate) fn reorder_scroll_container<V: SettingsPage>(
 
 /// The scroll handle of a list that scrolls itself (Arrange views): created once and kept with
 /// the list's drag state, for the list's `track_scroll` and its auto-scroll.
-pub(crate) fn reorder_scroll_handle<V: SettingsPage>(page: &mut V, list: &str) -> ScrollHandle {
+pub(crate) fn reorder_scroll_handle<V: SelectOwner>(page: &mut V, list: &str) -> ScrollHandle {
     state_of(page, list)
         .options
         .scroll
@@ -499,7 +499,7 @@ pub(crate) fn reorder_scroll_handle<V: SettingsPage>(page: &mut V, list: &str) -
 
 /// The display order of `len` items: the saved order, or the live order while one is dragged.
 /// A drag that ended where the list could not see it puts the item back.
-pub(crate) fn reorder_order<V: SettingsPage>(
+pub(crate) fn reorder_order<V: SelectOwner>(
     page: &mut V,
     list: &str,
     len: usize,
@@ -516,16 +516,19 @@ pub(crate) fn reorder_order<V: SettingsPage>(
 }
 
 /// Whether item `index` of `list` is lifted (dragged, or gliding into its slot after a drop).
-pub(crate) fn reorder_is_dragging<V: SettingsPage>(page: &mut V, list: &str, index: usize) -> bool {
-    page.field_states().reorders.get(list).is_some_and(|state| {
-        state.dragging.is_some_and(|(from, _)| from == index)
-            || state.dropping.is_some_and(|drop| drop.index == index)
-    })
+pub(crate) fn reorder_is_dragging<V: SelectOwner>(page: &mut V, list: &str, index: usize) -> bool {
+    page.select_fields()
+        .reorders
+        .get(list)
+        .is_some_and(|state| {
+            state.dragging.is_some_and(|(from, _)| from == index)
+                || state.dropping.is_some_and(|drop| drop.index == index)
+        })
 }
 
 /// True once after a drag on `list` ended: the click a release fires on the item it lifted is not
 /// a toggle (the `didDragRef` of the React hover buttons).
-pub(crate) fn reorder_take_just_dragged<V: SettingsPage>(page: &mut V, list: &str) -> bool {
+pub(crate) fn reorder_take_just_dragged<V: SelectOwner>(page: &mut V, list: &str) -> bool {
     state_of(page, list)
         .just_dragged
         .take()
@@ -555,7 +558,7 @@ pub(crate) fn reorder_handle(
 }
 
 /// Commits the drag of `list` at its live slot (a release anywhere over the lifted item).
-fn drop_lifted<V: SettingsPage>(
+fn drop_lifted<V: SelectOwner>(
     page: &mut V,
     list: &str,
     on_move: &dyn Fn(&mut V, usize, usize, &mut Window, &mut Context<V>),
@@ -600,7 +603,7 @@ fn drop_lifted<V: SettingsPage>(
 /// lifts out and follows the pointer while dragged, and a release commits the move with
 /// `on_move(from, to)`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn reorder_row<V: SettingsPage>(
+pub(crate) fn reorder_row<V: SelectOwner>(
     page: &mut V,
     list: &str,
     index: usize,
