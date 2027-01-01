@@ -39,10 +39,14 @@ const RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 const STATE_SENDING: &str = "sending";
 const STATE_SENT: &str = "sent";
 const STATE_REFUSED: &str = "refused";
+const STATE_TAKEN_BACK: &str = "takenBack";
 
 /// Refusal for an id whose attempt was cut off by a gxserver restart and that the agent's
 /// transcript does not show: it may still be in the agent's hands, so it is never typed again.
 pub(crate) const SEND_OUTCOME_UNKNOWN: &str = "sendOutcomeUnknown";
+
+/// Refusal for an id whose message its person took back (`take_back`). The words may go under another id.
+pub(crate) const SEND_TAKEN_BACK: &str = "sendTakenBack";
 
 /// Response extension naming the send, for the send-failure log.
 #[derive(Clone)]
@@ -76,6 +80,19 @@ pub(crate) enum Begin {
     InFlight(watch::Receiver<bool>),
     /// An attempt was being sent when gxserver stopped.
     Interrupted { since_ms: i64, needles: Vec<String> },
+    /// Its person edited or removed the message before any copy of it came.
+    TakenBack,
+}
+
+/// What became of a wish to take a message back.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TakeBack {
+    /// Nothing went out under its id, and nothing will.
+    Done,
+    /// It is being typed right now.
+    InFlight,
+    /// It went out, or was cut off by a restart: the row says which, and no copy is typed again either way.
+    TooLate,
 }
 
 /// How an attempt ended.
@@ -227,8 +244,46 @@ pub(crate) fn begin(
                 needles: serde_json::from_str(&stored_needles).unwrap_or_default(),
             })
         }
+        Some((state, ..)) if state == STATE_TAKEN_BACK => Ok(Begin::TakenBack),
         _ => start_attempt(&db, attempt, key, endpoint, needles).map(Begin::Send),
     }
+}
+
+/// Refuses every send that comes with this id from here on, unless one went out before: a copy can still be on its way
+/// over a connection the client gave up on. The id is reserved as for a send, so whichever comes first wins.
+pub(crate) fn take_back(
+    paths: &GxserverPaths,
+    key: &SendRequestKey,
+) -> Result<TakeBack, DomainStateError> {
+    let Ok(_reserved) = reserve_attempt(paths, key) else {
+        return Ok(TakeBack::InFlight);
+    };
+    let db = open_gxserver_database(paths).map_err(internal_error)?;
+    let written = db
+        .execute(
+            r#"
+            INSERT INTO session_chat_send_requests (
+              projectId, sessionId, sendRequestId, endpoint, state, createdAtMs, updatedAtMs
+            ) VALUES (?1, ?2, ?3, '', ?4, ?5, ?5)
+            ON CONFLICT (projectId, sessionId, sendRequestId) DO UPDATE SET
+              state = excluded.state, updatedAtMs = excluded.updatedAtMs
+            WHERE state IN (?4, ?6)
+            "#,
+            params![
+                key.project_id,
+                key.session_id,
+                key.send_request_id,
+                STATE_TAKEN_BACK,
+                now_ms(),
+                STATE_REFUSED,
+            ],
+        )
+        .map_err(sql_error)?;
+    Ok(if written > 0 {
+        TakeBack::Done
+    } else {
+        TakeBack::TooLate
+    })
 }
 
 /// Claims an id whose earlier attempt was interrupted, for a send the user asked for again
@@ -579,6 +634,12 @@ where
             Ok(Begin::Sent(result)) => {
                 return replay(endpoint_path, request_id, result, &send_request_id)
             }
+            Ok(Begin::TakenBack) => {
+                return with_send_request_id(
+                    domain_error_response(endpoint_path, request_id, taken_back()),
+                    &send_request_id,
+                );
+            }
             Ok(Begin::InFlight(mut done)) => {
                 if tokio::time::timeout(IN_FLIGHT_WAIT, done.wait_for(|done| *done))
                     .await
@@ -627,6 +688,13 @@ where
                 );
             }
         }
+    }
+}
+
+pub(crate) fn taken_back() -> DomainStateError {
+    DomainStateError {
+        code: SEND_TAKEN_BACK,
+        message: "You took this message back before it arrived.".to_string(),
     }
 }
 

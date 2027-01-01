@@ -12,6 +12,7 @@ pub(crate) async fn handle_events(
     method: Method,
     uri: Uri,
 ) -> Response<Body> {
+    let arrived = std::time::Instant::now();
     let request_id = request_id(&headers);
     let Ok(ws) = ws else {
         let message = if method == Method::OPTIONS {
@@ -103,6 +104,10 @@ pub(crate) async fn handle_events(
         recent_preview: asks("recentPreview"),
         flow_lanes: asks("flowLanes"),
     };
+    // The list the phone still holds, so it gets only what changed (sessions_list_history.rs).
+    let list_position = query_value(&uri, "listPosition")
+        .and_then(|value| super::sessions_list_history::ListPosition::from_query(&value));
+    let first_messages = first_messages(query_value(&uri, "first").as_deref());
     // The sign-in page's address and its sign-in id go to sockets on the main token or the owner's
     // session from outside a Ghostex pane, and to the owner's paired phones (a device token that
     // names its phone), Q216 in gx-chat-core questions/sign_in.rs. That includes the owner's other
@@ -122,6 +127,23 @@ pub(crate) async fn handle_events(
                         || state.security.session_tokens.is_owner_session(token)
                 }))
         && !headers.contains_key(crate::audit::CALLER_SESSION_HEADER);
+    // A phone that logs its connections names each one (phone_net_log/timings.rs).
+    let net_link = authentication
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|device| {
+            crate::phone_net_log::PhoneLinkTimings::new(
+                &state.paths,
+                device.device_id(),
+                query_value(&uri, "netLink"),
+                super::phone_link_log::stream_name(mode),
+                arrived,
+            )
+        })
+        .map(Arc::new);
+    if let Some(link) = &net_link {
+        link.signed_in();
+    }
     ws.on_upgrade(move |socket| {
         handle_event_socket_scoped(
             socket,
@@ -133,7 +155,10 @@ pub(crate) async fn handle_events(
                 catalog_revision,
                 cut_outputs,
                 list_shape,
+                list_position,
+                first_messages,
                 sign_in_link,
+                net_link,
             },
             authentication.flatten(),
         )
@@ -150,7 +175,32 @@ pub(crate) struct SocketOptions {
     pub(crate) catalog_revision: Option<String>,
     pub(crate) cut_outputs: bool,
     pub(crate) list_shape: super::sessions_list_stream::SummaryShape,
+    pub(crate) list_position: Option<super::sessions_list_history::ListPosition>,
+    /// What the client would send as soon as the socket is open (`first=`).
+    pub(crate) first_messages: std::collections::VecDeque<Message>,
     pub(crate) sign_in_link: bool,
+    pub(crate) net_link: Option<Arc<crate::phone_net_log::PhoneLinkTimings>>,
+}
+
+/// The most messages and characters `first=` may bring; a client sends the rest once it is open.
+const MAX_FIRST_MESSAGES: usize = 16;
+const MAX_FIRST_CHARS: usize = 8 * 1024;
+
+/// The client's first messages out of the socket's own request, a JSON array, so a chat is
+/// subscribed one round trip sooner than by a message sent once the socket is open. They are
+/// handled exactly as if they had come over the socket, a Collab guest's limits included.
+fn first_messages(value: Option<&str>) -> std::collections::VecDeque<Message> {
+    let Some(value) = value.filter(|value| value.len() <= MAX_FIRST_CHARS) else {
+        return Default::default();
+    };
+    match serde_json::from_str::<Value>(value) {
+        Ok(Value::Array(messages)) if messages.len() <= MAX_FIRST_MESSAGES => messages
+            .iter()
+            .filter(|message| message.is_object())
+            .map(|message| Message::Text(message.to_string().into()))
+            .collect(),
+        _ => Default::default(),
+    }
 }
 
 /// What one `/api/events` socket carries, picked by its `stream` query value.
@@ -315,8 +365,15 @@ pub(crate) async fn handle_event_socket_scoped(
         catalog_revision,
         cut_outputs,
         list_shape,
+        list_position,
+        mut first_messages,
         sign_in_link,
+        net_link,
     } = options;
+    if let Some(link) = &net_link {
+        link.socket_open();
+    }
+    let sender_net_link = net_link.clone();
     let guest = only.is_some();
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
@@ -501,9 +558,20 @@ pub(crate) async fn handle_event_socket_scoped(
                 event
             };
             let event = chat_frames.pass(event);
+            let timed = sender_net_link.as_ref().map(|link| {
+                let kind = event
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                (link, kind, event.text().len())
+            });
+            let mut left = timed.as_ref().map_or(0, |(_, _, bytes)| *bytes);
             let sent = match deflater.as_mut() {
                 Some(deflater) => match deflater.frame(&event.text()) {
-                    Some(bytes) => socket_sender.send(Message::Binary(bytes.into())).await,
+                    Some(bytes) => {
+                        left = bytes.len();
+                        socket_sender.send(Message::Binary(bytes.into())).await
+                    }
                     None => break,
                 },
                 None => send_event_message(&mut socket_sender, event).await,
@@ -511,6 +579,9 @@ pub(crate) async fn handle_event_socket_scoped(
             if sent.is_err() {
                 sender_send_failed.store(true, std::sync::atomic::Ordering::Relaxed);
                 break;
+            }
+            if let Some((link, kind, bytes)) = timed {
+                link.frame_sent(kind.as_deref(), bytes, left);
             }
         }
     };
@@ -529,6 +600,7 @@ pub(crate) async fn handle_event_socket_scoped(
             state.clone(),
             outbound_tx.clone(),
             list_shape,
+            list_position,
         )
     });
     use super::phone_link_log::PhoneLinkEnd;
@@ -549,7 +621,12 @@ pub(crate) async fn handle_event_socket_scoped(
             _ = DeviceSocket::revoked(device_socket.as_ref()) => break PhoneLinkEnd::Revoked,
             _ = outbound_tx.wait_for_overflow() => break PhoneLinkEnd::Overflow,
             _ = tokio::time::sleep_until(silent_until), if phone => break PhoneLinkEnd::NoAnswer,
-            message = socket_receiver.next() => message,
+            message = async {
+                match first_messages.pop_front() {
+                    Some(message) => Some(Ok(message)),
+                    None => socket_receiver.next().await,
+                }
+            } => message,
         };
         let Some(message) = message else {
             break if phone_closed {
@@ -596,6 +673,11 @@ pub(crate) async fn handle_event_socket_scoped(
             }
         }
         if let Message::Text(text) = &message {
+            if let Some(link) = &net_link {
+                if text.contains("\"subscribeSessionChat\"") {
+                    link.chat_asked();
+                }
+            }
             super::chat_frame_dedupe::note_client_message(text, &thread_patches);
         }
         if !handle_event_client_message(

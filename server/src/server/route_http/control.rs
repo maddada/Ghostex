@@ -510,6 +510,10 @@ pub(super) async fn route_control_http(
                 &body_json,
             )
         }
+        crate::phone_net_log::ENDPOINT => {
+            crate::phone_net_log::handle_phone_net_log_http(&state, &caller, request_id, &body_json)
+                .await
+        }
         crate::agent_controls::AGENT_CONTROLS_ENDPOINT => {
             crate::agent_controls::handle_agent_controls_http(
                 &state,

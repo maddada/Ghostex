@@ -180,6 +180,23 @@ const INSIDE_WORDS: &[&str] = &[
 const RAW_MARKS: &[&str] = &["::", "://", "os error", "error:", "exit code", "--", "…"];
 const LONGEST: usize = 180;
 
+/// The chat's own sentences about a message to another computer. They hold the computer's name,
+/// which may be anything (`native-mac`, `build_2`), so they are shown as they are.
+const CANT_REACH: &str = " can’t be reached.";
+const CHECKING: (&str, &str) = ("Checking whether ", " already has it…");
+
+pub fn cant_reach(computer: &str) -> String {
+    format!("{computer}{CANT_REACH}")
+}
+
+pub fn checking(computer: &str) -> String {
+    format!("{}{computer}{}", CHECKING.0, CHECKING.1)
+}
+
+fn is_own(text: &str) -> bool {
+    text.ends_with(CANT_REACH) || (text.starts_with(CHECKING.0) && text.ends_with(CHECKING.1))
+}
+
 /// What the card says, and gxserver's own text when that says something else.
 pub struct NotSentWords {
     pub sentence: String,
@@ -206,7 +223,7 @@ pub fn not_sent_words(reason: &str) -> NotSentWords {
         .map(|(_, sentence)| *sentence);
     let sentence = match known {
         Some(sentence) => sentence,
-        None if reads_plainly(&raw) => &raw,
+        None if is_own(&raw) || reads_plainly(&raw) => &raw,
         None => UNKNOWN,
     };
     NotSentWords {
