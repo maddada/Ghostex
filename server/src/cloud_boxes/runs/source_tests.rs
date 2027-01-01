@@ -266,7 +266,10 @@ fn a_private_repository_is_refused() {
     let project = project();
     project.refused(&github, "isn't a public repository");
     // No advice to push may come without this.
-    project.refused(&github, "If it is real, take it out of the submodule's commits");
+    project.refused(
+        &github,
+        "If it is real, take it out of the submodule's commits",
+    );
 }
 
 #[test]
