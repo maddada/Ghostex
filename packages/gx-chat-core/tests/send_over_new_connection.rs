@@ -2223,3 +2223,121 @@ fn a_kept_message_stays_on_the_record_until_the_computer_has_taken_it() {
     phone.ok(Send);
     assert!(phone.record.is_none());
 }
+
+impl Phone {
+    /// Opened again with the computer there, and known to take a message once.
+    fn reopened_there(&self) -> Self {
+        let mut again = self.reopened(false);
+        again.computer.send_wait_ms = Some(ALONE_MS);
+        again.tell();
+        again
+    }
+
+    /// Sent with an Unsend of five seconds.
+    fn send_with_unsend(&mut self, text: &str, id: &str) {
+        let action: UserAction = serde_json::from_value(json!({ "type": "send", "text": text,
+            "sendRequestId": id, "unsendMs": 5_000,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }))
+        .expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+}
+
+/// The app is closed right after Enter, before the first call was answered. The computer is asked
+/// first, and it never got the message.
+#[test]
+fn a_message_closed_on_during_its_first_try_goes_by_itself() {
+    let mut phone = Phone::keeping();
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    assert_eq!(phone.called(Send), 1);
+    let mut again = phone.reopened_there();
+    assert!(again.kept().is_empty(), "it may well have arrived");
+    again.wait(1_000.0);
+    assert_eq!(asked_last(&again)["sendRequestId"], "id-1");
+    assert_eq!(again.called(Send), 0);
+    again.says_of_it(json!({ "waiting": false, "sent": false }));
+    assert_eq!(again.ids(Send), ["id-1"]);
+    again.ok(Send);
+    assert!(again.boxed.is_empty() && again.kept().is_empty() && again.not_sent().is_empty());
+    assert!(again.record.is_none());
+}
+
+#[test]
+fn a_message_closed_on_that_did_arrive_is_not_sent_again() {
+    let mut phone = Phone::keeping();
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    let mut again = phone.reopened_there();
+    again.wait(1_000.0);
+    again.says_of_it(json!({ "waiting": false, "sent": true }));
+    again.wait(120_000.0);
+    assert_eq!(again.called(Send), 0);
+    assert!(again.boxed.is_empty() && again.kept().is_empty());
+    assert!(again.record.is_none());
+}
+
+/// The app is closed during the first try, and the computer is away when it is opened again.
+#[test]
+fn a_message_closed_on_waits_visibly_while_its_computer_is_away() {
+    let mut phone = Phone::keeping();
+    phone.send("hello", "id-1");
+    let mut again = phone.reopened(true);
+    assert_eq!(again.kept(), ["hello"]);
+    assert!(again.boxed.is_empty());
+    let mut third = again.reopened(true);
+    assert_eq!(third.kept(), ["hello"]);
+    third.computer.send_wait_ms = Some(ALONE_MS);
+    third.offline(false);
+    assert_eq!(third.ids(Send), ["id-1"]);
+    third.ok(Send);
+    assert!(third.record.is_none() && third.boxed.is_empty());
+}
+
+/// The app is closed while the message can still be unsent, without a connection.
+#[test]
+fn a_message_closed_on_during_its_unsend_goes_by_itself() {
+    let mut phone = Phone::keeping();
+    phone.offline(true);
+    phone.send_with_unsend("hello", "id-1");
+    assert_eq!(phone.called(Send), 0);
+    let mut again = phone.reopened(true);
+    assert_eq!(again.kept(), ["hello"]);
+    again.computer.send_wait_ms = Some(ALONE_MS);
+    again.offline(false);
+    assert_eq!(again.ids(Send), ["id-1"]);
+    assert!(again.boxed.is_empty());
+}
+
+/// A new message right after the start does not pass the one the app was closed on.
+#[test]
+fn a_message_closed_on_goes_ahead_of_a_new_one() {
+    let mut phone = Phone::keeping();
+    phone.send("message 0", "id-0");
+    phone.ok(Save);
+    let mut again = phone.reopened_there();
+    again.send("message 1", "id-1");
+    for _ in 0..4 {
+        let (_, method, _) = again.out.first().cloned().expect("a call is out");
+        again.ok(method);
+        if again.called(Send) == 2 {
+            break;
+        }
+    }
+    assert_eq!(again.ids(Send), ["id-0", "id-1"]);
+}
+
+/// A computer from before these questions can't say whether it has the message: the person decides,
+/// as before.
+#[test]
+fn a_message_closed_on_comes_back_when_an_older_computer_can_not_be_asked() {
+    let mut phone = Phone::keeping();
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    let mut again = phone.reopened(false);
+    again.wait(1_000.0);
+    again.refused(Ask, "unknownMethod");
+    again.wait(120_000.0);
+    assert_eq!(again.called(Send), 0);
+    assert_eq!(again.boxed, ["hello"]);
+}
