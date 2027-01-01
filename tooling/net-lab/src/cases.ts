@@ -375,9 +375,9 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
 }
 
 /** The network is away for `ms`, and a message is sent 1 s into it. `known`: the phone is told; otherwise every packet is lost in silence. */
-const sentWhileAway = (title: string, ms: number, known: boolean): Case => ({
+const sentWhileAway = (title: string, ms: number, known: boolean, route: Route = 'tailscale'): Case => ({
   title,
-  route: 'tailscale',
+  route,
   async run(lab, phone, sent) {
     await chatOpen(lab, phone);
     const broken = known ? lab.noNetwork(phone, true, true) : lab.wifi(phone, false);
@@ -1199,6 +1199,18 @@ const cases: Record<string, Case> = {
   }),
   '6s': sentWhileAway('Wi-Fi carries nothing for 5 s, and a message is sent 1 s into it', 5000, false),
   '6t': sentWhileAway('No network at all for 5 s, and a message is sent 1 s into it', 5000, true),
+  '6so': sentWhileAway(
+    'Wi-Fi carries nothing for 5 s, and a message is sent 1 s into it; paired through Easy Connect only',
+    5000,
+    false,
+    'easyConnectOnly'
+  ),
+  '6to': sentWhileAway(
+    'No network at all for 5 s, and a message is sent 1 s into it; paired through Easy Connect only',
+    5000,
+    true,
+    'easyConnectOnly'
+  ),
   '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) =>
     lab.network.cable('home', { delay: 140.5, mbit: 100 })
   ),
