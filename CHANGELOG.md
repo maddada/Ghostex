@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🌊 Ghostex Flow and the browser
+
+- **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.
