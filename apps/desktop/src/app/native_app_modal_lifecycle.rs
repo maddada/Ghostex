@@ -399,9 +399,14 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn native_app_modal_kind(&self) -> Option<GpuiAppModalKind> {
-        let in_window = self.in_window_modal.as_ref().map(|modal| modal.kind);
-        let in_window = in_window.or(self.in_window_modal_opening);
-        in_window.or_else(|| self.native_app_modal.as_ref().map(|modal| modal.kind))
+        // The browser app has no dialog inside the window yet; its dialogs are its own.
+        #[cfg(not(ghostex_web))]
+        if let Some(kind) =
+            (self.in_window_modal.as_ref().map(|modal| modal.kind)).or(self.in_window_modal_opening)
+        {
+            return Some(kind);
+        }
+        self.native_app_modal.as_ref().map(|modal| modal.kind)
     }
 
     /// The one switch from a modal kind to its native opener. `open_message` is
