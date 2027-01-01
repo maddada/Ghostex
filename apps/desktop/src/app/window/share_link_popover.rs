@@ -73,7 +73,7 @@ impl ShareLinkTarget {
 }
 
 thread_local! {
-    /// The Share link popover's window, open or closed since.
+    /// The Share window's own window, open or closed since.
     static OPEN: Cell<Option<AnyWindowHandle>> = const { Cell::new(None) };
     /// The popover that asked for each link since Ghostex started, by its pending action's id. It
     /// hears how that went (`share_link_created`, `share_link_failed`) while it is still open.
@@ -212,7 +212,7 @@ pub(crate) fn is_port_share_blocked(port: u16, process: Option<&str>) -> Option<
     None
 }
 
-/// Opens the frosted Share link popover window for a Live page or localhost port, in the middle of
+/// Opens the frosted Share window for a Live page or localhost port, in the middle of
 /// the screen `over` is on (the main screen when that one is gone). There is one at a time.
 pub(crate) fn open_share_link_popover(
     target: ShareLinkTarget,
@@ -266,12 +266,12 @@ fn open_centered(
     OPEN.set(opened.ok().map(Into::into));
 }
 
-/// Whether the Share link popover is open.
+/// Whether the Share window is open.
 pub(crate) fn share_link_popover_is_open(cx: &App) -> bool {
     OPEN.get().is_some_and(|open| cx.windows().contains(&open))
 }
 
-/// Closes the Share link popover if it is open, and says whether it was.
+/// Closes the Share window if it is open, and says whether it was.
 pub(crate) fn close_share_link_popover(cx: &mut App) -> bool {
     let Some(open) = OPEN.get().filter(|_| share_link_popover_is_open(cx)) else {
         return false;
@@ -980,7 +980,7 @@ pub(crate) fn share_link_failed(id: &str, reason: &str, cx: &mut App) {
     }
 }
 
-/// A share link the Share link popover's Create queued has landed (`app/pending_actions.rs`), and
+/// A share link the Share window's Create queued has landed (`app/pending_actions.rs`), and
 /// the sidebar's row is gone. The popover shows the link; if it was closed, a toast does.
 ///
 /// CDXC:Sharing 2026-12-28 DECISION:

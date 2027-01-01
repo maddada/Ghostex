@@ -1396,8 +1396,8 @@ pub(crate) fn exported_page_url(url: &str) -> String {
     format!("{}/export", url[..end].trim_end_matches('/'))
 }
 
-/// A Live page card's ⋯ menu command that the app runs, not the chat core: Share link and the
-/// desktop's Export (`event` is the host message the old buttons sent).
+/// A Live page card's ⋯ menu command that the app runs, not the chat core: Share and the
+/// browser's Export (`event` is the host message the old buttons sent).
 pub(super) const PAGE_CARD_HOST_COMMAND: &str = "pageCardHost";
 
 /// The toggle key of a page card's ⋯ menu (menu_toggle.rs).
