@@ -452,6 +452,42 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
   return lab.wifi(phone, true);
 }
 
+/** The phone is paired through Easy Connect alone and gets a key of its own, for which the computer starts its helper again. */
+const afterPairing = (what: string, { oneWay, tap }: { oneWay?: number; tap?: true } = {}): Case => ({
+  title: `The first 15 s after pairing through Easy Connect only, ${what}`,
+  route: 'easyConnectOnly',
+  unpaired: true,
+  async run(lab, phone) {
+    if (oneWay !== undefined) lab.network.cable('home', { delay: oneWay, mbit: 100 });
+    const { answer } = lab.change();
+    const from = await lab.pairNow(phone);
+    const listFresh = await after(phone, 'list.fresh', from);
+    let chat: Measures = {};
+    if (tap && listFresh !== null) {
+      await Bun.sleep(Math.max(0, from + listFresh + 1000 - Date.now()));
+      phone.tell('open', { chat: lab.chat, marker: answer });
+      const { at } = await phone.event('chat.open', 10, from);
+      chat = { chatAfterTap: await after(phone, 'chat.live', at) };
+    }
+    await Bun.sleep(Math.max(0, from + 15_000 - Date.now()));
+    const links = phone.links(from);
+    const first = links.find(({ state }) => state === 'connected');
+    const ended = first && links.find(({ at, state }) => at > first.at && state === 'disconnected');
+    const again = ended && links.find(({ at, state }) => at > ended.at && state === 'connected');
+    if (links.findLast(({ state }) => !state.startsWith('connecting'))?.state !== 'connected')
+      phone.faults.push('not connected after 15 s');
+    return {
+      listFresh,
+      linkUp: first === undefined ? null : first.at - from,
+      // Left out when the first connection holds all the time.
+      ...(ended === undefined
+        ? {}
+        : { linkEnded: ended.at - from, linkAgain: again === undefined ? null : again.at - from }),
+      ...chat,
+    };
+  },
+});
+
 /**
  * On a slow way the list still loads when, one second after it was asked for, the terminal of another session is
  * opened. A connection that is only slow must stay. Needs a long list: --sessions 400.
@@ -599,31 +635,10 @@ const cases: Record<string, Case> = {
     kept: sharedKeyAndOtherKeepAlive,
     run: coldStart,
   },
-  '2p': {
-    title:
-      'The first 15 s after pairing through Easy Connect only, the list on screen; the phone gets a key of its own',
-    route: 'easyConnectOnly',
-    unpaired: true,
-    async run(lab, phone) {
-      const from = await lab.pairNow(phone);
-      const listFresh = await after(phone, 'list.fresh', from);
-      await Bun.sleep(Math.max(0, from + 15_000 - Date.now()));
-      const links = phone.links(from);
-      const first = links.find(({ state }) => state === 'connected');
-      const ended = first && links.find(({ at, state }) => at > first.at && state === 'disconnected');
-      const again = ended && links.find(({ at, state }) => at > ended.at && state === 'connected');
-      if (links.findLast(({ state }) => !state.startsWith('connecting'))?.state !== 'connected')
-        phone.faults.push('not connected after 15 s');
-      return {
-        listFresh,
-        linkUp: first === undefined ? null : first.at - from,
-        // Left out when the first connection holds all the time.
-        ...(ended === undefined
-          ? {}
-          : { linkEnded: ended.at - from, linkAgain: again === undefined ? null : again.at - from }),
-      };
-    },
-  },
+  '2p': afterPairing('the list on screen'),
+  '2p3': afterPairing('300 ms round trip', { oneWay: 140.5 }),
+  '2p6': afterPairing('600 ms round trip', { oneWay: 290.5 }),
+  '2pc': afterPairing('a chat tapped 1 s after the list was fresh', { tap: true }),
   '23a': turnedAway(
     'Cold start, the computer shows another host key than before, without Easy Connect',
     'addressOnly',

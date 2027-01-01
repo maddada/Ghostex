@@ -44,6 +44,7 @@ const WORDS: Record<string, string> = {
   linkUp: 'connected',
   linkEnded: 'first connection ended',
   linkAgain: 'connected again',
+  chatAfterTap: 'tap to chat',
 };
 const seconds = (ms: number) =>
   ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
