@@ -36,6 +36,17 @@ struct Seen {
     at: SystemTime,
 }
 
+impl Seen {
+    /// Whether Notepad held text that has not reached the file since.
+    fn misses_in(&self, file: &Path) -> bool {
+        let saved_since = file
+            .metadata()
+            .and_then(|file| file.modified())
+            .is_ok_and(|saved| saved > self.at);
+        self.unsaved && !saved_since
+    }
+}
+
 pub(crate) fn run(command_args: &[String], cwd: &Path, file: &Path) -> io::Result<Ended> {
     let (program, program_args) = command_args
         .split_first()
@@ -70,22 +81,23 @@ pub(crate) fn run(command_args: &[String], cwd: &Path, file: &Path) -> io::Resul
         seen = Some(now);
         eprintln!("Save your text in Notepad, then close Notepad or press Enter here.");
         forget_keys();
-        while is_open(window) && key_pressed() != Some(ENTER) {
+        while is_open(window) {
             if let Some(now) = look(&name) {
                 seen = Some(now);
+            }
+            match key_pressed() {
+                Some(ESCAPE) => break,
+                Some(ENTER) if seen.as_ref().is_some_and(|seen| seen.misses_in(file)) => {
+                    eprintln!("Not saved yet. Save it in Notepad first, or press Esc to go on with the text from before.");
+                }
+                Some(ENTER) => break,
+                _ => {}
             }
             std::thread::sleep(LOOK_EVERY);
         }
     }
     // Only the window's own close keeps text unsaved without a question: a tab's asks.
-    let Some(seen) = seen.filter(|seen| seen.unsaved && !is_open(seen.window)) else {
-        return Ok(Ended::With(status));
-    };
-    let saved_since = file
-        .metadata()
-        .and_then(|file| file.modified())
-        .is_ok_and(|saved| saved > seen.at);
-    if saved_since {
+    if !seen.is_some_and(|seen| !is_open(seen.window) && seen.misses_in(file)) {
         return Ok(Ended::With(status));
     }
     eprintln!(

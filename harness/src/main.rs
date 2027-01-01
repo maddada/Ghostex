@@ -19,7 +19,7 @@ fn main() {
     // a Notepad whose start ends at once, as older ones may
     let quick = std::env::var_os("QUICK").is_some();
     let shell = std::env::var("SHELL_EXE").unwrap_or("powershell.exe".into());
-    let encoded = base64::engine::general_purpose::STANDARD.encode(if quick { format!("Start-Process notepad.exe -ArgumentList '\"{file}\"'") } else { script("notepad.exe", &file) }.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(if quick { format!("Start-Process notepad.exe -ArgumentList '\"{file}\"'") } else { script(&std::env::var("EDITOR_CMD").unwrap_or("notepad.exe".into()), &file) }.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
     let args: Vec<String> = [shell.as_str(), "-NoLogo", "-NonInteractive", "-EncodedCommand", &encoded].map(String::from).to_vec();
     use windows_notepad::Ended;
     match windows_notepad::run(&args, std::path::Path::new("."), std::path::Path::new(&file)).unwrap() {
