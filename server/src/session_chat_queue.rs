@@ -1606,6 +1606,7 @@ impl ClaimedDelivery {
                 outcome
             }
             Begin::Sent(_) => Ok(()),
+            Begin::TakenBack => Err(crate::session_chat_send_requests::taken_back()),
             Begin::InFlight(_) | Begin::Interrupted { .. } => Err(DomainStateError::bad_request(
                 "This message is going to the agent now, so it can't be changed.",
             )),

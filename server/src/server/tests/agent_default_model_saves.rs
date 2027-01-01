@@ -180,6 +180,7 @@ async fn nobody_else_saves_one() {
         .as_str()
         .expect("a token")
         .to_string();
+    let _shares = crate::collab_shim::registry::test_lock().lock().await;
     let guest = format!("gxshare_{}", "a".repeat(43));
     crate::collab_shim::registry::set(vec![ShareScope {
         share_id: "share".into(),

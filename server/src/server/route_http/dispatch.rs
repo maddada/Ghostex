@@ -946,6 +946,14 @@ async fn route_http_unboxed(
         return response;
     }
     if endpoint.path == super::super::held_answers::HOLD_ANSWER_ENDPOINT {
+        // This one reads the database, or writes to it.
+        if body_json["params"]["op"] == "check" {
+            let (state, headers) = (Arc::clone(&state), parts.headers.clone());
+            let check = move || {
+                super::super::held_answers::handle(&state, &headers, request_id, &body_json)
+            };
+            return super::super::blocking_section(check).await;
+        }
         return super::super::held_answers::handle(&state, &parts.headers, request_id, &body_json);
     }
     if let Some(response) =
@@ -1105,6 +1113,12 @@ async fn route_http_unboxed(
     .await
     {
         return response;
+    }
+    if endpoint.path == "/api/health/server" {
+        if let Principal::Device { device_id } = &caller {
+            let link = query_value(&parts.uri, "netLink");
+            crate::phone_net_log::endpoint_confirmed(&state.paths, device_id, link);
+        }
     }
     let request = RouteHttpRequest {
         state,

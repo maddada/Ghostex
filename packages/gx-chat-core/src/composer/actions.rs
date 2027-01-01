@@ -202,7 +202,8 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }
         // A row that was not sent (`composer/delivery.rs`): its words go back to the chat box.
         ActionKind::EditUnsent => {
-            crate::composer::delivery::edit_unsent(state, string_param(action, "promptId"))
+            let prompt_id = string_param(action, "promptId");
+            crate::composer::delivery::edit_unsent(state, context, prompt_id)
         }
         ActionKind::ToggleDeliveryDetails => {
             crate::composer::delivery_card::toggle_details(state, string_param(action, "promptId"));
@@ -283,7 +284,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }
         ActionKind::RemoveQueue => {
             let prompt_id = string_param(action, "promptId").to_string();
-            let mut effects = remove_queue(state, action);
+            let mut effects = remove_queue(state, context, action);
             effects.extend(crate::questions::actions::dismiss_send_failure(
                 state, context, &prompt_id,
             ));
@@ -1251,15 +1252,15 @@ const SIDE_CHAT_NOT_STASHED: &str = "Side chats can't be stashed. Send the messa
 pub(super) const PICTURES_NOT_EDITED: &str =
     "A message with pictures cannot be edited while it waits. Delete it and send it again.";
 
-fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
+fn remove_queue(state: &mut ChatState, context: &ChatContext, action: &UserAction) -> Vec<Effect> {
     let prompt_id = string_param(action, "promptId");
     // Remove on a message that was not sent (`composer/delivery.rs`), or Edit as the phone sends
     // it (`edit: true`, the queue row's own way of moving a row's text back to the chat box).
     if crate::composer::delivery::is_unsent(prompt_id) {
         return if action.param("edit").and_then(Value::as_bool) == Some(true) {
-            crate::composer::delivery::edit_unsent(state, prompt_id)
+            crate::composer::delivery::edit_unsent(state, context, prompt_id)
         } else {
-            crate::composer::delivery::remove_unsent(state, prompt_id)
+            crate::composer::delivery::remove_unsent(state, context, prompt_id)
         };
     }
     // Cancel on a message held for an offline computer.
