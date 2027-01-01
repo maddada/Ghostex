@@ -49,6 +49,7 @@ pub(super) fn build(
         })
         .collect();
     GroupBuild {
+        worker_order: Default::default(),
         core: Arc::new(GroupCore {
             group_id: format!("project:{project}"),
             storage_id: project.to_string(),

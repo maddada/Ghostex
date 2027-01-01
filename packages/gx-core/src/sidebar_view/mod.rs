@@ -79,8 +79,11 @@ pub(crate) use threads::{
 };
 pub(crate) mod view;
 mod work;
+mod worker_order;
 pub(crate) mod workspaces;
 mod worktree_fold;
+pub(crate) use worker_order::{crew_order, WorkerFacts};
+pub use worker_order::{CrewOrder, WorkerOrder};
 
 pub use active_projects::{
     project_list_merges_machines, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL,

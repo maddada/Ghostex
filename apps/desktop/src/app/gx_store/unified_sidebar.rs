@@ -322,6 +322,9 @@ pub(crate) struct UnifiedSidebarHost {
     /// The moment the booked rebuild is for, when a nested thread stops being recent or a snoozed
     /// one wakes (gx-core `UnifiedSidebarView::deadline_ms`).
     deadline_booked: Option<i64>,
+    /// The order of each unfolded coordinator's threads, kept from build to build until the minute
+    /// tick (worker_resort.rs).
+    pub(super) worker_order: ghostex_gx_core::WorkerOrder,
 }
 
 impl UnifiedSidebarHost {
@@ -412,6 +415,7 @@ impl UnifiedSidebarHost {
         let mut folds = self.saved.folds();
         folds.opened_last = list_inputs.ui.opened_last.clone();
         folds.reveal.clone_from(&self.reveal_target);
+        folds.worker_order.clone_from(&self.worker_order);
         folds
     }
 
@@ -952,6 +956,7 @@ impl UnifiedSidebarHost {
                 now_ms,
             );
         }
+        self.worker_order = std::mem::take(&mut view.worker_order);
         if let Some(watch) = self.reveal_watch.as_mut() {
             let ancestors = find_unified_row(&view, &watch.row_id).map(|found| found.ancestors);
             if let Some(ancestors) = ancestors.filter(|ancestors| *ancestors != watch.ancestors) {
@@ -1698,6 +1703,7 @@ impl GhostexGpuiApp {
         }
         self.track_native_unified_folds();
         self.gx_store_book_unified_deadline(deadline, cx);
+        self.gx_store_book_worker_resort(cx);
         if let Some(pending) = self.gx_store.unified_sidebar.pending_reveal.take() {
             self.gx_store_unified_reveal(&pending, cx);
         }

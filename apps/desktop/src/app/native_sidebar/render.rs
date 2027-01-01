@@ -817,6 +817,9 @@ fn track_pointer_presence(
 ) {
     let set_inside = move |inside: bool, cx: &mut gpui::App| {
         view.update(cx, |app, cx| {
+            if inside {
+                app.native_sidebar.pointer_moved_at = Some(web_time::Instant::now());
+            }
             if app.native_sidebar.pointer_inside == inside {
                 return;
             }
@@ -831,6 +834,13 @@ fn track_pointer_presence(
         })
     };
     let set_outside = set_inside.clone();
+    let set_scrolled = set_inside.clone();
+    let scrolled = hitbox.clone();
+    window.on_mouse_event(move |_: &gpui::ScrollWheelEvent, phase, window, cx| {
+        if phase == gpui::DispatchPhase::Capture && scrolled.is_hovered(window) {
+            set_scrolled(!cx.has_active_drag(), cx);
+        }
+    });
     window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
         if phase == gpui::DispatchPhase::Bubble {
             set_inside(!cx.has_active_drag() && hitbox.is_hovered(window), cx);
