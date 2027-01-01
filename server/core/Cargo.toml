@@ -96,3 +96,6 @@ core-foundation-sys = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+socket2 = { workspace = true }

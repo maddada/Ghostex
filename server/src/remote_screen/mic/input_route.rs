@@ -1898,10 +1898,12 @@ mod tests {
     /// through a new helper process instead of waiting for the next check.
     #[test]
     fn a_refused_connection_never_reached_the_helper() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let asked = audio_input_request(port, "secret", Some(&serde_json::json!({ "set": "x" })));
+        let closed = crate::test_home::RefusingPort::bind();
+        let asked = audio_input_request(
+            closed.port(),
+            "secret",
+            Some(&serde_json::json!({ "set": "x" })),
+        );
         assert!(matches!(asked, Err(AskError::NotReached(_))), "{asked:?}");
     }
 

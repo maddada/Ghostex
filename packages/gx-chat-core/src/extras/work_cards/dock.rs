@@ -265,6 +265,18 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // every project (`inbox_catch_up/items.rs`).
                 "holds": ask["holds"] == true,
             });
+            super::connect_card::place(
+                state,
+                &super::connect_card::ConnectRow {
+                    key: &key,
+                    item: text(item, "ref"),
+                    ask: ask_tag,
+                    title: text(ask, "text"),
+                    detail: text(ask, "detail"),
+                    command: text(ask, "command"),
+                },
+                &mut row,
+            );
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
             row["asker"] = ask["fromThread"].clone();
             row["askedAt"] = json!(at);

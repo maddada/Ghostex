@@ -194,6 +194,11 @@ pub(crate) fn closed_by_this_press(key: &str) -> bool {
     })
 }
 
+/// The latest press, by its number.
+pub(crate) fn latest_press() -> u64 {
+    LATEST.with(Cell::get).map_or(0, |press| press.serial)
+}
+
 /// Where the press going on now went down, in its window.
 pub(crate) fn press_position() -> Option<Point<Pixels>> {
     LATEST

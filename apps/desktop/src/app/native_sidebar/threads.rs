@@ -746,7 +746,7 @@ impl crate::GhostexGpuiApp {
             cx,
         );
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);
-        self.reveal_floating_sessions(cx);
+        self.reveal_opened_session(session_id, cx);
     }
 }
 
