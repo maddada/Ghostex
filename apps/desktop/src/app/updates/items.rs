@@ -8,17 +8,13 @@ use crate::app::helpers::remote::config::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::remote_conn::app_update::{
     UpdateQuestion, remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
+    update_ends_sessions,
 };
 use crate::prelude::*;
 use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
 
 /// This app's release version, which a server-only machine's gxserver is compared with.
 const APP_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
-
-/// Whether an update of the computer that sent `status` ends its terminals and agents. `platform` is its gxserver's own system: in WSL the sessions run inside Linux. A Windows computer that keeps them says so (server/src/app_update/ends_sessions.rs).
-fn update_ends_sessions(status: &Value) -> bool {
-    status["platform"] == "windows" && status["updateKeepsSessions"] != true
-}
 
 /// Whether dotted release `version` is `floor` or newer (numbers compared part by part; a part
 /// that is not a number, such as a build suffix, ends the comparison there).
