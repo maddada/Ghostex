@@ -15,9 +15,9 @@ use crate::composer::policy::{
     STOP_BUTTON_COOLDOWN_MS, TOUCH_COMPOSER_PLACEHOLDER,
 };
 use crate::composer::queue::{
-    is_queue_row_busy, queue_capabilities, queue_row_detail, queue_row_detail_markdown,
-    queue_row_more, queue_row_pictures, queue_row_pictures_not_in_text, queue_row_preview,
-    QUEUE_LONG_PRESS_MS,
+    is_queue_row_busy, next_in_queue, queue_capabilities, queue_row_detail,
+    queue_row_detail_markdown, queue_row_more, queue_row_pictures, queue_row_pictures_not_in_text,
+    queue_row_preview, QUEUE_LONG_PRESS_MS,
 };
 use crate::composer::queue_early;
 use crate::composer::suggestions::{composer_native_command, suggestion_popup};
@@ -304,6 +304,9 @@ pub fn queue(state: &ChatState) -> Queue {
     }
     // One paused before gxserver answered stands where it will have it.
     prompts.sort_by_key(|row| row.paused == Tri::Value(true));
+    if let Some(next) = next_in_queue(&prompts) {
+        prompts[next].next = true;
+    }
     Queue {
         capabilities,
         prompts,

@@ -291,6 +291,17 @@ pub fn queue_drop_place(kinds: &[QueueRowKind], from: usize, to: usize) -> usize
     to.clamp(from - above, from + below)
 }
 
+/// The row that goes out next: gxserver's `deliverable_head` (server/src/session_chat_queue.rs),
+/// read from what it says of each row. `None` while every one is paused, not sent or held back.
+pub fn next_in_queue(rows: &[crate::document::QueuedPrompt]) -> Option<usize> {
+    use crate::composer::queue_press::BEHIND_FAILED_WAIT_LABEL;
+    rows.iter().position(|row| {
+        row.paused.value() != Some(&true)
+            && row.state != "failed"
+            && row.wait_label.value().map(String::as_str) != Some(BEHIND_FAILED_WAIT_LABEL)
+    })
+}
+
 /// Both capability gates in one place: the daemon must have reported a `queue` array AND this
 /// host's transport must implement the method. Anything false hides that control outright instead
 /// of offering a button that 404s or silently does nothing.

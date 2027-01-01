@@ -132,6 +132,10 @@ pub struct QueuedPrompt {
     /// pause rows, this host can update one, and the row is not mid-flight.
     #[serde(default)]
     pub can_pause: bool,
+    /// The message that goes out next, or is on its way: the one that stands at the top of the
+    /// chat box (`composer::queue::next_in_queue`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub next: bool,
     /// What an entry of queued suggestions holds, one `{id, title, suggestionType: {id, word,
     /// icon}, takeBack: {label, command}}` each (`extras::suggestion_queue`); empty for a message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
