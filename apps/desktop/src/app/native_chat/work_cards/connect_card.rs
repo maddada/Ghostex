@@ -173,7 +173,7 @@ impl NativeChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if !url.is_empty() {
-                        crate::app::link_menu::open_link_in_default_browser(&url);
+                        crate::app::link_menu::open_link(&url, None, cx);
                     }
                     this.invoke(action.clone(), cx);
                 }))
