@@ -69,7 +69,7 @@ mod unix {
     use super::super::{GO, HEARD, NOT_STARTED, OUTPUT_FILE, RESULT_FILE, RUNNER_COMMAND, STARTED};
     use crate::ghostex_cli::launchers::{cli_command, running_program};
     use crate::platform::orphans;
-    use crate::session_details::end_kept_processes;
+    use crate::session_details::{end_kept_processes, KeptEnd};
 
     const TICK: Duration = Duration::from_millis(400);
     /// How long a command gets to end by itself after it was asked to.
@@ -284,8 +284,8 @@ mod unix {
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    // End any children still attached to the runner or its session.
-                    end_kept_processes(std::process::id(), None, LEFTOVER_GRACE);
+                    // End leftovers in this session, leaving independent services running.
+                    end_kept_processes(KeptEnd::Finished, LEFTOVER_GRACE);
                     return ending_of(status);
                 }
                 Ok(None) => {}
@@ -313,7 +313,7 @@ mod unix {
     /// Ends the command because it was asked for or its time is over, with everything it started;
     /// on Linux what left this session comes to this process when its parent ends.
     fn stop(mut child: Child, why: Ending) -> Ending {
-        end_kept_processes(std::process::id(), None, GRACE);
+        end_kept_processes(KeptEnd::Stopped, GRACE);
         // Whatever it is called, this one is this process's own child to end.
         let _ = child.kill();
         let _ = child.wait();

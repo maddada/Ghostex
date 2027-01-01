@@ -76,8 +76,10 @@ fn end_without_runner(runner: &Process) {
             return;
         }
         crate::session_details::end_kept_processes(
-            runner.pid,
-            Some(&runner.birth),
+            crate::session_details::KeptEnd::Lost {
+                pid: runner.pid,
+                birth: &runner.birth,
+            },
             Duration::from_secs(2),
         );
     }

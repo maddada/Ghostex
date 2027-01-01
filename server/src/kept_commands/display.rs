@@ -35,8 +35,7 @@ pub(crate) fn tasks_of(project_id: &str, session_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Adds them to a chat frame or read. What the agent does right now keeps its place: they are in
-/// the Session details then, and here again when the turn is over.
+/// Adds kept commands beside the agent's own tasks without replacing its foreground activity.
 pub(crate) fn insert_into_frame(
     frame: &mut Map<String, Value>,
     project_id: &str,

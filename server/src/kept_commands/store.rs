@@ -281,7 +281,17 @@ pub(super) fn set_runner(
         )
         .map_err(sql_error)?;
     if changed > 0 {
-        in_memory(id, |kept| kept.runner = Some(runner));
+        // A concurrent Stop (including one inside a restore transaction) can have
+        // recorded the request before the in-memory list had a runner to signal.
+        let mut stopped = false;
+        in_memory(id, |kept| {
+            stopped = kept.stop.is_some();
+            kept.runner = Some(runner.clone());
+        });
+        if stopped {
+            super::watch::ask_to_end(&runner);
+            return Ok(false);
+        }
     }
     Ok(changed > 0)
 }

@@ -502,9 +502,29 @@ fn read_claude_sections(
     Ok(())
 }
 
-/// The answer for `kept` stopped commands of Ghostex's own beside what came of the agent's. That
-/// the agent had none, or none that can be stopped, is no failure then: what is left of its own
-/// stays in the list.
+/// Both OpenCode backends report an empty Stop all as an error. After stopping
+/// a kept command, only the absence of more work is a success.
+fn opencode_stop_result(
+    kept: usize,
+    result: Result<Value, String>,
+) -> Result<Value, DomainStateError> {
+    match result {
+        Ok(response) => Ok(response),
+        Err(message)
+            if kept > 0
+                && matches!(
+                    message.as_str(),
+                    "No running background commands were found."
+                        | "The OpenCode session isn't running."
+                ) =>
+        {
+            Ok(json!({}))
+        }
+        Err(message) => Err(failure("failed", message)),
+    }
+}
+
+/// Add stopped kept commands to the agent's counts after its stop succeeded.
 fn with_kept(kept: usize, of_agent: Value) -> Value {
     let count = |name: &str| of_agent[name].as_u64().unwrap_or(0);
     json!({
@@ -601,19 +621,20 @@ pub(crate) async fn handle_stop_session_background_task_http(
         }
         if agent.as_deref() == Some("opencode") {
             let single = (!stop_all).then_some(task_id.as_str());
-            if crate::acp::channel::channel_state(&project_id, &session_id).is_some() {
+            if crate::acp::channel::channel_state(&project_id, &session_id).is_some()
+                || (kept > 0 && session["lifecycleState"] == "sleeping" && crate::acp::session_is_acp(&session))
+            {
                 let result = crate::acp::channel::stop_opencode_background(
                     &project_id,
                     &session_id,
                     single,
                 )
-                .await
-                .map_err(|message| failure("failed", message))?;
-                return Ok(result);
+                .await;
+                return opencode_stop_result(kept, result);
             }
             let folder =
                 crate::session_git_status::effective_session_git_cwd(&session, project.as_ref());
-            let (stopped_count, still_running) = tokio::task::spawn_blocking(move || {
+            let result = tokio::task::spawn_blocking(move || {
                 if stop_all {
                     super::opencode::stop_all_opencode_shells(&session, folder.as_deref())
                 } else {
@@ -622,13 +643,12 @@ pub(crate) async fn handle_stop_session_background_task_http(
                 }
             })
             .await
-            .map_err(|error| failure("internalError", error.to_string()))?
-            .map_err(|message| failure("failed", message))?;
-            return Ok(json!({
+            .map_err(|error| failure("internalError", error.to_string()))?;
+            return opencode_stop_result(kept, result.map(|(stopped_count, still_running)| json!({
                 "stopped": true,
                 "stoppedCount": stopped_count,
                 "stillRunningCount": still_running,
-            }));
+            })));
         }
         let home = state.paths.home_dir.clone();
         let pid_project_id = project_id.clone();
@@ -657,6 +677,12 @@ pub(crate) async fn handle_stop_session_background_task_http(
                     .map(|task| task.id.clone())
                     .collect();
                 if commands.is_empty() && !listed.is_empty() {
+                    if kept > 0 {
+                        return Ok(super::background_stop::StopOutcome {
+                            left_running: listed.iter().map(|task| task.id.clone()).collect(),
+                            ..Default::default()
+                        });
+                    }
                     return Err(super::background::WATCHES_NOT_STOPPABLE.to_string());
                 }
                 commands
@@ -736,5 +762,28 @@ pub(crate) async fn handle_stop_session_background_task_http(
             rpc_success(request_id, result),
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+#[cfg(test)]
+mod kept_commands {
+    #[test]
+    fn opencode_stop_all_counts_a_kept_command_alone_awake_or_asleep() {
+        let stop = |kept, message: &str| {
+            super::opencode_stop_result(kept, Err(message.to_string()))
+                .map(|response| super::with_kept(kept, response))
+        };
+        for message in [
+            "No running background commands were found.",
+            "The OpenCode session isn't running.",
+        ] {
+            let Ok(response) = stop(1, message) else {
+                panic!("Stop all failed after stopping the only command");
+            };
+            assert_eq!(response["stoppedCount"], 1);
+            assert_eq!(response["stillRunningCount"], 0);
+            assert!(stop(0, message).is_err());
+        }
+        assert!(stop(1, "The agent did not answer.").is_err());
     }
 }
