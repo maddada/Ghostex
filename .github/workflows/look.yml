@@ -6,12 +6,14 @@ permissions:
   contents: read
 jobs:
   look:
-    runs-on: windows-2025
-    timeout-minutes: 14
+    runs-on: windows-11-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
-        run: cargo build --release --manifest-path harness/Cargo.toml --target-dir C:\harness
+        run: |
+          cargo build --release --manifest-path harness/Cargo.toml --target-dir C:\harness
+          cargo build --release --manifest-path front/Cargo.toml --target-dir C:\harness
       - shell: powershell
         run: ./look.ps1
       - uses: actions/upload-artifact@v4
