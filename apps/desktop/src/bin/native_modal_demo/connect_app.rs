@@ -1,32 +1,34 @@
 //! Preview of "Use Ghostex in Another App", against made-up answers of gxserver. States: `pick`
 //! (default: the apps), `loading`, `opening` (the address never comes), `offline` (it can't be
-//! opened), `claude`, `grok-bot`, `chatgpt`, `openclaw`, `other` (each app's hand-over with an empty
-//! code), `own` (`claude` with the user's own address open), `wrong` (a wrong code), `ask` (the
+//! opened), `way` (the ways in), `funnel` (Tailscale isn't there), `funnel-https`, `funnel-allow`,
+//! `funnel-command`, `funnel-ready` (its next steps), `funnel-hand` (its address handed over),
+//! `claude`, `grok-bot`, `chatgpt`, `openclaw`, `other` (each app's hand-over with an empty
+//! code), `own` (the user's own address open), `wrong` (a wrong code), `ask` (the
 //! right code, nothing picked), `ask-send` (Send messages, two projects), `ask-computers` (two
 //! more computers, one of them away), `ask-unusual` (it signs
-//! in from an unusual address), `finishing`, `done`.
+//! in from an unusual address), `finishing`, `done`, `works` (it has come).
 use super::connect_app_modal::*;
-use gpui::{App, AppContext as _, Entity, Task, WindowHandle};
-use gpui_component::Root;
+use gpui::{App, AppContext as _, Task};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 const URL: &str = "https://k7m2p9qx4trd.opentunnel.example/mcp";
 
-fn kinds() -> Value {
+fn kinds(url: &str) -> Value {
     let kind = |id: &str, name: &str, handoff: Value, steps: Value, note: Value| json!({ "id": id, "name": name, "handoff": handoff, "steps": steps, "note": note });
     let open =
         |kind: &str, link: &str, copy: Value| json!({ "kind": kind, "link": link, "copy": copy });
-    json!([
+    let mut all = json!([
         kind(
             "grok-bot",
             "Grok Bot",
             open(
                 "copyMessage",
                 "https://x.ai/bot",
-                json!(format!("Add the MCP server {URL} and connect it."))
+                json!(format!(
+                    "Add the MCP server {url} with the name Ghostex and connect it."
+                ))
             ),
             json!(["Send this message to any of your Grok Bots."]),
             json!("Shared with all your Grok Bots.")
@@ -44,7 +46,7 @@ fn kinds() -> Value {
         kind(
             "chatgpt",
             "ChatGPT",
-            open("copyAddress", "https://chatgpt.com/plugins", json!(URL)),
+            open("copyAddress", "https://chatgpt.com/plugins", json!(url)),
             json!([
                 "Open chatgpt.com/plugins on the web, then + and Add custom MCP server.",
                 "Paste the address and choose OAuth.",
@@ -84,37 +86,58 @@ fn kinds() -> Value {
         kind(
             "openclaw",
             "OpenClaw",
-            json!({ "kind": "commands", "commands": ["openclaw gateway stop", format!("openclaw mcp add ghostex --url {URL} --transport streamable-http --auth oauth"), "openclaw mcp login ghostex", "openclaw gateway start"] }),
+            json!({ "kind": "commands", "commands": ["openclaw gateway stop", format!("openclaw mcp add ghostex --url {url} --transport streamable-http --auth oauth"), "openclaw mcp login ghostex", "openclaw gateway start"] }),
             json!(["Open the Control UI, then + and Plugins, and choose Add MCP server."]),
             Value::Null
         ),
         kind(
             "hermes-agent",
             "Hermes Agent",
-            json!({ "kind": "commands", "commands": [format!("hermes mcp add ghostex --url {URL} --auth oauth --connect-timeout 315")] }),
+            json!({ "kind": "commands", "commands": [format!("hermes mcp add ghostex --url {url} --auth oauth --connect-timeout 315")] }),
             json!([]),
             json!("On another computer, paste the final address back when it asks.")
         ),
         kind(
             "other",
             "Another app",
-            json!({ "kind": "copyAddress", "link": null, "copy": URL }),
+            json!({ "kind": "copyAddress", "link": null, "copy": url }),
             json!(["Add a remote MCP server with this address and OAuth."]),
             Value::Null
         ),
-    ])
+    ]);
+    all[0]["then"] = json!(
+        "Send it to any of your Grok Bots, then press Add connector, Connect and Continue there. A sign-in page opens in your browser."
+    );
+    all
 }
 
-fn read(connected: bool) -> Value {
+/// What gxserver would remember.
+#[derive(Default)]
+struct Fake {
+    approved: Cell<bool>,
+    own: Cell<bool>,
+    /// How often Tailscale was looked at: each time one more step is done.
+    looks: Cell<usize>,
+}
+
+const HOST: &str = "studio.example.ts.net";
+
+fn read(state: &str, fake: &Fake) -> Value {
+    let connected = fake.approved.get() && matches!(state, "done" | "works");
     let app = json!({
-        "id": "app-1", "name": "Claude", "kind": "claude", "returnHost": "claude.ai",
+        "id": "app-1", "name": "Grok Bot", "kind": "grok-bot", "returnHost": "grok.com",
         "level": "send", "projects": ["shop", "website"], "enabled": true, "signedIn": true,
-        "connectedAtMs": 1, "lastUsedAtMs": 1,
+        "connectedAtMs": 1, "lastUsedAtMs": (state == "works").then_some(2),
     });
+    let own = fake.own.get().then(|| format!("https://{HOST}"));
+    let url = own
+        .as_ref()
+        .map_or(URL.to_string(), |own| format!("{own}/mcp"));
     json!({
-        "on": true, "way": "tunnel", "ownAddress": null, "ownPort": 58790, "url": URL,
+        "on": true, "way": if own.is_some() { "own" } else { "tunnel" }, "ownAddress": own,
+        "ownPort": 58761, "url": url,
         "apps": if connected { json!([app]) } else { json!([]) },
-        "kinds": kinds(),
+        "kinds": kinds(&url),
         "projects": [
             { "id": "shop", "name": "Shop" },
             { "id": "website", "name": "Website" },
@@ -124,7 +147,22 @@ fn read(connected: bool) -> Value {
     })
 }
 
-fn answer(state: &str, params: &Value, approved: &Cell<bool>) -> ConnectAppAnswer {
+/// Tailscale on this computer: `funnel` has nothing yet, the others all up to MagicDNS.
+fn funnel(state: &str, fake: &Fake) -> Value {
+    let begun = if state == "funnel" { 0 } else { 3 };
+    let done = begun + fake.looks.get();
+    fake.looks.set(fake.looks.get() + 1);
+    let host = (done > 1).then_some(HOST);
+    json!({
+        "installed": done > 0, "signedIn": done > 1, "magicDns": done > 2, "https": done > 3,
+        "allowed": done > 4, "passes": done > 5, "host": host,
+        "address": host.map(|host| format!("https://{host}")),
+        "command": "tailscale funnel --bg --https=443 http://127.0.0.1:58761",
+        "portsTaken": false, "signInCommand": null,
+    })
+}
+
+fn answer(state: &str, params: &Value, fake: &Fake) -> ConnectAppAnswer {
     let refuse = |code: &str, message: &str| {
         Err(ConnectAppRefusal {
             code: code.to_string(),
@@ -132,13 +170,15 @@ fn answer(state: &str, params: &Value, approved: &Cell<bool>) -> ConnectAppAnswe
         })
     };
     match params["op"].as_str().unwrap_or_default() {
-        "read" => Ok(read(approved.get() && state == "done")),
+        "read" => Ok(read(state, fake)),
+        "funnel" => Ok(funnel(state, fake)),
         "openWindow" if state == "offline" => refuse(
             "outsideAppsFailed",
             "Ghostex couldn't get an address for this computer. Check that it is online, then try again.",
         ),
         "openWindow" => {
-            let mut opened = read(false);
+            fake.own.set(params["way"] == "own");
+            let mut opened = read(state, fake);
             opened["windowId"] = json!("window-1");
             opened["letsInAgain"] = json!([]);
             Ok(opened)
@@ -147,14 +187,12 @@ fn answer(state: &str, params: &Value, approved: &Cell<bool>) -> ConnectAppAnswe
             "wrongCode",
             "No app is waiting with this code. Check the characters on its page.",
         ),
-        "look" => {
-            let unusual = state == "ask-unusual";
-            Ok(json!({
-                "name": "Claude",
-                "returnHost": if unusual { "claude-login.example" } else { "claude.ai" },
-                "unusualHost": unusual,
-            }))
-        }
+        "look" if state == "ask-unusual" => Ok(json!({
+            "name": "Claude", "returnHost": "claude-login.example", "unusualHost": true,
+        })),
+        "look" => Ok(json!({
+            "name": "Grok Bot", "returnHost": "grok.com", "unusualHost": false,
+        })),
         "computers" if state == "ask-computers" => Ok(json!({ "computers": [
             { "id": "S2", "name": "Mini", "projects": [
                 { "id": "api", "name": "Shop API" },
@@ -163,95 +201,50 @@ fn answer(state: &str, params: &Value, approved: &Cell<bool>) -> ConnectAppAnswe
             { "id": "S3", "name": "Studio", "why": "Studio can't be reached right now." },
         ] })),
         "decide" => {
-            approved.set(params["yes"] == true);
+            fake.approved.set(params["yes"] == true);
             Ok(json!({}))
         }
         _ => Ok(json!({})),
     }
 }
 
-type Opened = (WindowHandle<Root>, Entity<GpuiConnectAppWindow>);
+fn calls(state: String) -> ConnectAppCalls {
+    let fake = Fake::default();
+    Rc::new(move |params, cx: &mut App| {
+        let op = params["op"].as_str().unwrap_or_default();
+        if state == "loading" || (state == "opening" && op == "openWindow") {
+            return cx.background_executor().spawn(std::future::pending());
+        }
+        Task::ready(answer(&state, &params, &fake))
+    })
+}
+
+/// The same made-up answers for the steps in Settings' page (`remote-apps-wizard-<state>`).
+pub(super) fn offer_to_settings(state: &str, cx: &mut App) {
+    if let Some(state) = state.strip_prefix("remote-apps-wizard-") {
+        cx.set_global(ConnectAppCallsInSettings(calls(state.to_string())));
+    }
+}
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
     let palette = demo.palette;
-    let approved = Rc::new(Cell::new(false));
-    let calls: ConnectAppCalls = {
-        let state = state.clone();
-        Rc::new(move |params, cx: &mut App| {
-            let op = params["op"].as_str().unwrap_or_default().to_string();
-            if state == "loading" || (state == "opening" && op == "openWindow") {
-                return cx.background_executor().spawn(std::future::pending());
-            }
-            Task::ready(answer(&state, &params, &approved))
-        })
-    };
+    let calls = calls(state.clone());
     let host: ConnectAppHost = Rc::new(|command, cx: &mut App| match command {
         ConnectAppCommand::Copied => eprintln!("copied"),
         ConnectAppCommand::OpenUrl(url) => eprintln!("open {url}"),
         ConnectAppCommand::OpenSettings => eprintln!("open Settings > Devices"),
         ConnectAppCommand::Closed => cx.quit(),
     });
-    let opened = super::open_modal_window(
+    let (window, view) = super::open_modal_window(
         CONNECT_APP_MODAL_WIDTH,
         CONNECT_APP_MODAL_INITIAL_HEIGHT,
         move |window, cx| cx.new(|cx| GpuiConnectAppWindow::new(palette, calls, host, window, cx)),
         cx,
     );
-    cx.spawn(async move |cx| walk(&state, opened, cx).await)
-        .detach();
-}
-
-/// Goes to the state the way a user does, one step after the other.
-async fn walk(state: &str, (window, view): Opened, cx: &mut gpui::AsyncApp) {
-    let step = async |cx: &mut gpui::AsyncApp,
-                      run: &dyn Fn(
-        &mut GpuiConnectAppWindow,
-        &mut gpui::Window,
-        &mut gpui::Context<GpuiConnectAppWindow>,
-    )| {
-        cx.background_executor()
-            .timer(Duration::from_millis(150))
-            .await;
-        let _ = window.update(cx, |_, window, cx| {
-            view.update(cx, |modal, cx| run(modal, window, cx))
-        });
-    };
-    let kind = match state {
-        "pick" | "loading" => return,
-        "grok-bot" | "chatgpt" | "openclaw" | "other" => state,
-        _ if state.is_empty() => return,
-        _ => "claude",
-    };
-    step(cx, &|modal, window, cx| {
-        modal.preview_pick(kind, window, cx)
-    })
-    .await;
-    if state == "own" {
-        return step(cx, &|modal, _, cx| modal.preview_own(cx)).await;
-    }
-    let asks = state.starts_with("ask");
-    if !(asks || matches!(state, "wrong" | "finishing" | "done")) {
-        return;
-    }
-    step(cx, &|modal, window, cx| {
-        modal.preview_code("H4W8PC", window, cx)
-    })
-    .await;
-    if matches!(state, "ask" | "wrong") {
-        return;
-    }
-    step(cx, &|modal, _, cx| {
-        modal.preview_choose(1, &["shop", "website"], cx)
-    })
-    .await;
-    if state == "ask-computers" {
-        step(cx, &|modal, _, cx| {
-            modal.preview_elsewhere(&[("S2", "api")], cx)
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |_, cx| {
+            GpuiConnectAppWindow::preview_walk(state, window, cx)
         })
-        .await;
-    }
-    if !asks {
-        step(cx, &|modal, window, cx| modal.preview_approve(window, cx)).await;
-    }
+    });
 }

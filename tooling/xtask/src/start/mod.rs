@@ -5,9 +5,9 @@ mod install;
 #[cfg(unix)]
 mod macos_prerequisites;
 mod sweep;
-mod windows;
+pub(crate) mod windows;
 #[cfg(windows)]
-mod windows_native;
+pub(crate) mod windows_native;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ pub struct Start {
     pub code_server_store_root: PathBuf,
 }
 
-const USAGE: &str = "cargo xtask start [--verbose|-v] [--profile] [--optimized] [--debug-info[=line-tables-only|limited|full]] [--build-only] [--install-only (Linux, Windows)] [--install-only=<staged app folder> (Linux)] [--isolated[=<variant>]] [--prepare-only (Windows)] [--machine (Windows)]";
+const USAGE: &str = "cargo xtask start [--verbose|-v] [--profile] [--optimized] [--debug-info[=line-tables-only|limited|full]] [--build-only] [--install-only (Linux, Windows)] [--install-only=<kept app folder>] [--isolated[=<variant>]] [--prepare-only (Windows)] [--machine (Windows)]";
 
 /// Refuses to replace the installed app from a shell that has a test server's `env.sh` loaded, before
 /// anything is built or closed.
@@ -159,7 +159,9 @@ pub fn run(args: &[String]) -> Res<i32> {
     };
     // CDXC:Build 2026-07-08-04:55:
     // The start builds the staged GPUI package and installs it to a stable, platform-appropriate location before launch. macOS refreshes shared resources, then installs to /Applications and opens through LaunchServices. Windows installs the staged CEF package to the per-user release layout (Program Files with --machine, or GHOSTEX_INSTALL_DIR; CDXC:Build 2026-10-07), creates a Start Menu shortcut, and launches that installed copy. Linux installs the flat CEF package under XDG data (or INSTALL_DIR), preserves gxserver/zmx sessions across the relaunch, and runs the installed executable.
-    let app_path = if is_darwin {
+    let app_path = if let Some(kept) = &opts.staged_app {
+        kept.clone()
+    } else if is_darwin {
         gpui_dir
             .join("build")
             .join("macos.noindex")
@@ -167,9 +169,7 @@ pub fn run(args: &[String]) -> Res<i32> {
     } else if targets_windows {
         gpui_dir.join("build").join("windows").join(&app_name)
     } else {
-        opts.staged_app
-            .clone()
-            .unwrap_or_else(|| gpui_dir.join("build").join("linux").join(&app_name))
+        gpui_dir.join("build").join("linux").join(&app_name)
     };
     let linux_packaged_app_path = if cfg!(target_os = "linux")
         && !is_wsl
@@ -506,10 +506,13 @@ impl Start {
     /// CDXC:Build 2026-10-02 WHY:
     /// `cargo xtask remote-start` builds on a rented Blacksmith machine and writes the result into the staged app here. Installing it must take the same path as a local start (close the running app, hand gxserver over, sync in place so live zmx sessions survive), so it reuses install_and_launch instead of copying files by hand.
     fn install_staged_build(&mut self) -> Res<i32> {
-        if self.is_darwin || self.is_wsl {
-            bail!("--install-only only installs Linux and native Windows builds for now.");
+        let kept = self.opts.staged_app.is_some();
+        if self.is_wsl || (self.is_darwin && !kept) {
+            bail!("--install-only only installs Linux and native Windows builds for now; on macOS it takes the folder of a kept app.");
         }
-        let staged_executable = if self.is_windows {
+        let staged_executable = if self.is_darwin {
+            self.app_path.join("Contents/MacOS").join(&self.app_name)
+        } else if self.is_windows {
             self.app_path.join("Ghostex.exe")
         } else {
             self.app_path.join(&self.app_name)
@@ -832,14 +835,18 @@ fn parse_options(args: &[String], targets_windows: bool) -> Res<Options> {
             continue;
         }
         if let Some(folder) = arg.strip_prefix("--install-only=") {
-            if !cfg!(target_os = "linux") || targets_windows {
-                bail!("--install-only=<folder> installs a kept Linux app; use --install-only on Windows.");
+            if targets_windows && !cfg!(windows) {
+                bail!("--install-only=<folder> installs a kept app of this computer's own system.");
             }
             opts.install_only = true;
-            opts.staged_app = Some(
-                fs::canonicalize(folder)
-                    .map_err(|error| format!("There is no staged app at {folder}: {error}."))?,
-            );
+            let found = fs::canonicalize(folder)
+                .map_err(|error| format!("There is no staged app at {folder}: {error}."))?;
+            // Windows resolves to the `\\?\C:` form, which the installer's PowerShell can't read.
+            opts.staged_app = Some(if cfg!(windows) {
+                std::path::absolute(folder)?
+            } else {
+                found
+            });
             continue;
         }
         match arg.as_str() {
@@ -897,6 +904,13 @@ pub fn runs_in_wsl() -> bool {
                 .unwrap_or_default()
                 .to_lowercase()
                 .contains("microsoft"))
+}
+
+/// The app folder a plain Windows start replaces: the per-user one, unless GHOSTEX_INSTALL_DIR says otherwise.
+pub fn windows_installed_app_path() -> PathBuf {
+    windows::resolve_install_paths(false, false, "Ghostex")
+        .map(|paths| PathBuf::from(paths.host_path))
+        .unwrap_or_default()
 }
 
 /// The installed app a plain (not isolated) native Linux start replaces and opens: the packaged copy (/opt/ghostex) unless INSTALL_DIR says otherwise, else XDG data.

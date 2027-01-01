@@ -12,6 +12,7 @@
 mod exec;
 mod home;
 mod launch;
+mod sandbox;
 
 pub use exec::run_if_requested;
 pub(crate) use exec::{apply, through_account};

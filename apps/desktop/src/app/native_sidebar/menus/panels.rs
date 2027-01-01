@@ -578,6 +578,11 @@ impl GhostexGpuiApp {
                                                     .child(ghostex_i18n::tr(tag).to_owned()),
                                             )
                                         })
+                                        // The computer of a project its name alone doesn't tell apart.
+                                        .when_some(item["computer"].as_str(), |row, machine| {
+                                            let icon = crate::app::gx_chat::session_directory::machine_icon(machine);
+                                            row.child(icon.element(13.0 * scale, scale, icon_color.into()))
+                                        })
                                         .when_some(item["suffix"].as_str(), |row, suffix| {
                                             row.child(
                                                 div()

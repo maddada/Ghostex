@@ -57,6 +57,9 @@ pub fn working_strip(state: &ChatState, context: &ChatContext, working: bool) ->
         .and_then(|activity| activity.get("kind"))
         .and_then(serde_json::Value::as_str)
         == Some("shells-running");
+    let thought = activity
+        .as_ref()
+        .is_some_and(|activity| activity["kind"] == super::working_card::LIVE_THOUGHT_KIND);
     let mut presentation = compute_activity_at(
         activity.as_ref(),
         state.extras.activity_now_ms.unwrap_or(context.now_ms),
@@ -75,7 +78,7 @@ pub fn working_strip(state: &ChatState, context: &ChatContext, working: bool) ->
         );
     }
     WorkingStrip {
-        label: (working && (activity.is_none() || background))
+        label: (working && (activity.is_none() || background || thought))
             .then(|| format!("{}\u{2026}", stint_word(state))),
         presentation,
         activity,

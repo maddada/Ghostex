@@ -188,6 +188,14 @@ pub struct StorageWrite {
     pub durable: bool,
 }
 
+/// A page's place in the list it was opened from, counted from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageStep {
+    pub at: u32,
+    pub of: u32,
+}
+
 /// What [`Effect::Open`] should open.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -198,6 +206,10 @@ pub enum OpenTarget {
         /// own browser.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         external: bool,
+        /// Where a Live page opened from Chat Resources stands among that list's pages: its window
+        /// shows Previous and Next page for it (`open_questions::step_page`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<PageStep>,
     },
     File {
         path: String,

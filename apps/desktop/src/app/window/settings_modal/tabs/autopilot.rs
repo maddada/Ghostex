@@ -1093,7 +1093,7 @@ pub(super) fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// A time as the page says it: "14:02" today, "Mon 14:02" this week, else the date.
+/// A time as the page says it: "2:02 PM" today, "Mon 2:02 PM" this week, else the date.
 pub(super) fn when(at: Option<&str>) -> String {
     let Some(at) = at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) else {
         return ghostex_i18n::tr("now").to_string();
@@ -1101,15 +1101,11 @@ pub(super) fn when(at: Option<&str>) -> String {
     let local = at.with_timezone(&chrono::Local);
     let now = chrono::Local::now();
     if local.date_naive() == now.date_naive() {
-        local.format("%H:%M").to_string()
+        crate::app::helpers::clock::moment(&local, "{time}")
     } else if (now - local).num_days() < 6 {
-        format!(
-            "{} {}",
-            crate::app::window::settings_modal::fields::dates::weekday(local),
-            local.format("%H:%M")
-        )
+        crate::app::window::settings_modal::fields::dates::day_and_time(local)
     } else {
-        crate::app::window::settings_modal::fields::dates::date(local, "%b %-d, %H:%M")
+        crate::app::window::settings_modal::fields::dates::date(local, "%b %-d, {time}")
     }
 }
 

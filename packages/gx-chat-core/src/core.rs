@@ -632,7 +632,8 @@ impl ChatCore {
             && self.context.now_ms == self.published_context.now_ms
             && self.context.utc_offset_minutes == self.published_context.utc_offset_minutes
             && self.context.clock_reads == self.published_context.clock_reads
-            && self.context.formatted_times == self.published_context.formatted_times;
+            && self.context.formatted_times == self.published_context.formatted_times
+            && self.context.clock_format == self.published_context.clock_format;
         let mut document = match probe {
             Some(probe) if same_clock => probe,
             _ => assemble_with(&self.state, &self.context, &mut self.assemble_cache),

@@ -1,4 +1,4 @@
-//! Automatic compaction for busy coordinators over the user's Compact chats threshold, holding
+//! Automatic compaction for coordinators, leads and sessions with a standing role, holding
 //! incoming thread reports and notes in arrival order while the coordinator compacts and releasing
 //! them once compaction finishes and the coordinator is idle.
 //!
@@ -34,9 +34,8 @@ const COORDINATOR_COMPACT_IDLE_MS: i64 = 4_000;
 /// User, on a coordinator compacted at 175K while Settings said 200K: "why we compact coordinator
 /// at 175k????", who then picked "Yes, at 200K as Settings shows" (Q3305) over compacting like
 /// ordinary chats: a coordinator compacts in a quiet moment from the size in Compact chats above,
-/// never below it. This replaces Q1116's start at 7/8 of that size. It does not wait for the 367K
-/// where Claude compacts an ordinary chat in use, because a coordinator takes many small steps and
-/// each reads the whole chat again.
+/// never below it. This replaces Q1116's start at 7/8 of that size. The 2026-12-31 token usage
+/// review chose 250K as the Claude default when the user has not saved a size.
 const COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS: i64 = 50_000;
 /// How far over its size a Coordinator v2 stops waiting for the ~50s pause and takes a short one.
 const COORDINATOR_COMPACT_OVERDUE_TOKENS: u64 = 10_000;
@@ -425,6 +424,17 @@ impl CoordinatorCompactionTracker {
                 });
             }
         }
+        for key in crate::agents::standing_role::standing_role_keys(db) {
+            if active_keys.insert(key.clone()) {
+                let lifecycle_state = sessions
+                    .get(&key)
+                    .map(|session| effective_lifecycle_state(&session));
+                tracked.push(coordinators::CoordinatorKeyLifecycle {
+                    key,
+                    lifecycle_state,
+                });
+            }
+        }
         self.entries.retain(|key, _| active_keys.contains(key));
         sync_gate_pruned(&active_keys);
         if tracked.is_empty() {
@@ -460,7 +470,13 @@ impl CoordinatorCompactionTracker {
                 match crate::agents::idle_compaction::IdleCompactAgent::of_session(&session) {
                     Some(agent) => (
                         agent_idle_settings.enabled(agent),
-                        agent_idle_settings.min_tokens(agent),
+                        if agent == crate::agents::idle_compaction::IdleCompactAgent::Claude {
+                            crate::agents::claude_idle_compaction::managed_idle_min_tokens(
+                                shared_settings.as_ref(),
+                            )
+                        } else {
+                            agent_idle_settings.min_tokens(agent)
+                        },
                     ),
                     None => (settings.idle_compaction, settings.min_tokens),
                 };
@@ -701,6 +717,9 @@ impl CoordinatorCompactionTracker {
                     if offline
                         || command.is_none()
                         || in_flight.contains(key)
+                        || coordinators::task_wait::active(&session)
+                        || crate::presentation::session_background_work_detected_at(&session)
+                            .is_some()
                         || retry_waiting
                         || failed_until.is_some_and(|until| now < until)
                         || crate::session_self_heal::daemon_lost(&key.0, &key.1)

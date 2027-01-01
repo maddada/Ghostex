@@ -79,6 +79,7 @@ pub mod sidebar_rail;
 pub mod sidebar_rail_off;
 mod sidebar_ui;
 mod sidebar_view;
+pub mod slack_links;
 mod start_failure;
 pub mod test_files;
 pub mod text_search;
@@ -125,8 +126,8 @@ pub use crate::focus::{
     ExternalFocusUpdate, FocusField, FocusOutcome, FocusState,
 };
 pub use crate::inbox_list::{
-    joined_inbox, InboxList, InboxProject, MachineInbox, MutedSpace, INBOX_READ_ENDPOINT,
-    INBOX_UPDATE_ENDPOINT,
+    joined_inbox, ping_order, InboxList, InboxProject, MachineInbox, MutedSpace,
+    INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::inbox_run::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunKind, InboxRunPhase,
@@ -321,9 +322,8 @@ pub use crate::sidebar_ui::{
     COLLAPSE_STORAGE_VERSION, HIDDEN_ITEMS_STORAGE_KEY, MACHINE_TAB_STORAGE_KEY,
     PROJECT_COLLECTIONS_STORAGE_KEY, SIDEBAR_WINDOW_SCOPE_ID,
 };
-pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::MergedProjectRow;
+pub use crate::sidebar_view::{merged_projects_as_drawn, MergedProjectRow};
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
     close_project_successor_group_order, finished_turn_waits_for_crew,
@@ -335,27 +335,28 @@ pub use crate::sidebar_view::{
     rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan, sidebar_mode_of_row,
     space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
     CloseAfterDoneInput, Collection, CollectionView, CollectionsState, CoordinatorBadge,
-    CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, DelayedSendInput,
-    DelayedSendView, DropLanding, DropWrites, EmptyState, ExtensionDock, FocusedRowSpace,
-    FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView,
-    LabelDeadline, LanePlan, LaneView, MachineChip, MachineFold, MachineNotice, MachineSummary,
-    MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OpenedLast, OrderItem, OrderKind,
-    PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats, ProjectDropLanding,
-    ProjectDropRow, ProjectSessionOrder, ProjectSlotPlan, ProjectTooltip, ProjectTooltipPart,
-    ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView, RetiredSidebarCache, RowNesting,
-    RowWorktree, SectionCollapse, SectionId, SectionView, SessionLink, SessionLinkGlyph,
-    SessionLinkKind, SessionLinkTone, SessionLinks, SessionLinksBadge, SessionLinksChatPill,
-    SessionLinksDisplay, SessionLinksRow, SessionMenuFacts, SessionRow, SessionSlotPlan,
-    SessionSortMode, SessionTiming, SessionView, SessionWork, ShowAllProjectsRow,
-    SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs, SidebarInputs, SidebarMode,
-    SidebarRevealPlan, SidebarSettings, SidebarUiState, SidebarUpdateWork, SidebarView,
-    SidebarViewModel, Space, SpaceFirstProject, SpaceSavedIcon, SpaceSleepPlan, SpaceSleepPlans,
-    SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState, SuggestedSessionLink, TagListItem,
-    TagListItemKind, TagPresentation, ThreadTally, TileStatus, TreeDropTarget, UnavailableState,
-    WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest, WorktreeView,
-    ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE,
-    ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS, HOME_SPACE_ID, HOME_SPACE_LABEL,
-    LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED, OTHER_SPACE_ID, PROJECT_SESSION_ORDER_SETTING_KEY,
+    CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, CrewOrder,
+    DelayedSendInput, DelayedSendView, DropLanding, DropWrites, EmptyState, ExtensionDock,
+    FocusedRowSpace, FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary,
+    GroupView, LabelDeadline, LanePlan, LaneView, MachineChip, MachineFold, MachineNotice,
+    MachineSummary, MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OpenedLast,
+    OrderItem, OrderKind, PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats,
+    ProjectDropLanding, ProjectDropRow, ProjectSessionOrder, ProjectSlotPlan, ProjectTooltip,
+    ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView,
+    RetiredSidebarCache, RowNesting, RowWorktree, SectionCollapse, SectionId, SectionView,
+    SessionLink, SessionLinkGlyph, SessionLinkKind, SessionLinkTone, SessionLinks,
+    SessionLinksBadge, SessionLinksChatPill, SessionLinksDisplay, SessionLinksRow,
+    SessionMenuFacts, SessionRow, SessionSlotPlan, SessionSortMode, SessionTiming, SessionView,
+    SessionWork, ShowAllProjectsRow, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs,
+    SidebarInputs, SidebarMode, SidebarRevealPlan, SidebarSettings, SidebarUiState,
+    SidebarUpdateWork, SidebarView, SidebarViewModel, Space, SpaceFirstProject, SpaceSavedIcon,
+    SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState,
+    SuggestedSessionLink, TagListItem, TagListItemKind, TagPresentation, ThreadTally, TileStatus,
+    TreeDropTarget, UnavailableState, WorkGithubIssue, WorkLinearIssue, WorkLinearProject,
+    WorkPullRequest, WorkerOrder, WorktreeView, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID,
+    ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE, ARMED_ACTION_DELAYED_SEND,
+    DAEMON_RETRY_INTERVAL_MS, HOME_SPACE_ID, HOME_SPACE_LABEL, LOCAL_MACHINE_ID,
+    MACHINE_STATE_CONNECTED, OTHER_SPACE_ID, PROJECT_SESSION_ORDER_SETTING_KEY,
     RENAME_SHAKE_FRESH_MS, SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL,
     SESSIONS_LOADING_TITLE, SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
 };
@@ -366,6 +367,7 @@ pub use crate::sidebar_view::{
     project_workspace_id, remote_window_workspace, toggle_all_project_ids, window_machine_tabs,
     window_spaces, window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
 };
+pub use crate::sidebar_view::{copies_on_other_computers, same_project_keys};
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };

@@ -556,10 +556,10 @@ pub(crate) fn figure(value: f64, metric: Metric) -> String {
     }
 }
 
-/// "Nov 4" for a day bucket, "14:00" for an hour bucket.
+/// "Nov 4" for a day bucket, "2:00 PM" for an hour bucket.
 pub(crate) fn bucket_label(bucket: &str) -> String {
     if let Some((_, hour)) = bucket.split_once('T') {
-        return format!("{hour}:00");
+        return crate::app::helpers::clock::shown(&format!("{hour}:00"));
     }
     chrono::NaiveDate::parse_from_str(bucket, "%Y-%m-%d")
         .map(|d| d.format("%b %-d").to_string())

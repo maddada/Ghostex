@@ -357,8 +357,13 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     &gate_outcome,
                 );
             }
+            let done_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
             match page_coverage {
                 DonePageCoverage::StatusPage => {
+                    crate::coordinators::forget_line(db, &coord_key, &done_ref);
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusDelivery".to_string(), json!("covered-by-page"));
                     }
@@ -373,6 +378,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     if landed.is_empty() || landed.eq_ignore_ascii_case("none") =>
                 {
                     let _ = page_ids;
+                    crate::coordinators::forget_line(db, &coord_key, &done_ref);
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusDelivery".to_string(), json!("covered-by-page"));
                     }
@@ -389,6 +395,9 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         _ => Vec::new(),
                     };
                     let has_open_question_page = !open_question_pages.is_empty();
+                    if has_open_question_page {
+                        crate::coordinators::forget_line(db, &coord_key, &done_ref);
+                    }
                     match gate_outcome {
                         crate::coordinators::CompletionGateOutcome::HoldMidstep {
                             held_for,
@@ -562,6 +571,12 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                     },
                                 )
                             {
+                                // Small news of a chat with updates on: a line there, and
+                                // Recent (session_needs_you/news.rs).
+                                let pre_seen = pre_seen
+                                    || crate::session_needs_you::is_filed(
+                                        repository, &coord_key, &status_id,
+                                    );
                                 let delivery_tag = if has_open_question_page {
                                     "recent-side-fix"
                                 } else if pre_seen {
@@ -604,15 +619,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 .and_then(Value::as_array)
                 .filter(|arr| !arr.is_empty())
             {
+                use crate::session_needs_you::AUTO_CLOSED;
                 let count = closed_arr.len();
                 let title = if count == 1 {
                     let item_title = closed_arr[0]
                         .get("title")
                         .and_then(Value::as_str)
                         .unwrap_or("Later item");
-                    format!("Auto-closed from Later: {item_title}")
+                    format!("{AUTO_CLOSED} from Later: {item_title}")
                 } else {
-                    format!("Auto-closed {count} covered Later items")
+                    format!("{AUTO_CLOSED} {count} covered Later items")
                 };
                 let body = closed_arr
                     .iter()

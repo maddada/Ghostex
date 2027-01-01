@@ -258,6 +258,7 @@ fn a_text_that_is_gone_ends_the_report_and_one_left_behind_is_removed() {
         let id = read_all(dir)[0].id.clone();
         fs::remove_file(request_file(dir, &id)).unwrap();
         fs::write(request_file(dir, "left"), "{}").unwrap();
+        fs::write(dir.join(FOLDER).join("cut-off.tmp"), "{}").unwrap();
         let_time_pass(dir);
         assert!(matches!(
             sweep(dir).unwrap().state,
@@ -267,6 +268,7 @@ fn a_text_that_is_gone_ends_the_report_and_one_left_behind_is_removed() {
             }
         ));
         assert!(!request_file(dir, "left").exists());
+        assert!(!dir.join(FOLDER).join("cut-off.tmp").exists());
         assert_eq!(relay.posts.lock().unwrap().len(), 1);
     });
 }
@@ -288,4 +290,33 @@ fn cancelling_a_report_that_went_out_meanwhile_answers_its_issue() {
         dismiss(dir, &id);
         assert!(cancel(dir, &id).is_err());
     });
+}
+
+/// The same text comes again while its first try runs, and that second sender goes away with "it waits".
+#[test]
+fn a_report_somebody_was_told_waits_is_kept_and_told_however_its_try_ends() {
+    const REFUSED: &str = r#"{"error":{"code":"unauthorized","message":"no"}}"#;
+    for (answer, status) in [((401, REFUSED), "refused"), ((201, FILED), "sent")] {
+        let relay = relay(NO_IDS, vec![answer]);
+        with_relay(&relay, |dir| {
+            let first = entry(State::Sending {
+                at_ms: now_ms(),
+                unsure: None,
+            });
+            let first = Entry {
+                text_key: text_key(&report()),
+                ..first
+            };
+            write_file(&request_file(dir, &first.id), &report().payload).unwrap();
+            write(dir, &first).unwrap();
+            shared().running.insert(first.id.clone());
+            assert!(matches!(send_or_keep(dir, report()), Outcome::Waiting(_)));
+            let (_, promised) = attempt(dir, first, Some(report().payload));
+            assert!(promised);
+            assert_eq!(list(dir)["reports"][0]["status"], status);
+            assert!(sweep(dir).is_some(), "the user is told");
+            assert!(sweep(dir).is_none(), "once");
+            assert_eq!(relay.posts.lock().unwrap().len(), 1);
+        });
+    }
 }

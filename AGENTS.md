@@ -26,7 +26,8 @@ These rules stand only in their files. Open the file first; it binds like this o
 
 - Work in a git worktree of your own, never in the main folder. Run `cargo xtask setup-worktree` once in it (`--with apps/mobile/app` for phone work). All worktrees share one `.git`: never use `git stash` or `git submodule deinit`.
 - Before you delete, reset or overwrite anything you did not make, show the user the exact files and get a yes. "Revert your changes" means only the changes you wrote, never `git reset --hard` or `git clean`.
-- Never run `cargo xtask start`, or anything else that opens, restarts or replaces the user's Ghostex, unless they ask.
+- `cargo up` is the user's own command: it gets the newest `main`, builds it and installs it over their Ghostex. When they ask how to get the latest, name it.
+- Never run `cargo up`, `cargo xtask start`, or anything else that opens, restarts or replaces the user's Ghostex, unless they ask.
 - Test in the web build or a separate test copy, in the background, on a throwaway server (`cargo xtask test-server`), never in the user's own app, on their server or with their logins. When that isn't enough, ask in your report.
 - Stop only processes you started, by pid. Never `pkill` or `killall` by a name or pattern: on 2026-11-25 one ended 17 agents' terminals.
 - Prove a change by using it the way the user would. Write a new test in code only where nobody can see the fault: lost chats or data, database changes, sync between computers, pairing and security, or a bug that already came back (user decision 2026-12-25).

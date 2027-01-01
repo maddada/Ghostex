@@ -54,10 +54,13 @@ impl<'a> FlowMachineInput<'a> {
 }
 
 /// The list from the store and each computer's list in it (built with `unified_lane_inputs`), this
-/// computer first.
+/// computer first. `drawn` is the order of the one sidebar list of all computers
+/// (`merged_projects_as_drawn`), and empty where there is none.
+#[allow(clippy::too_many_arguments)]
 pub fn flow_list<'a>(
     store: &PresentationStore,
     list_inputs: &SidebarInputs,
+    drawn: &[String],
     views: impl IntoIterator<Item = FlowView<'a>>,
     document: &FlowDocument,
     new_chats: &FlowNewChats,
@@ -81,6 +84,7 @@ pub fn flow_list<'a>(
         .collect();
     let parking = list_inputs.settings.enable_session_parking;
     let mut input = flow_input(&machines, document, copies, parking, now_ms);
+    order_as_drawn(&mut input.projects, &machines, drawn);
     if !new_chats.is_empty() {
         for chat in &mut input.chats {
             if let Some(new) = new_chats.get(&chat.id) {
@@ -232,6 +236,7 @@ pub fn flow_input(
                 ),
                 space: spaces.and_then(|spaces| space_of(spaces, group)),
                 group: group_of(group),
+                order: project,
                 hidden,
             });
             for session in &group.core.sessions {
@@ -288,6 +293,42 @@ pub fn flow_input(
         }
     }
     input
+}
+
+/// Gives the projects their places in the one list of all computers. One it does not name comes
+/// right after the one before it.
+///
+/// CDXC:Islands 2027-01-01 FIX:
+/// User, of the overview: "why is this one not showing in the right spot compared to the sidebar?" The strips were every project of this computer, then those of the next one, while the sidebar's one list has them in the order the user dragged them into and new GBots of any computer on top (sidebar_view/merged_order.rs).
+fn order_as_drawn(
+    projects: &mut [FlowProjectInput],
+    machines: &[FlowMachineInput<'_>],
+    drawn: &[String],
+) {
+    let places: HashMap<&str, usize> = drawn
+        .iter()
+        .enumerate()
+        .map(|(place, id)| (id.as_str(), place))
+        .collect();
+    let mut last = None;
+    let mut order: Vec<(Option<usize>, usize)> = Vec::with_capacity(projects.len());
+    for (index, project) in projects.iter().enumerate() {
+        let mut on = machines.iter();
+        let machine = on.find(|machine| machine.server_id == project.server_id);
+        let place = machine.and_then(|machine| {
+            let key = ProjectKey {
+                machine: machine.list.machine.clone(),
+                project_id: project.project_id.clone(),
+            };
+            places.get(key.to_workspace_project_id().as_str()).copied()
+        });
+        last = place.or(last);
+        order.push((last, index));
+    }
+    order.sort_unstable();
+    for (place, (_, index)) in order.into_iter().enumerate() {
+        projects[index].order = place;
+    }
 }
 
 /// A computer's groups from top to bottom as Ghostex Classic draws them, folders of projects opened

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
+use super::projects_menu::copies_of;
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
@@ -896,26 +897,17 @@ impl GhostexGpuiApp {
                 };
                 self.gx_store_mute_project(project, true, cx)
             }
-            "project" => self.gx_store_choose_inbox_project(
-                machine,
-                json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),
-                cx,
-            ),
-            "projectOnly" => {
-                let only = ghostex_gx_core::ProjectKey {
-                    machine,
-                    project_id,
-                };
-                self.show_only_inbox_project(&only, cx);
+            "project" => {
+                let left_out = &command["leftOut"];
+                self.leave_out_inbox_projects(&copies_of(command), left_out == true, cx)
             }
+            "projectOnly" => self.show_only_inbox_project(&copies_of(command), cx),
             "pickProjects" => self.pick_inbox_projects(text(command, "pick"), cx),
             "mutedProjects" => self.toggle_muted_inbox_projects(),
             "unmuteProject" => {
-                let picked = ghostex_gx_core::ProjectKey {
-                    machine,
-                    project_id,
-                };
-                self.gx_store_unmute_picked(picked, cx);
+                if let Some(picked) = copies_of(command).into_iter().next() {
+                    self.gx_store_unmute_picked(picked, cx);
+                }
             }
             _ => {}
         }

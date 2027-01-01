@@ -46,10 +46,10 @@ fn can_answer(state: &ChatState) -> bool {
     (state.session.boot_config.as_ref()).is_some_and(|config| config.answers_owner_asks)
 }
 
-/// The Inbox's rows with when each was asked, oldest first, without the one just answered here.
+/// The Inbox's rows with when each was asked, newest first, without the one just answered here.
 pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
     let answering = &state.extras.panels.owner_asks_answering;
-    rows(state)
+    let mut rows: Vec<(i64, Value)> = rows(state)
         .filter(|ask| !answering.contains(text(ask, "id")))
         .map(|ask| {
             let id = text(ask, "id");
@@ -105,7 +105,9 @@ pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
             });
             (ask["createdAtMs"].as_i64().unwrap_or(0), row)
         })
-        .collect()
+        .collect();
+    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    rows
 }
 
 /// Whether `row` of the Inbox is the one about the request `id`.

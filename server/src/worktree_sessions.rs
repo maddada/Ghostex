@@ -649,6 +649,12 @@ pub fn plan_removed_worktree_move(
     if Path::new(cwd).exists() {
         return None;
     }
+    // On a drive that isn't connected it was not removed: the session waits for the drive.
+    if ghostex_paths::missing_folder::diagnose_missing_folder(cwd).is_some_and(|diagnosis| {
+        diagnosis.cause == ghostex_paths::missing_folder::MissingFolderCause::Drive
+    }) {
+        return None;
+    }
     // A coordinator's thread cleaned up for its merged PR stays where it was: in the project's
     // folder it would run on the user's own checkout (crate::work_mode::cleaned_thread_wake_refusal).
     if crate::work_mode::cleaned_thread_holds_place(session) {

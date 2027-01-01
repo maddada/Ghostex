@@ -122,6 +122,7 @@ fn followed_row_ids(prefix: &str) -> &'static [&'static str] {
             "coordinatorWork-simple",
             "coordinatorLowUsage",
             "coordinatorLowUsageAgent",
+            "coordinatorCarryOn",
         ],
         // Autopilot's shared settings (server settings_sync/autopilot_bridge.rs), named once so
         // its page can tell they follow the main computer.

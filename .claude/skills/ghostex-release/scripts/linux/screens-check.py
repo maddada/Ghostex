@@ -137,7 +137,10 @@ def stand_in_claude():
         write("user", {"role": "user", "content": asked})
         spec = {"title": PAGE_TITLE, "summary": "Three beds and one path.",
                 "sections": [{"heading": "The path", "question": "Which path?", "name": "path",
-                              "choices": [{"title": "Gravel"}, {"title": "Flat stones"}]}]}
+                              "choices": [{"title": "Gravel"}, {"title": "Flat stones"}]},
+                             # A page with one question comes as buttons in the chat and never opens.
+                             {"heading": "The beds", "question": "Which bed first?", "name": "bed",
+                              "choices": [{"title": "Herbs"}, {"title": "Roses"}]}]}
         folder = tempfile.mkdtemp()
         with open(folder + "/page.json", "w") as file:
             json.dump(spec, file)

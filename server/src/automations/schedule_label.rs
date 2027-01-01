@@ -4,7 +4,7 @@
 //! CDXC:GBots 2026-11-09 WHY:
 //! A GBot turns the user's words into schedule JSON, so it and the user both need to read back what was set in words, not JSON: the "Routine set" card, `ghostex gbots routine list` and the GBot Settings Routines tab all show this sentence, written here once so every client says the same thing.
 
-use chrono::Datelike;
+use chrono::{Datelike, Timelike};
 use serde_json::Value;
 
 use super::cron::parse_cron;
@@ -55,7 +55,7 @@ fn ordinal(day: u32) -> String {
 }
 
 fn clock(hour: u32, minute: u32) -> String {
-    format!("{hour:02}:{minute:02}")
+    crate::clock_text::time(hour, minute)
 }
 
 fn plural(count: i64, one: &str, many: &str) -> String {
@@ -272,6 +272,6 @@ pub(crate) fn next_run_label(schedule: &Value, at: &str) -> Option<String> {
         wall.day(),
         &MONTHS[wall.month0() as usize][..3],
         year,
-        wall.format("%H:%M")
+        clock(wall.hour(), wall.minute())
     ))
 }

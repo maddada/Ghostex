@@ -1,5 +1,5 @@
-//! What a coordinator's threads sent to the Inbox stands in its chat where it arrived, one row each,
-//! and moves to where it was answered (`transcript/inbox_deliveries.rs`).
+//! What a coordinator's threads sent to the Inbox comes into its chat once the user dealt with it: an
+//! answer where it was given, anything else where it arrived (`transcript/inbox_deliveries.rs`).
 
 use ghostex_gx_chat_core::{ChatContext, ChatState};
 use ghostex_gx_protocol::{ChatMessage, InboxDelivery};
@@ -83,20 +83,17 @@ fn question(settled: Option<i64>) -> Value {
 }
 
 #[test]
-fn it_stands_where_it_arrived_and_moves_to_where_it_was_answered() {
+fn only_the_inbox_has_it_until_it_was_answered() {
     let mut state = chat(turns(), question(None));
-    let rows = drawn(&mut state);
-    assert_eq!(ids(&rows), ["u1", "a1", "inbox-delivery:Q61", "u2", "a2"]);
-    let card = &rows[2]["systemCard"];
-    assert_eq!(card["tooltip"], "Pings \u{b7} Question");
-    assert_eq!(card["waits"], true);
-    assert_eq!(card["happened"], "");
-    assert_eq!(rows[2]["delivered"]["title"], "Names");
+    assert_eq!(ids(&drawn(&mut state)), ["u1", "a1", "u2", "a2"]);
 
     state.session.inbox_deliveries = deliveries(question(Some(T0 + 200_000)));
     let rows = drawn(&mut state);
     assert_eq!(ids(&rows), ["u1", "a1", "u2", "a2", "inbox-delivery:Q61"]);
-    assert_eq!(rows[4]["systemCard"]["happened"], "You picked Harbor");
+    let card = &rows[4]["systemCard"];
+    assert_eq!(card["tooltip"], "Pings \u{b7} Question");
+    assert_eq!(card["happened"], "You picked Harbor");
+    assert_eq!(rows[4]["delivered"]["title"], "Names");
 }
 
 #[test]
@@ -114,12 +111,13 @@ fn rows_that_arrive_after_it_never_double_it() {
 
 #[test]
 fn only_a_coordinator_shows_them_and_older_ones_wait_for_history() {
-    let mut worker = chat(turns(), question(None));
+    let answered = || question(Some(T0 + 60_000));
+    let mut worker = chat(turns(), answered());
     *worker.session.coordinator_threads = None;
     changed(&mut worker);
     assert_eq!(ids(&drawn(&mut worker)), ["u1", "a1", "u2", "a2"]);
 
-    let mut state = chat(turns().split_off(2), question(None));
+    let mut state = chat(turns().split_off(2), answered());
     assert_eq!(ids(&drawn(&mut state)), ["u2", "a2"]);
 }
 
@@ -142,7 +140,7 @@ fn finished_work_has_no_check_mark() {
 /// Taken back with its page's card, it must not come up as a card of its own.
 #[test]
 fn a_page_that_was_taken_back_leaves_no_second_card() {
-    let mut sent = question(None);
+    let mut sent = question(Some(T0 + 60_000));
     sent[0]["pageId"] = "Page1".into();
     let mut state = chat(turns(), sent);
     assert_eq!(drawn(&mut state).len(), 5);

@@ -444,6 +444,14 @@ pub(crate) fn keep_moved_frame<T: 'static>(
     if minimized(window) {
         return None;
     }
+    // Snapped to a side it has the size Windows gives it there, which is not the one the next
+    // window opens at.
+    let native = crate::app::helpers::cef_parent_native_view(window).ok();
+    if native.is_some_and(|native| {
+        crate::app::ghostex_capture::platform::window_snapped(native as usize)
+    }) {
+        return None;
+    }
     let frame = shared_frame(window);
     let main = main_window_frame(cx)?;
     if parked_off_screen(main, &Screens::now(main, false, cx)) {

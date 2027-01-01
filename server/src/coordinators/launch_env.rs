@@ -39,6 +39,27 @@ pub const COORDINATOR_GENERATION_ENV: &str = "GHOSTEX_COORDINATOR_GENERATION";
 /// A thread's coordinator, as its global session ref (`S1:P1abc:G1abc`).
 pub const COORDINATOR_SESSION_ENV: &str = "GHOSTEX_COORDINATOR_SESSION";
 
+/// Marks a worker outside the coordinator's direct thread links, such as a lead's worker or a subworker.
+pub(crate) const WORKER_SESSION_ENV: &str = "GHOSTEX_WORKER_SESSION";
+/// A worktree subworker can start before its link exists. Its create route sets this for that launch.
+pub(crate) const WORKER_SESSION_PARAM: &str = "launchAsSubworker";
+
+pub(crate) fn launched_as_worker() -> bool {
+    std::env::var(COORDINATOR_ROLE_ENV).as_deref() == Ok("thread")
+        || std::env::var(WORKER_SESSION_ENV).as_deref() == Ok("1")
+}
+
+pub(crate) fn is_worker_session(db: &Connection, session: &serde_json::Value) -> bool {
+    let (Some(project), Some(id)) = (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return false;
+    };
+    super::started_as_thread(session)
+        || session["runtimeSettings"][crate::agents::codex_lean::LEAD_WORKER_KEY] == true
+        || read_thread(db, project, id).is_ok_and(|thread| thread.is_some())
+        || crate::agents::subworker_links::read_subworker_link(db, "", project, id).is_some()
+}
+
 /// The request param naming the coordinator (its global ref) of a thread whose terminal starts in
 /// the same request that creates it, before `start-thread` links it (`createWorktreeSession`). It
 /// counts for that one start only and is never stored.

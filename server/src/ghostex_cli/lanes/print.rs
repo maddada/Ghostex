@@ -320,7 +320,7 @@ pub(super) fn history(parsed: &ParsedArgs) -> CliResult<()> {
         let when = Local
             .timestamp_millis_opt(change.at_ms as i64)
             .single()
-            .map(|at| at.format("%Y-%m-%d %H:%M").to_string())
+            .map(|at| crate::clock_text::moment(&at, "%Y-%m-%d {time}"))
             .unwrap_or_default();
         let undone = match undone {
             true => " (undone)",

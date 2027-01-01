@@ -61,6 +61,7 @@ mod new_chat;
 mod new_pane_menu;
 pub(crate) use new_pane_menu::{set_view_pinned_in_settings, view_pinned};
 mod open;
+mod open_rows;
 mod overview;
 mod page_bar;
 mod page_cover;
