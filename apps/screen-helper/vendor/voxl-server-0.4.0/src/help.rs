@@ -40,10 +40,9 @@ Video:
   --preset                      x264 preset (default ultrafast), or screen:
                                 close to superfast's picture in about half the
                                 time on scrolled text
-  --encoder                     auto (default): the graphics chip where it can
-                                (a Mac, Linux with an NVIDIA card), else x264;
-                                hardware: the same, on Windows too;
-                                software: always x264
+  --encoder                     auto (default) and hardware try VideoToolbox
+                                on a Mac or NVIDIA on Linux and Windows, then
+                                fall back to x264. Use software for x264 only.
   --encoder-threads             x264 sliced threads (default min(8, cores/4))
   --adaptive-threads            encode on one thread, fanning out only under
                                 sustained heavy motion (default false)
