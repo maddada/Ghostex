@@ -19,7 +19,7 @@ use super::middle_click::BarButton;
 use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
-use super::terminal_computer::TabComputer;
+use super::terminal_computer::{TabComputer, button_room};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -327,7 +327,9 @@ impl IslandsStage {
         // the default browser's button, and Annotate, which has its shortcut too, goes last. The +
         // takes its room from the tabs, so none of the header's controls goes because of it.
         let heard = page.is_some_and(|page| page.sound.is_some());
-        let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
+        let picks = self.picks_computer(content).filter(|_| alone).cloned();
+        let list = picks.as_ref().map_or(0.0, |_| button_room(width, ICON));
+        let marks = ICON + list + if heard { ICON_GAP + SPEAKER } else { 0.0 };
         let filled = self.fills_window(id);
         // The three dots, fill and the close button.
         let ends = 3.0 * BUTTON + 2.0 * GAP;
@@ -425,7 +427,19 @@ impl IslandsStage {
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    let icon = tab_icon(face, middle.icon(ICON * scale));
+                    let icon = match &picks {
+                        Some(computer) => {
+                            let spare = spare_it(false);
+                            div()
+                                .on_children_prepainted(move |at, _, _| {
+                                    at.into_iter().for_each(&spare)
+                                })
+                                .flex_none()
+                                .child(self.computer_button(id, content, computer, width, cx))
+                                .into_any_element()
+                        }
+                        None => tab_icon(face, middle.icon(ICON * scale)),
+                    };
                     let words = middle.line(TEXT * scale, window);
                     what.gap(at_scale(ICON_GAP))
                         .child(icon)

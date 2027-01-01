@@ -254,10 +254,7 @@ impl IslandsStage {
         };
         let heard = sound(face).map_or(0.0, |_| GAP + SPEAKER);
         // The list of computers opens from the tab in front.
-        let picks = face
-            .computer
-            .as_ref()
-            .filter(|computer| computer.picks && active && !self.scene.away_from_lane());
+        let picks = self.picks_computer(tab.content.id).filter(|_| active);
         let button = picks.map_or(0.0, |_| button_room(width, ICON));
         let room = width - PAD - ICON - button - GAP - heard - end_room - END;
         let whole = text_width(&face.title, TEXT, window);

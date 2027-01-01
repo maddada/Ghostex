@@ -120,6 +120,13 @@ async fn is_idle(target: Option<GpuiRemoteGxserverRequestTarget>, session: &Sess
 }
 
 impl IslandsStage {
+    /// The computer of a terminal in its strip whose list can be opened; nothing opens in the
+    /// overview.
+    pub(super) fn picks_computer(&self, content: ContentId) -> Option<&TabComputer> {
+        let computer = self.face(content)?.computer.as_ref()?;
+        (computer.picks && !self.scene.away_from_lane()).then_some(computer)
+    }
+
     /// The computer's icon with the small arrow, in the place of the tab's icon.
     pub(super) fn computer_button(
         &self,
