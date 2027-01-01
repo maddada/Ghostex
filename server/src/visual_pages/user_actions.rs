@@ -24,27 +24,27 @@ use std::{
 };
 
 use axum::{
-    body::{Body, to_bytes},
-    http::{StatusCode, header},
+    body::{to_bytes, Body},
+    http::{header, StatusCode},
     response::IntoResponse,
 };
 use ghostex_gx_chat_core::questions::resource_index::{
     PageUpdatingInfo, ReplacedPageRef, ResourceEntry,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::{
     retire,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
-        RecordRead, is_page_id, read_record, read_record_shared, read_record_shared_checked,
-        update_record, visual_pages_dir,
+        is_page_id, read_record, read_record_shared, read_record_shared_checked, update_record,
+        visual_pages_dir, RecordRead,
     },
 };
 use crate::{
-    domain::{DomainRepository, DomainStateError, read_domain_rpc_params},
+    domain::{read_domain_rpc_params, DomainRepository, DomainStateError},
     protocol::rpc_success,
-    server::{AppState, RoutedResponse, domain_error_response, routed_json},
+    server::{domain_error_response, routed_json, AppState, RoutedResponse},
 };
 
 pub(crate) const WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/withdrawVisualPage";
@@ -497,7 +497,11 @@ fn session_live_state(session: &Value) -> &'static str {
             runtime_state.to_ascii_lowercase().as_str(),
             "asleep" | "sleeping" | "stopped" | "dormant" | "exited"
         );
-    if sleeping { "asleep" } else { "idle" }
+    if sleeping {
+        "asleep"
+    } else {
+        "idle"
+    }
 }
 
 fn session_title(session: &Value) -> String {
