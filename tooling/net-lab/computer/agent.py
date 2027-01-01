@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The lab's agent, an "Any ACP agent" for Ghostex: starts with a long chat, notes every message it gets and answers at once,
 or, while the file "works" is there, only once that is gone: until then it is in the middle of its turn."""
-import json, os, sys, time, uuid
+import json, os, random, sys, time, uuid
 
 OUT, TURNS = os.environ["LAB_OUT"], int(os.environ.get("LAB_TURNS", "200"))
 MIRROR = os.path.expanduser("~/.local/state/ghostex/gxserver/acp-mirror")
@@ -11,6 +11,23 @@ ANSWER = (
     "```ts\nexport function total(rows: Row[]) {\n  return rows.reduce((sum, row) => sum + row.price * row.count, 0);\n}\n```\n\n"
     "- The list keeps its order\n- The label on the second button still says **Save**\n\nEnd of answer {}."
 )
+
+# With LAB_TEXT=docs every answer is another piece of Python's own manual: prose and code that pack as people's chats do.
+# ANSWER over and over packs to almost nothing, and a slow line then looks fast.
+VARIED = os.environ.get("LAB_TEXT") == "docs"
+
+
+def texts(session):
+    from pydoc_data.topics import topics
+
+    manual, dice = "\n\n".join(topics[name] for name in sorted(topics)), random.Random(session)
+
+    def piece(least, most):
+        begin = manual.find("\n\n", dice.randrange(len(manual) - most - 5000)) + 2
+        return manual[begin : begin + dice.randint(least, most)].strip()
+
+    while True:
+        yield piece(30, 300), piece(300, 2500)
 
 
 def out(message):
@@ -25,12 +42,14 @@ def history(session):
         return
     begin = int(time.time() * 1000) - TURNS * 60000
     with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600), "w") as file:
+        varied = texts(session) if VARIED else None
         for i in range(TURNS):
+            asked, answered = next(varied) if varied else ("Look at the order list once more", None)
             turn, at = f"seed-{i}", begin + i * 60000
             for row in (
                 {"kind": "lifecycle", "state": "working", "turnId": turn, "timestamp": at},
-                {"kind": "message", "role": "user", "id": f"{turn}:user:1", "text": f"Look at the order list once more (message {i + 1})", "turnId": turn, "timestamp": at},
-                {"kind": "message", "role": "assistant", "id": f"{turn}:assistant:2", "text": ANSWER.replace("answer {}", f"answer {i + 1}"), "turnId": turn, "timestamp": at + 1000},
+                {"kind": "message", "role": "user", "id": f"{turn}:user:1", "text": f"{asked} (message {i + 1})", "turnId": turn, "timestamp": at},
+                {"kind": "message", "role": "assistant", "id": f"{turn}:assistant:2", "text": ANSWER.replace("answer {}", f"answer {i + 1}") if answered is None else f"{answered}\n\nEnd of answer {i + 1}.", "turnId": turn, "timestamp": at + 1000},
                 {"kind": "lifecycle", "state": "completed", "turnId": turn, "timestamp": at + 1500},
             ):
                 file.write(json.dumps(row) + "\n")

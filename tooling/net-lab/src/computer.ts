@@ -246,7 +246,7 @@ export class Computer {
   }
 
   /** Chats the lab's agent answers in, with `turns` earlier messages each. */
-  startChats(titles: string[], turns: number): void {
+  startChats(titles: string[], turns: number, text = ''): void {
     const { project } = this.ghostex('add-project', '/mnt/lab/projects/bakery', '--json');
     this.ghostex(
       'acp-agents',
@@ -257,7 +257,7 @@ export class Computer {
       'Lab',
       '--json',
       '--command',
-      `LAB_OUT=/mnt/lab/out LAB_TURNS=${turns} /usr/bin/python3 /mnt/lab/agent.py`
+      `LAB_OUT=/mnt/lab/out LAB_TURNS=${turns} LAB_TEXT=${text} /usr/bin/python3 /mnt/lab/agent.py`
     );
     for (const title of titles) {
       const { session } = this.ghostex(

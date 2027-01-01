@@ -47,6 +47,8 @@ class NativeResponse {
     headers: [string, string][];
   } | null = null;
   error: Error | null = null;
+  /** Hears how many bytes the answer had once it is there as a whole, unpacked. */
+  came?: (size: number) => void;
 
   addListener(name: string, listener: Listener) {
     this.listeners.set(name, (this.listeners.get(name) ?? new Set()).add(listener));
@@ -141,7 +143,9 @@ class NativeResponse {
       headers: [...answer.headers],
     };
     this.state = 'received';
+    let size = 0;
     const done = () => {
+      this.came?.(size);
       if (this.now === 'streaming') this.tell('didComplete');
       this.state = 'completed';
       this.tell('readyForJSFinalization');
@@ -150,6 +154,7 @@ class NativeResponse {
     const pump = (): void => {
       body!.read().then(
         ({ done: over, value }) => {
+          size += value?.length ?? 0;
           if (over || !['received', 'streaming', 'streaming cancelled'].includes(this.now)) return done();
           if (this.now === 'received') this.parts.push(value);
           else if (this.now === 'streaming') this.tell('didReceiveResponseData', value);
@@ -212,6 +217,9 @@ class NativeRequest {
             free();
             if (this.isCancelled) return;
             said(`answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);
+            const packed = `${answer.headers.get('content-length') ?? '?'} ${answer.headers.get('content-encoding') ?? 'plain'}`;
+            response.came = (size) =>
+              said(`is there after ${Math.round(performance.now() - from)} ms: ${size} bytes, on the line ${packed}`);
             response.received(answer);
           },
           (error: Error & { code?: string }) => {

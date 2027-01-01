@@ -453,10 +453,11 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
 }
 
 /**
- * The app starts on a slow line, and a chat that wasn't open before is tapped this long after the fresh list: about when
- * an app that reads chats ahead does so. The run goes on until 25 s after the list, for what is read ahead later.
+ * The app starts on a slow line, and a chat that wasn't open before is tapped 0.1 s after the app has begun to read one
+ * ahead: its rows, or a whole chat. An app that doesn't read ahead gets the tap `orMs` after the fresh list. The run goes
+ * on until 25 s after the list, for what is read ahead later.
  */
-const tapAfterList = (title: string, laterMs: number, slow: (lab: Lab) => void): Case => ({
+const tapWhileAhead = (title: string, behind: 'asks' | 'whole', orMs: number, slow: (lab: Lab) => void): Case => ({
   title,
   route: 'tailscale',
   async run(lab, phone, sent) {
@@ -471,7 +472,9 @@ const tapAfterList = (title: string, laterMs: number, slow: (lab: Lab) => void):
     const listSaved = await after(phone, 'list.painted', from);
     const listFresh = await after(phone, 'list.fresh', from);
     if (listFresh === null) return { listSaved, listFresh };
-    await Bun.sleep(Math.max(0, from + listFresh + laterMs - Date.now()));
+    const until = from + listFresh + orMs;
+    const began = await phone.maybe(`ahead.${behind}`, Math.max(0, until - Date.now()) / 1000, from);
+    await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
     phone.tell('open', { chat: other, marker: answer });
     const { at: tap } = await phone.event('chat.open', 10, from);
     const [chatSaved, chatFresh] = await Promise.all([
@@ -479,7 +482,7 @@ const tapAfterList = (title: string, laterMs: number, slow: (lab: Lab) => void):
       after(phone, 'chat.live', tap),
     ]);
     const sendAccepted = await send(lab, phone, sent);
-    await Bun.sleep(Math.max(0, from + listFresh + 25_000 - Date.now()));
+    await Bun.sleep(Math.max(0, Math.max(from + listFresh + 25_000, tap + 10_000) - Date.now()));
     return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
   },
 });
@@ -1109,14 +1112,14 @@ const cases: Record<string, Case> = {
   '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) =>
     lab.network.cable('wifi', { delay: 25, mbit: 0.4 })
   ),
-  '9a': tapAfterList(
-    'Cold start and a chat tapped 3.4 s after the list, everything at 400 kbit/s and 300 ms',
-    3400,
-    slowWay
-  ),
-  '7a6': tapAfterList('Cold start and a chat tapped 3.4 s after the list, 600 ms round trip', 3400, (lab) =>
+  '7a': tapWhileAhead('600 ms round trip: a chat tapped while rows are read ahead', 'asks', 3850, (lab) =>
     lab.slowLine(600)
   ),
+  '7b': tapWhileAhead('600 ms round trip: a chat tapped while a whole chat is read ahead', 'whole', 12_000, (lab) =>
+    lab.slowLine(600)
+  ),
+  '9a': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while rows are read ahead', 'asks', 1700, slowWay),
+  '9b': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, slowWay),
   '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) =>
     lab.slowTailscale(0.1)
   ),
