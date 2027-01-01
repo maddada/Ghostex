@@ -269,7 +269,7 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 	if !away {
 		gap = &relayGap{since: time.Now()}
 	}
-	gap.usual = f.answerTime()
+	gap.usual.Store(int64(f.answerTime()))
 	defer func() {
 		f.relayAway = nil
 		if len(relay) > 0 && late && !reached {
