@@ -110,6 +110,7 @@ action_kinds! {
     InboxAnswer => "inboxAnswer",
     RunNeedsYouCommand => "runNeedsYouCommand",
     StopNeedsYouCommand => "stopNeedsYouCommand",
+    OpenConnectStep => "openConnectStep",
     ShowInChat => "showInChat",
     HideWorkDock => "hideWorkDock",
     ShowWorkDock => "showWorkDock",

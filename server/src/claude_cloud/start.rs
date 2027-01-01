@@ -18,6 +18,9 @@ use crate::storage::open_gxserver_database;
 /// Sessions whose cloud start is running, so a second start of the same draft waits its turn.
 static STARTING: Mutex<Option<HashSet<(String, String)>>> = Mutex::new(None);
 
+/// The record's mark of a refused start the user has a card for (github_access.rs).
+pub(super) const ASKED_TO_CONNECT: &str = "askedToConnect";
+
 /// Whether this gxserver is starting that session right now.
 pub(super) fn is_starting(project_id: &str, session_id: &str) -> bool {
     STARTING
@@ -216,6 +219,7 @@ fn start_inner(
     let runner = runner_for(state, &db, &record)?;
     record.state = CloudState::Starting;
     record.error = None;
+    record.raw.remove(ASKED_TO_CONNECT);
     record.raw.insert("task".to_string(), json!(task));
     record.raw.insert(
         "startRequestedAt".to_string(),
@@ -264,13 +268,42 @@ fn start_inner(
             super::subworker::note_read(project_id, session_id);
         }
         Err(error) => {
+            let asked = (error == crate::cloud_runner::NOT_FROM_GITHUB)
+                .then(|| {
+                    super::github_access::ask_to_connect(
+                        state,
+                        &db,
+                        &repository,
+                        &record,
+                        project_id,
+                        session_id,
+                    )
+                })
+                .flatten();
+            if asked.is_some() {
+                record.raw.insert(ASKED_TO_CONNECT.to_string(), json!(true));
+            }
             record.state = CloudState::Failed;
-            record.error = Some(error);
+            record.error = Some(asked.unwrap_or(error));
         }
     }
     save(state, &db, &repository, project_id, session_id, &record)?;
     super::poller::wake_claude_cloud_poller();
     Ok(answer(&record))
+}
+
+/// Starts a refused cloud session with the task it has, in the background: what it waited for
+/// works now.
+pub(crate) fn start_again(state: &AppState, project_id: &str, session_id: &str) {
+    let mut params = Map::new();
+    params.insert("projectId".to_string(), json!(project_id));
+    params.insert("sessionId".to_string(), json!(session_id));
+    let state = state.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = start_cloud_session(&state, &params) {
+            let _ = note_refused_start(&state, &params, &error);
+        }
+    });
 }
 
 /// Puts a start that was refused before it began into the record, where the row and a worker see

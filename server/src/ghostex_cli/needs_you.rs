@@ -69,6 +69,19 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answerDetails".into(), json!(details));
             }
         }
+        "connect" => {
+            let what = parsed
+                .rest
+                .first()
+                .ok_or_else(|| usage_error("connect needs what to connect: github-claude."))?;
+            params.insert("op".into(), json!("connect"));
+            params.insert("connect".into(), json!(what));
+            for key in ["account", "repo"] {
+                if let Some(value) = flag(&parsed, key) {
+                    params.insert(key.into(), json!(value));
+                }
+            }
+        }
         "suggest" => suggestion_params(&parsed, &mut params)?,
         "status" | "answer" => {
             let title = parsed
@@ -313,6 +326,18 @@ pub(super) fn review_flag(args: &[String]) -> CliResult<Option<String>> {
 fn print_answer(subcommand: &str, answer: &Value) {
     let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or_default();
     match subcommand {
+        "connect" => {
+            let (tag, account, repo) = (text("tag"), text("account"), text("repo"));
+            let account = match account {
+                "" => "This Claude account".to_string(),
+                email => format!("The Claude account {email}"),
+            };
+            match text("outcome") {
+                "connected" => println!("{account} reads {repo} on GitHub already. Nothing was asked."),
+                "notNow" => println!("The user just said Not now to connecting GitHub. Go on without it, and say in your answer what is missing."),
+                _ => println!("{tag} asks the user to connect GitHub. {account} can't read {repo} yet. Ghostex checks by itself: \"{tag}: Done\" arrives here when it works, \"{tag}: Not now\" when they don't want it. Don't ask again. Go on with what doesn't need it, or end your turn."),
+            }
+        }
         "add" if answer["coordinator"] == true => {
             let bucket = if answer["holds"] == true {
                 "Blocked"

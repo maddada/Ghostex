@@ -192,6 +192,18 @@ pub fn rows_split(
             "needs": true,
             "holds": item["holds"] == true,
         });
+        super::connect_card::place(
+            state,
+            &super::connect_card::ConnectRow {
+                key: &key,
+                item: tag,
+                ask: "",
+                title,
+                detail: text(item, "detail"),
+                command,
+            },
+            &mut row,
+        );
         row["showInChat"] = show_in_chat(turns, at, &key);
         // A question whether to merge comes from the thread that sent its status (gxserver
         // `merge_asks.rs`), as `inbox_sender` names it.

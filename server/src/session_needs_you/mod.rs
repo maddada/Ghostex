@@ -19,6 +19,8 @@
 
 mod answer_details;
 mod api;
+pub(crate) mod connect;
+mod connect_watch;
 mod merge_asks;
 mod recent_reply;
 mod review;
@@ -54,6 +56,7 @@ pub(crate) use api::{
     turn_ended, update_ghostex_item, update_ghostex_question, withdraw_todos_with, GhostexQuestion,
     StatusNoteExtras,
 };
+pub(crate) use connect_watch::start as start_connect_watch;
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
     is_approval_message, note_opened as note_review_opened, resume as resume_approvals,

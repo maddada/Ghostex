@@ -95,6 +95,13 @@ pub(crate) fn insert_needs_you(frame: &mut Map<String, Value>, project_id: &str,
             obj.insert("commandRuns".to_string(), Value::Object(command_runs));
         }
     }
+    if let Some(connections) =
+        super::connect_watch::of_chat(project_id, session_id, &value["items"])
+    {
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("connections".to_string(), connections);
+        }
+    }
     frame.insert("needsYou".to_string(), value);
 }
 
@@ -106,7 +113,10 @@ pub(crate) fn needs_you_identity(project_id: &str, session_id: &str) -> String {
         .and_then(|frames| frames.get(&frame_key(project_id, session_id)).cloned())
         .map(|value| format!("{}{}", value["items"], value["statuses"]))
         .unwrap_or_default();
-    let runs = super::runner::identity_for_session(project_id, session_id);
+    let mut runs = super::runner::identity_for_session(project_id, session_id);
+    if let Some(connections) = super::connect_watch::of_chat(project_id, session_id, &Value::Null) {
+        runs.push_str(&connections.to_string());
+    }
     if runs.is_empty() {
         items
     } else {
@@ -434,7 +444,7 @@ pub(crate) fn handle_needs_you_request_with_window(
     }
     require_writer(caller, &project_id, &session_id)?;
     let op = text(params, "op");
-    if matches!(op.as_str(), "add" | "status")
+    if matches!(op.as_str(), "add" | "connect" | "status")
         && crate::autopilot::is_supervisor_project_id(&project_id)
     {
         return Err(bad(crate::autopilot::NOBODY_READS_THIS_CHAT));
@@ -442,7 +452,16 @@ pub(crate) fn handle_needs_you_request_with_window(
     let key = (project_id.clone(), session_id.clone());
     let thread = super::thread::coordinator_of(db, &key);
     match op.as_str() {
+        "connect" => super::connect::handle(state, db, repository, params),
         "add" => {
+            if let Some(refusal) = super::connect::words_refusal(
+                db,
+                &text(params, "title"),
+                &text(params, "detail"),
+                &text(params, "command"),
+            ) {
+                return Err(bad(refusal));
+            }
             let mut new = NewItem {
                 title: text(params, "title"),
                 detail: text(params, "detail"),
