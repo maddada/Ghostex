@@ -525,7 +525,8 @@ const tapWhileBesideReads: Case = {
   route: 'tailscale',
   async run(lab, phone, sent) {
     slowWay(lab);
-    const [beside, other, first] = lab.computer.sessions as [Session, Session, Session];
+    const [beside, other] = lab.computer.sessions as [Session, Session];
+    const first = lab.computer.longestAsleep();
     const [seen, answer] = [lab.marker('answer'), lab.marker('answer')];
     lab.computer.appendAnswer(first, `Something new: ${seen}`);
     lab.computer.appendAnswer(other, `Something new: ${answer}`);

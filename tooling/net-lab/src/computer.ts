@@ -305,6 +305,15 @@ export class Computer {
     return answer.result ?? answer;
   }
 
+  /** The one with the longest chat among the sessions that `addSleeping` made. */
+  longestAsleep(): Session {
+    const files = this.do(['sh', '-c', `ls -S ${STATE}/acp-mirror`]).split('\n');
+    const ids = files.map((file) => /-(G[a-z0-9]+)\.jsonl$/.exec(file)?.[1]).filter((id) => id !== undefined);
+    const sessionId = ids.find((id) => !this.sessions.some((session) => session.sessionId === id));
+    if (sessionId === undefined) throw new Error('net-lab: no sleeping session has a chat of its own (--chats).');
+    return { projectId: this.sessions[0]!.projectId, sessionId, title: 'The longest of the sleeping ones' };
+  }
+
   /** One more answer in the chat, as its agent writes it. */
   appendAnswer(session: Session, text: string): void {
     const [file] = this.do(['sh', '-c', `ls ${STATE}/acp-mirror/*-${session.sessionId}.jsonl`]).split('\n');
