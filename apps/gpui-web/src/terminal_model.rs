@@ -20,6 +20,8 @@ use crate::ghostty_vt::{
 
 struct PtyWriteRequest {
     bytes: Vec<u8>,
+    /// The desktop's writer needs it (`apps/desktop/src/terminal_model/pty_writer.rs`); nothing waits here.
+    reply: bool,
 }
 
 /// A value that only ever lives on the page's one thread. libghostty's host callbacks are typed `Send` because the desktop calls them from its PTY reader thread; here they run inside `feed`, on the thread that owns the socket.
