@@ -380,12 +380,14 @@ const sentWhileAway = (title: string, ms: number, known: boolean, route: Route =
   route,
   async run(lab, phone, sent) {
     await chatOpen(lab, phone);
-    const broken = known ? lab.noNetwork(phone, true, true) : lab.wifi(phone, false);
+    const broken = Date.now();
+    if (known) lab.noNetwork(phone, true, true);
+    else lab.network.cable('wifi', { delay: 2, loss: 100 });
     await Bun.sleep(1000);
     const accepted = send(lab, phone, sent);
     await Bun.sleep(Math.max(0, broken + ms - Date.now()));
     if (known) lab.noNetwork(phone, false, false);
-    else lab.wifi(phone, true);
+    else lab.network.usual('wifi');
     return { ...noticed(phone, broken), sendAccepted: await accepted };
   },
 });
@@ -1199,10 +1201,14 @@ const cases: Record<string, Case> = {
     await Bun.sleep(15_000);
     return lab.wifi(phone, true);
   }),
-  '6s': sentWhileAway('Wi-Fi carries nothing for 5 s, and a message is sent 1 s into it', 5000, false),
+  '6s': sentWhileAway(
+    'Every packet is lost for 5 s without the phone being told, and a message is sent 1 s into it',
+    5000,
+    false
+  ),
   '6t': sentWhileAway('No network at all for 5 s, and a message is sent 1 s into it', 5000, true),
   '6so': sentWhileAway(
-    'Wi-Fi carries nothing for 5 s, and a message is sent 1 s into it; paired through Easy Connect only',
+    'Every packet is lost for 5 s without the phone being told, and a message is sent 1 s into it; paired through Easy Connect only',
     5000,
     false,
     'easyConnectOnly'
