@@ -85,6 +85,9 @@ enum What {
     Sign(u32),
     Restart,
     Leave,
+    /// The phone is put away for that long, with the app still open.
+    Sleep(f64),
+    Wake(u32),
     Kill,
     Open,
 }
@@ -388,11 +391,18 @@ impl World {
                 }
             }
             What::Restart => self.restart(),
-            What::Leave => {
-                if self.app.is_some() && self.now >= self.asleep_until {
-                    self.tell("== the app goes to the background");
-                    self.drive(action(json!({ "type": "sendWaitingNow", "appLeft": true })));
-                    self.drive(Event::Visibility { shown: false });
+            What::Leave => self.leave(),
+            What::Sleep(ms) => {
+                if self.app.is_some() {
+                    self.leave();
+                    self.asleep_until = self.now + ms;
+                    self.later(ms, What::Wake(self.run));
+                }
+            }
+            What::Wake(run) => {
+                if run == self.run && self.app.is_some() {
+                    self.tell("== the app is looked at again");
+                    self.drive(Event::Visibility { shown: true });
                 }
             }
             What::Kill => {
@@ -409,6 +419,14 @@ impl World {
                 }
             }
             What::Open => self.open(),
+        }
+    }
+
+    fn leave(&mut self) {
+        if self.app.is_some() && self.now >= self.asleep_until {
+            self.tell("== the app goes to the background");
+            self.drive(action(json!({ "type": "sendWaitingNow", "appLeft": true })));
+            self.drive(Event::Visibility { shown: false });
         }
     }
 
@@ -1490,7 +1508,11 @@ impl World {
                 }
                 _ => {
                     if long {
-                        at += self.rng.between(0.5 * HOUR, 20.0 * HOUR);
+                        let hours = self.rng.between(0.5 * HOUR, 20.0 * HOUR);
+                        if self.rng.chance(90) {
+                            self.later(at, What::Sleep(hours));
+                        }
+                        at += hours;
                     }
                 }
             }
