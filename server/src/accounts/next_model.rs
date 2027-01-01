@@ -37,7 +37,7 @@ pub(crate) enum Next {
     /// The models with room, in order, to go on with now.
     Go(Vec<Step>),
     /// The same with the switch off: the user picks on the card.
-    Offer(Step),
+    Offer(Box<Step>),
     /// It is changing its agent right now.
     Moving,
 }
@@ -193,7 +193,7 @@ pub(super) fn next(
     } else if list.carry_on {
         Next::Go(steps)
     } else {
-        Next::Offer(steps.swap_remove(0))
+        Next::Offer(Box::new(steps.swap_remove(0)))
     })
 }
 
@@ -372,11 +372,8 @@ fn note_in_coordinator(repo: &DomainRepository<'_>, thread: &Value, from: &str, 
 pub(super) fn add_card_facts(wait: &mut Value, next: &Next) {
     match next {
         Next::Exact { named, .. } => wait["exactModel"] = json!(named),
-        Next::Offer(Step {
-            next,
-            same_agent: None,
-        }) => {
-            wait["nextModel"] = json!({ "agentId": next.agent, "label": next.label });
+        Next::Offer(step) if step.same_agent.is_none() => {
+            wait["nextModel"] = json!({ "agentId": step.next.agent, "label": step.next.label });
         }
         _ => {}
     }
