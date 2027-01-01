@@ -385,7 +385,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.63",
-        instructions: "fb7bd76a586c8299",
+        instructions: "4618341eccb05611",
         changes: "- **Several models for a kind of work:** each kind in Settings > Coordinators, and each Control panel case, can name up to six models in order. `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one by itself; say either in one line. When the user asks, set a list with `ghostex coordinator setup threads <large|focused|simple> --models \"<agent> <model> <effort>, ...\"` or `ghostex coordinator setup case <number|default> --models \"...\"`, and going on by itself with `ghostex coordinator setup carry-on <on|off>`. Pass `--agent` or `--model` only when the user named one for this work: such a thread stops at its limit and asks.",
     },
 ];
