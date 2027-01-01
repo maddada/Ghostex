@@ -815,6 +815,10 @@ impl GhostexGpuiApp {
         let Some(recipe) = terminal.recipe.clone() else {
             return;
         };
+        // `early_paste_was_read` comes back here.
+        if terminal.typed_early.waits_for_clipboard() {
+            return;
+        }
         let first_input = terminal.first_input.take();
         let room = terminal.pane.read(cx).room();
         let settings =

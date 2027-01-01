@@ -24,6 +24,8 @@ use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
 
+const EARLY_PASTE_READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl GhostexGpuiApp {
     pub(crate) fn paste_into_focused_terminal_from_clipboard(
         &mut self,
@@ -36,10 +38,15 @@ impl GhostexGpuiApp {
         CDXC:Clipboard 2026-06-27-10:28:
         Direct GPUI terminal paste uses the same runtime-only previewable-image setting as macOS before targeting the focused mounted Ghostty surface. Disabled keeps explicit-string-only behavior; enabled converts only validated image file references or raw image bytes into Markdown before any terminal insertion.
         */
-        if let Some(place) = self.keep_place_for_early_paste() {
-            let read = gpui_read_clipboard(cx, "terminalPaste");
+        if let Some(place) = self.keep_place_for_early_paste(cx) {
+            let read = Box::pin(gpui_read_clipboard(cx, "terminalPaste"));
+            // The terminal waits for it, so not for ever.
+            let timeout = cx.background_executor().timer(EARLY_PASTE_READ_WITHIN);
             cx.spawn(async move |this, cx| {
-                let item = read.await;
+                let item = match futures::future::select(read, timeout).await {
+                    futures::future::Either::Left((item, _)) => item,
+                    futures::future::Either::Right(_) => None,
+                };
                 this.update(cx, |this, cx| {
                     let read = this.text_for_waking_terminal(place.0, item.as_ref());
                     if let Err(failure) = &read {
@@ -478,14 +485,14 @@ impl GhostexGpuiApp {
         self.release_native_app_modal_window(GpuiAppModalKind::TerminalPasteConfirm, cx);
         if let Some(pending) = pending {
             let pastes = matches!(command, TerminalPasteConfirmModalCommand::Paste);
-            if pastes
-                && !pending
+            let pasted = pastes
+                && pending
                     .view
-                    .update(cx, |view, cx| view.paste_text(&pending.text, cx))
-            {
+                    .update(cx, |view, cx| view.paste_text(&pending.text, cx));
+            if pastes && !pasted {
                 self.report_terminal_paste_failure(TerminalPasteFailure::TerminalRefusedInput, cx);
             }
-            self.early_paste_was_answered(&pending.view, pastes, cx);
+            self.early_paste_was_answered(&pending.view, pasted, cx);
         }
         cx.notify();
     }

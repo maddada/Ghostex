@@ -58,7 +58,8 @@ impl ZmxControl {
         Ok(Self { tx, connected })
     }
 
-    /// True once `wmx attach` made its pipe, which it does after it set the console up to read keys.
+    /// True once `wmx attach` made its pipe, which it does after it set the console up to read keys
+    /// (`attach` in .dependencies/wmx/src/attachment.rs).
     pub(super) fn connected(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.connected)
     }

@@ -5,6 +5,7 @@
 //! A sleeping terminal takes a while to wake, longest on Windows, and what was typed right after opening it was lost. It may be a password, so it stays in memory only: no log, no `Debug`.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ghostex_islands_core::ContentId;
@@ -19,6 +20,9 @@ use crate::terminal_element::{TerminalView, may_be_typed_later};
 /// Later nobody expects an Enter from back then any more.
 const GOOD_FOR: Duration = Duration::from_secs(120);
 
+/// Never the same number twice: a slow read must not fill a later paste of the same session.
+static PASTES: AtomicU64 = AtomicU64::new(0);
+
 enum Input {
     Key {
         event: KeyDownEvent,
@@ -32,25 +36,54 @@ enum Input {
 pub(super) struct TypedEarly {
     inputs: VecDeque<Input>,
     since: Option<Instant>,
-    pastes: u64,
     /// The user is asked about a paste, and the rest waits for the answer.
     asks: bool,
 }
 
 impl TypedEarly {
-    fn push(&mut self, input: Input) {
+    /// Whether it is the first one, whose time runs now.
+    fn push(&mut self, input: Input) -> bool {
         // That was about the terminal before this one.
         if self.asks {
             self.clear();
         }
-        if self.inputs.is_empty() {
+        let first = self.inputs.is_empty();
+        if first {
             self.since = Some(Instant::now());
         }
         self.inputs.push_back(input);
+        first
+    }
+
+    fn push_paste(&mut self) -> (u64, bool) {
+        let number = PASTES.fetch_add(1, Ordering::Relaxed);
+        (number, self.push(Input::Paste { number, text: None }))
+    }
+
+    /// Gives a paste its text. Without one, what was typed after it goes too: it would be another
+    /// command. `None` when nothing waits for that paste, else whether typing was lost.
+    fn paste_was_read(&mut self, number: u64, read: Option<String>) -> Option<bool> {
+        let is_it =
+            |input: &Input| matches!(input, Input::Paste { number: its, .. } if *its == number);
+        let at = self.inputs.iter().position(is_it)?;
+        if read.is_some() {
+            self.inputs[at] = Input::Paste { number, text: read };
+            return Some(false);
+        }
+        let lost = self.inputs.len() > at + 1;
+        self.inputs.truncate(at);
+        Some(lost)
+    }
+
+    /// The terminal is attached only then: once it is, keys go straight into it and would overtake
+    /// the paste.
+    pub(super) fn waits_for_clipboard(&self) -> bool {
+        let unread = |input: &Input| matches!(input, Input::Paste { text: None, .. });
+        self.inputs.iter().any(unread)
     }
 
     fn too_old(&self) -> bool {
-        !self.inputs.is_empty() && self.since.is_some_and(|since| since.elapsed() > GOOD_FOR)
+        !self.inputs.is_empty() && self.since.is_some_and(|since| since.elapsed() >= GOOD_FOR)
     }
 
     /// Forgets everything. Whether there was something.
@@ -93,22 +126,47 @@ impl GhostexGpuiApp {
         let Some(terminal) = self.island_terminal_mut(shell) else {
             return false;
         };
-        terminal.typed_early.push(Input::Key {
+        let first = terminal.typed_early.push(Input::Key {
             event: event.clone(),
             caps_lock: window.capslock().on,
         });
+        if first {
+            self.time_early_typing(shell, cx);
+        }
         true
     }
 
     /// A paste for the terminal in front that still wakes up has its place among the keys now.
     /// `early_paste_was_read` brings its text.
-    pub(crate) fn keep_place_for_early_paste(&mut self) -> Option<(TerminalSessionId, u64)> {
+    pub(crate) fn keep_place_for_early_paste(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Option<(TerminalSessionId, u64)> {
         let shell = self.waking_island_terminal()?;
-        let early = &mut self.island_terminal_mut(shell)?.typed_early;
-        early.pastes += 1;
-        let number = early.pastes;
-        early.push(Input::Paste { number, text: None });
+        let (number, first) = self.island_terminal_mut(shell)?.typed_early.push_paste();
+        if first {
+            self.time_early_typing(shell, cx);
+        }
         Some((shell, number))
+    }
+
+    /// Says so when the typing got too old and the terminal is still not there, such as on a
+    /// computer that is not connected.
+    fn time_early_typing(&self, shell: TerminalSessionId, cx: &Context<Self>) {
+        let timer = cx.background_executor().timer(GOOD_FOR);
+        cx.spawn(async move |app, cx| {
+            timer.await;
+            let _ = app.update(cx, |app, cx| {
+                let old = app.island_terminal_mut(shell).is_some_and(|terminal| {
+                    // An open question is answered first.
+                    !terminal.typed_early.asks && terminal.typed_early.too_old()
+                });
+                if old && let Some(id) = content_id(shell) {
+                    app.lose_what_came_early(id, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn early_paste_was_read(
@@ -120,26 +178,14 @@ impl GhostexGpuiApp {
         let Some(terminal) = self.island_terminal_mut(shell) else {
             return;
         };
-        let inputs = &mut terminal.typed_early.inputs;
-        let is_it =
-            |input: &Input| matches!(input, Input::Paste { number: its, .. } if *its == number);
-        let Some(at) = inputs.iter().position(is_it) else {
+        let Some(lost) = terminal.typed_early.paste_was_read(number, read) else {
             return;
         };
-        match read {
-            Some(read) => {
-                inputs[at] = Input::Paste {
-                    number,
-                    text: Some(read),
-                };
-            }
-            None => {
-                inputs.remove(at);
-            }
+        if lost && let Some(id) = content_id(shell) {
+            self.say_typing_was_lost(id, cx);
         }
-        if let Some(id) = content_id(shell) {
-            self.type_what_came_early(id, cx);
-        }
+        // It may have waited for this.
+        self.sync_island_terminals(cx);
     }
 
     /// Types what waited for the terminal, which is attached now, in the order it came.
@@ -239,5 +285,67 @@ impl GhostexGpuiApp {
             &format!("{title} did not get what you typed while it was waking up. Type it again."),
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(early: &mut TypedEarly, key: &str) -> bool {
+        early.push(Input::Key {
+            event: KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            },
+            caps_lock: false,
+        })
+    }
+
+    #[test]
+    fn the_terminal_waits_until_every_paste_was_read() {
+        let mut early = TypedEarly::default();
+        assert!(key(&mut early, "a"));
+        assert!(!early.waits_for_clipboard());
+        let (one, first) = early.push_paste();
+        assert!(!first);
+        let (two, _) = early.push_paste();
+        key(&mut early, "b");
+        assert_eq!(early.paste_was_read(two, Some("2".into())), Some(false));
+        assert!(early.waits_for_clipboard());
+        assert_eq!(early.paste_was_read(one, Some("1".into())), Some(false));
+        assert!(!early.waits_for_clipboard());
+        let order: Vec<_> = early
+            .inputs
+            .iter()
+            .map(|input| match input {
+                Input::Key { event, .. } => event.keystroke.key.clone(),
+                Input::Paste { text, .. } => text.clone().unwrap(),
+            })
+            .collect();
+        assert_eq!(order, ["a", "1", "2", "b"]);
+    }
+
+    #[test]
+    fn what_follows_a_paste_that_failed_is_lost_and_what_came_before_is_not() {
+        let mut early = TypedEarly::default();
+        key(&mut early, "a");
+        let (paste, _) = early.push_paste();
+        key(&mut early, "b");
+        assert_eq!(early.paste_was_read(paste, None), Some(true));
+        assert_eq!(early.inputs.len(), 1);
+        let (alone, _) = early.push_paste();
+        assert_eq!(early.paste_was_read(alone, None), Some(false));
+        assert_eq!(early.inputs.len(), 1);
+    }
+
+    #[test]
+    fn a_slow_read_never_fills_the_paste_of_the_terminal_after() {
+        let (old, _) = TypedEarly::default().push_paste();
+        let mut early = TypedEarly::default();
+        early.push_paste();
+        assert_eq!(early.paste_was_read(old, Some("old".into())), None);
+        assert!(early.waits_for_clipboard());
     }
 }
