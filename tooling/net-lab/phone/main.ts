@@ -13,6 +13,8 @@ import { leaving } from './requests';
 
 const RealDate = Date;
 const clock = () => performance.timeOrigin + performance.now();
+/** gxserver's port on the computer, which the phone forwards. */
+const SERVER_PORT = 58744;
 const say = (event: string, more: object = {}) => process.stdout.write(`${JSON.stringify({ event, at: clock(), ...more })}\n`);
 
 /** The app's clock runs ahead by the time the phone was "away": its own code decides by the time of day. */
@@ -172,7 +174,7 @@ const commands: Record<string, (args: any) => unknown> = {
   async pairedOnly({ deviceId, token, expiresAtMs, addresses }: any) {
     const saved = await app.useMachinesStore.getState().addMachine({
       name: 'Bakery', computerName: 'Bakery', host: '', username: 'lab', port: 22, savePassword: false, transport: 'tailcat',
-      tailcatToken: addresses[0].address, deviceId, pairedAt: new Date().toISOString(), gxserverPort: 58744, syncsSettings: false,
+      tailcatToken: addresses[0].address, deviceId, pairedAt: new Date().toISOString(), gxserverPort: SERVER_PORT, syncsSettings: false,
     });
     if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
     const { id } = saved.machine;
@@ -182,6 +184,34 @@ const commands: Record<string, (args: any) => unknown> = {
     await app.credentials.setDeviceApiToken(id, token);
     await app.credentials.setDeviceTokenExpiresAt(id, String(expiresAtMs));
     await app.saveEasyConnectAddresses(id, addresses, addresses[0].address);
+  },
+  /** What the chat link's repair does first when a request or its socket was lost (src/chat/rust/machine-link.ts). */
+  async stopForward() {
+    say('forward.stopping');
+    void GhostexNative.stopPortForward(machineId(), SERVER_PORT).then(() => say('forward.stopped'));
+  },
+  /** The phone's own ends of its forwards. */
+  async forwards() {
+    say('forwards', { ports: (await GhostexNative.listPortForwards(machineId())).map(({ localPort }: { localPort: number }) => localPort) });
+  },
+  /** Asks the native side something small again and again, about a computer it does not know: it answers at once unless its one thread for such questions is held up. */
+  askNative({ forMs }: { forMs: number }) {
+    // The next commands don't wait for it.
+    void (async () => {
+      const end = clock() + forMs;
+      let slowest = 0;
+      let asked = 0;
+      while (clock() < end) {
+        const from = clock();
+        const stuck = setTimeout(() => say('native.stuck'), 1500);
+        await GhostexNative.isConnected('a computer that is not there');
+        clearTimeout(stuck);
+        slowest = Math.max(slowest, clock() - from);
+        asked += 1;
+        await Bun.sleep(50);
+      }
+      say('native.asked', { slowest, asked });
+    })();
   },
   /** Until the computer took the phone's own key for it, which ends the tunnel once. */
   async ownKey() {
@@ -278,7 +308,10 @@ const commands: Record<string, (args: any) => unknown> = {
     say('retry', { promptId });
     open!.host.dispatch({ type: 'retryQueue', promptId });
   },
-  background: () => setAppState('background'),
+  background() {
+    lab.front(false);
+    setAppState('background');
+  },
   /** The phone slept for `ms`: only clocks that run on during sleep move. */
   slept({ ms }: { ms: number }) {
     ahead += ms;
@@ -286,6 +319,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   active() {
     say('app.resume');
+    lab.front(true);
     setAppState('active');
   },
   network: (change: any) => lab.network(change),

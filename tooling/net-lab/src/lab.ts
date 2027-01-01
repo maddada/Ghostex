@@ -275,6 +275,7 @@ export class Lab {
   /** The network as it usually is, after a case that changed it. */
   private restore(): void {
     this.olderPhoneKernel(false);
+    this.unreachable(false);
     if (this.tailscaleIsSlow) this.network.tailscaleSpeed();
     this.tailscaleIsSlow = false;
     for (const cable of ['wifi', 'cellular', 'home', 'office', 'relay1', 'relay2'] as const) this.network.usual(cable);
@@ -285,14 +286,35 @@ export class Lab {
     run(['ip', '-n', 'phone', 'route', 'replace', ...MOBILE_ROUTE]);
   }
 
-  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. */
-  killConnections(): void {
-    const outside = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/)[2] ?? '').filter((local) => local !== '' && !/127\.0\.0\.1|\[::1\]/.test(local));
-    const ports = [...new Set(outside.map((local) => local.slice(local.lastIndexOf(':') + 1)))];
+  /** How many connections of the app run through its forwards right now. */
+  async throughForward(phone: Phone): Promise<number> {
+    const asked = Date.now();
+    phone.tell('forwards');
+    const { ports } = await phone.event('forwards', 10, asked);
+    const ends = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/)[3] ?? '');
+    return ends.filter((to) => (ports as number[]).some((port) => to.endsWith(`:${port}`))).length;
+  }
+
+  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. `needed`: having none is a fault of the lab. */
+  killConnections(needed = true): string[] {
+    const ports = this.outsidePorts();
+    if (ports.length === 0 && !needed) return ports;
     if (ports.length === 0) throw new Error('net-lab: the phone has no connection to silence.');
     // Never on the phone itself: the app reaches the server through ports of its own.
     this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'out', 'oifname', '!=', 'lo', 'tcp', 'sport', `{ ${ports.join(', ')} }`, 'drop']);
     this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'iifname', '!=', 'lo', 'tcp', 'dport', `{ ${ports.join(', ')} }`, 'drop']);
+    return ports;
+  }
+
+  /** The phone's own ports of its connections to the outside. */
+  private outsidePorts(): string[] {
+    const outside = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/)[2] ?? '').filter((local) => local !== '' && !/127\.0\.0\.1|\[::1\]/.test(local));
+    return [...new Set(outside.map((local) => local.slice(local.lastIndexOf(':') + 1)))];
+  }
+
+  /** The phone's connections at these ports end so that the app sees it at once, as after a reset. */
+  breakOff(ports: string[]): void {
+    for (const port of ports) this.network.in('phone', ['ss', '-K', '-Htn', 'state', 'established', 'sport', '=', `:${port}`]);
   }
 
   /** Tailscale runs on the phone, and nothing it sends reaches the computer. */
@@ -335,6 +357,24 @@ export class Lab {
     else this.network.cable('wifi', { delay: 2, loss: 100 });
     phone.tell('network', { ...WIFI, up });
     return Date.now();
+  }
+
+  /**
+   * The phone has no network at all, or its Wi-Fi again: what the app dials meanwhile fails at once ("Network is
+   * unreachable"), the relay and the direct way of Easy Connect too. Tailscale's own device stays on a phone, so with
+   * `tailscaleStays` a dial through it goes into silence instead. Unlike `wifi`, which only loses every packet.
+   */
+  noNetwork(phone: Phone, gone: boolean, tailscaleStays: boolean): number {
+    this.unreachable(gone, tailscaleStays);
+    phone.tell('network', { ...WIFI, up: !gone });
+    return Date.now();
+  }
+
+  private unreachable(gone: boolean, tailscaleStays = false): void {
+    for (const order of ['10', '11']) spawnSync('ip', ['-n', 'phone', 'rule', 'delete', 'pref', order]);
+    if (!gone) return;
+    if (tailscaleStays) run(['ip', '-n', 'phone', 'rule', 'add', 'pref', '10', 'to', '100.64.0.0/10', 'lookup', 'main']);
+    run(['ip', '-n', 'phone', 'rule', 'add', 'pref', '11', 'unreachable']);
   }
 
   /** Back from mobile data to the usual Wi-Fi, which Android then prefers. */

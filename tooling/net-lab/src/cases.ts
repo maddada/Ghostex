@@ -200,6 +200,29 @@ const breakWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone, 
   },
 });
 
+/**
+ * No network at all for a while, then the same Wi-Fi is back. `newAddress`: the phone comes back with another address, so
+ * what was connected stays dead. How long the wait then is depends on where in the app's checks of the old connection the
+ * return falls, so each run of a case takes the next of `lengths`: one length alone would show the same moment every time.
+ */
+const airplane = (lengths: number[], route: Route, newAddress: boolean): Case => {
+  const seconds = lengths.map((ms) => ms / 1000);
+  const long = lengths.length === 1 ? `${seconds[0]} s` : `${seconds[0]} to ${seconds.at(-1)} s (another length each run)`;
+  const connection = newAddress ? 'the phone comes back with another address, so the old connection stays dead' : 'the old connection carries again';
+  const taken = new WeakMap<Lab, number>();
+  return breakWith(`Airplane mode for ${long} with a chat open, ${connection}${route === 'addressOnly' ? '; without Easy Connect' : ''}`, route, async (lab, phone) => {
+    const run = taken.get(lab) ?? 0;
+    taken.set(lab, run + 1);
+    if (newAddress) lab.killConnections();
+    lab.noNetwork(phone, true, route === 'tailscale');
+    await Bun.sleep(lengths[run % lengths.length]!);
+    return lab.noNetwork(phone, false, false);
+  });
+};
+// Not whole seconds: the app's own checks come in whole and half ones, and would always be met at the same point.
+const SHORT = [3000, 4100, 5200, 6300, 7400];
+const LONG = [8000, 9100, 10_200, 11_300, 12_400];
+
 async function restart(lab: Lab): Promise<number> {
   await lab.computer.stopServer();
   await lab.computer.startServer();
@@ -546,6 +569,56 @@ const cases: Record<string, Case> = {
     route: 'tailscale',
     run: moveToCellular,
   },
+  '5y': {
+    title: 'Wi-Fi to mobile data with a chat open; the old connection ends for good to see at the moment the new one takes its place',
+    route: 'tailscale',
+    async run(lab, phone, sent) {
+      await chatOpen(lab, phone);
+      const { title, answer } = lab.change();
+      const old = lab.killConnections();
+      const from = Date.now();
+      phone.tell('watch', { title, answer });
+      phone.tell('askNative', { forMs: 20_000 });
+      void phone.maybe('native.stuck', 60, from).then((stuck) => stuck !== null && phone.threads('threads-stuck.txt'));
+      lab.toCellular(phone);
+      // The new connection is put in use 70 to 205 ms after this line. Without a pause in the app's own listener for the
+      // end (a build made for it) both meet only by chance: a run without a fault proves nothing then.
+      if ((await phone.nativeSays('transport up for', from, 30)) === null) throw new Error('no new connection came up');
+      lab.breakOff(old);
+      const sendAccepted = send(lab, phone, sent);
+      const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+      const asked = await phone.maybe('native.asked', 60, from);
+      if (asked === null) phone.faults.push('the native side never answered again');
+      return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted, nativeAnswer: asked?.slowest ?? null };
+    },
+  },
+  '5z': {
+    title: 'The chat\'s connection silently dead, the app gives up its forward, 1 s later Wi-Fi to mobile data; the native side must go on answering; without Easy Connect',
+    // The only way in: over a tunnel the chat would not go through the forward, and no second way can win.
+    route: 'addressOnly',
+    async run(lab, phone, sent) {
+      await chatOpen(lab, phone);
+      const through = await lab.throughForward(phone);
+      if (through === 0) throw new Error('no connection runs through the forward, so stopping it shows nothing');
+      const { title, answer } = lab.change();
+      lab.killConnections();
+      // From the stop on, not from the change of network: the chat's own repair may dial before that.
+      const from = Date.now();
+      phone.tell('watch', { title, answer });
+      phone.tell('askNative', { forMs: 40_000 });
+      phone.tell('stopForward');
+      // Who holds whom up shows only while it lasts.
+      void phone.maybe('native.stuck', 45, from).then((stuck) => stuck !== null && phone.threads('threads-stuck.txt'));
+      await Bun.sleep(1000);
+      lab.toCellular(phone);
+      const sendAccepted = send(lab, phone, sent);
+      const [listFresh, chatFresh, forwardStopped] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from), after(phone, 'forward.stopped', from)]);
+      // Up to 30 s for each open channel.
+      const { slowest } = await phone.event('native.asked', 240, from);
+      if (slowest > 1000) phone.faults.push(`the native side answered nothing for ${(slowest / 1000).toFixed(1)} s`);
+      return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted, nativeAnswer: slowest, forwardStopped };
+    },
+  },
   '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect, still on the relay', route: 'easyConnect', run: moveToCellular },
   '5d': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect with a direct path', route: 'easyConnect', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
   '5en': {
@@ -689,7 +762,14 @@ const cases: Record<string, Case> = {
       return moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS);
     },
   },
-  '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
+  '6n': breakWith('No network at all for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
+    lab.noNetwork(phone, true, true);
+    await Bun.sleep(5000);
+    sendBlind(lab, phone, sent);
+    await Bun.sleep(15_000);
+    return lab.noNetwork(phone, false, false);
+  }),
+  '6': breakWith('Wi-Fi carries nothing for 20 s, then again', 'tailscale', async (lab, phone, sent) => {
     lab.wifi(phone, false);
     await Bun.sleep(5000);
     sendBlind(lab, phone, sent);
@@ -785,7 +865,7 @@ const cases: Record<string, Case> = {
   '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280)),
   '16': otherChat('Another chat opened while connected', () => undefined),
   '17': startWith('Cold start, the computer very busy', 'tailscale', (lab) => lab.computer.busy(true)),
-  '18': breakWith('Network gone and back every 5 s for 30 s', 'tailscale', async (lab, phone, sent) => {
+  '18': breakWith('Wi-Fi carries nothing for 5 s, then again, three times', 'tailscale', async (lab, phone, sent) => {
     let back = 0;
     for (let round = 0; round < 3; round++) {
       lab.wifi(phone, false);
@@ -796,6 +876,24 @@ const cases: Record<string, Case> = {
     }
     return back;
   }),
+  '18d': breakWith('No network at all for 5 s, then back, three times, each time with another address, so what was connected stays dead', 'tailscale', async (lab, phone, sent) => {
+    let back = 0;
+    for (let round = 0; round < 3; round++) {
+      lab.killConnections(false);
+      lab.noNetwork(phone, true, true);
+      sendBlind(lab, phone, sent);
+      await Bun.sleep(5000);
+      back = lab.noNetwork(phone, false, false);
+      await Bun.sleep(round === 2 ? 0 : 5000);
+    }
+    return back;
+  }),
+  '24a': airplane([3000], 'tailscale', false),
+  '24b': airplane([8000], 'tailscale', false),
+  '24c': airplane(SHORT, 'tailscale', true),
+  '24d': airplane(LONG, 'tailscale', true),
+  '24e': airplane(SHORT, 'addressOnly', true),
+  '24f': airplane(LONG, 'addressOnly', true),
   '18r': lostAnswer('The answer to a sent message is lost; Retry where the phone then says "Not sent"', async (phone, text) => {
     // The person looks, and taps Retry if it still says so.
     await Bun.sleep(3000);
@@ -875,8 +973,8 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     phone.tell('state');
     const { failures } = await phone.event('state', 10);
     if (failures.length > 0) throw new Error(`The app's screens failed: ${failures[0]}`);
-    // The folder of a phone that waited in vain is kept.
-    done = !Object.values(times).includes(null);
+    // The folder of a phone that waited in vain, or whose threads did, is kept.
+    done = !phone.locked() && !Object.values(times).includes(null);
     // Texts the app put back into the chat box; one that arrived as well stands in two places, and the person sends it again.
     const returned = sent.filter((one) => wasReturned(phone, one));
     const unsent = sent.filter((one) => notSent(phone, one) !== undefined);
@@ -892,6 +990,9 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
       messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: returned.length, both: came(returned), notSent: unsent.length, notSentArrived: came(unsent) },
     };
+  } catch (error) {
+    if ([phone, phone.next].some((one) => one?.locked())) throw new Error(`the phone's native threads wait for each other for good; ${error instanceof Error ? error.message : String(error)}`);
+    throw error;
   } finally {
     for (const one of captures) one.kill();
     await phone.stop();

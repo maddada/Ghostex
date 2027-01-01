@@ -1,5 +1,5 @@
 /** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
-import { mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -127,9 +127,14 @@ export class Computer {
   }
 
   async startServer(env: Record<string, string> = {}): Promise<void> {
+    // NETLAB_HELPER_PORTS=22: Easy Connect's helper serves only these ports. The server itself always asks for its own port
+    // too, so they are changed where it starts the helper.
+    const ports = process.env.NETLAB_HELPER_PORTS;
+    const helper = ports === undefined ? '/mnt/bin/tailcat' : this.leave('tailcat', Buffer.from(`#!/bin/bash\n[[ " $* " == *" serve "* ]] && set -- "\${@:1:$#-1}" ${ports}\nexec /mnt/bin/tailcat "$@"\n`));
+    if (ports !== undefined) chmodSync(join(this.folder, 'tailcat'), 0o755);
     // As `cargo xtask test-server` starts one; its own home folder comes from the sealed file system instead.
     this.server = this.spawn(['/mnt/bin/gxserver', '--foreground', '--network-status-file', '/mnt/lab/network-status'], 'gxserver', {
-      GHOSTEX_TAILCAT_BIN: '/mnt/bin/tailcat', GHOSTEX_TELEMETRY_DISABLED: '1', GHOSTEX_AGENT_SKILLS_REMOTE: 'off', GHOSTEX_OWNER_KEYS_STORE: 'file',
+      GHOSTEX_TAILCAT_BIN: helper, GHOSTEX_TELEMETRY_DISABLED: '1', GHOSTEX_AGENT_SKILLS_REMOTE: 'off', GHOSTEX_OWNER_KEYS_STORE: 'file',
       ...this.network.trust, SSL_CERT_FILE: '/mnt/lab/ca.pem', ...env,
     });
     await this.network.until(() => this.do(['curl', '-sf', 'http://127.0.0.1:58744/api/health']) !== '', 'gxserver', 45);

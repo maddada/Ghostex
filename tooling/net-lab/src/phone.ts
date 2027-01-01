@@ -1,5 +1,6 @@
 /** One phone in the lab, from the outside: its processes, its data folder, and what it reported. */
-import { appendFileSync, cpSync, mkdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { LAB, type Built } from './build';
@@ -19,6 +20,14 @@ export function stops(): number {
     return Number(/^nr_throttled (\d+)$/m.exec(readFileSync(`/sys/fs/cgroup${group}/cpu.stat`, 'utf8'))?.[1] ?? 0);
   } catch {
     return 0;
+  }
+}
+
+function nameOf(pid: number): string {
+  try {
+    return readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+  } catch {
+    return '';
   }
 }
 
@@ -50,6 +59,7 @@ export class Phone {
         PATH: process.env.PATH!, HOME: this.folder, LANG: 'C.UTF-8', TZ: 'UTC', ...this.network.trust,
         NETLAB_NATIVE: JSON.stringify({ java, bridge, classPath, warmUp }), NETLAB_DATA: own, NETLAB_LOG: join(this.folder, 'phone'),
         NETLAB_APP: this.app.app, NETLAB_BUNDLE: join(this.app.scripts, 'app.js'), NETLAB_SYSTEM: join(this.app.scripts, 'system.js'), NETLAB_CHAT_CORE: this.app.chatCore, NETLAB_RENDERER: this.app.renderer,
+        ...(process.env.NETLAB_START === undefined ? {} : { NETLAB_START: process.env.NETLAB_START }),
       },
       stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(join(this.folder, 'phone.log')),
     });
@@ -155,6 +165,32 @@ export class Phone {
   }
   thaw(): void {
     for (const pid of this.pids) process.kill(pid, 'SIGCONT');
+  }
+
+  /** When the native side's own log first says `text` after `since`; null when it doesn't within `seconds`. */
+  async nativeSays(text: string, since: number, seconds: number): Promise<number | null> {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(3)) {
+      const line = readFileSync(join(this.folder, 'phone.native'), 'utf8').split('\n').find((one) => Number(one.slice(0, 13)) >= since && one.includes(text));
+      if (line !== undefined) return Number(line.slice(0, 13));
+    }
+    return null;
+  }
+
+  /** Whether threads of the phone's native side wait for each other for good; what every thread did stands in threads.txt. Asked when a run is over. */
+  locked(): boolean {
+    const found = /Found (one|\d+) (Java-level )?deadlocks?/.test(this.threads('threads.txt'));
+    if (found) this.faults.push('two threads of the native side wait for each other for good (threads.txt)');
+    return found;
+  }
+
+  /** What every thread of the native side does right now, kept in `file`. */
+  threads(file: string): string {
+    // Beside Java there are the phone's script and what the native side started.
+    const jvm = this.pids.find((pid) => nameOf(pid) === 'java');
+    if (jvm === undefined) return '';
+    const { stdout, stderr } = spawnSync(join(this.built.java, 'bin/jstack'), ['-l', String(jvm)], { encoding: 'utf8', timeout: 10_000 });
+    writeFileSync(join(this.folder, file), `${stdout ?? ''}${stderr ?? ''}`);
+    return stdout ?? '';
   }
 
   async stop(): Promise<void> {

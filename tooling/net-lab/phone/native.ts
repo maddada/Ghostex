@@ -1,5 +1,5 @@
 /** The app's native module: every call goes to the real Kotlin on the JVM (../android) as a line of JSON. */
-import { appendFileSync } from 'node:fs';
+import { constants, existsSync, openSync, readSync, writeSync } from 'node:fs';
 
 import { task } from './environment';
 
@@ -17,6 +17,9 @@ let nextId = 1;
 /** Undefined in a phone without its native side (the check that the app loads). */
 let jvm: Bun.Subprocess<'pipe', 'pipe', Bun.BunFile> | undefined;
 let bridge: Bun.Subprocess<'ignore', 'pipe', Bun.BunFile>;
+/** Two pipes beside stdin and stdout for the calls JS waits for, as it does on a phone; open at both ends, so opening one waits for nobody. */
+let asks = -1;
+let answers = -1;
 
 async function readLines(stream: ReadableStream<Uint8Array>, take: (line: string) => void): Promise<void> {
   const decoder = new TextDecoder();
@@ -60,9 +63,12 @@ export async function prepareNative(): Promise<number[]> {
   const socket = `${DATA}/bridge.sock`;
   bridge = Bun.spawn([settings.bridge, socket], { stdin: 'ignore', stdout: 'pipe', stderr: Bun.file(`${LOG}.bridge`) });
   await new Promise<void>((resolve) => void readLines(bridge.stdout, () => resolve()));
+  const pipes = ['asks', 'answers'].map((name) => `${DATA}/${name}`);
+  Bun.spawnSync(['mkfifo', '-m', '600', ...pipes.filter((path) => !existsSync(path))]);
+  [asks, answers] = pipes.map((path) => openSync(path, constants.O_RDWR)) as [number, number];
   const ready = event('ready');
   jvm = Bun.spawn(
-    [`${settings.java}/bin/java`, '-Xmx384m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-Xshare:auto', '-cp', settings.classPath, 'netlab.HostKt', `${DATA}/android`],
+    [`${settings.java}/bin/java`, '-Xmx384m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-Xshare:auto', '-cp', settings.classPath, 'netlab.HostKt', `${DATA}/android`, ...pipes],
     { stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(`${LOG}.native`) },
   );
   // Android hands each answer and each event to the script on its own.
@@ -81,15 +87,17 @@ export async function prepareNative(): Promise<number[]> {
 /** Makes the module, as Android does when the app's first script asks for it. */
 export async function startNative(): Promise<void> {
   const started = event('started');
+  // Android has opened the app's screen by now; its script begins later.
+  lab.front(true);
   write({ lab: 'start' });
   for (const { name, async: isAsync } of (await started).functions!) available.set(name, isAsync);
-  // From 15.2 on the module names what it can do, and JS goes by that; asked now, as JS cannot wait for the answer.
-  if (available.has('netFeatures')) SYNCHRONOUS.netFeatures = await call('netFeatures', []);
 }
 
 export const lab = {
   network: (change: { name: string; address: string; transport: string; up: boolean }) => write({ lab: 'network', ...change }),
   slept: (ms: number) => write({ lab: 'slept', ms }),
+  /** The app's screen opened or went out of sight; apps before 15.2 do not ask. */
+  front: (open: boolean) => write({ lab: 'front', open }),
 };
 
 /** What the app calls to begin a new connection, the tunnel under it included; the same names in every version. */
@@ -103,8 +111,20 @@ function call(name: string, args: unknown[]): Promise<unknown> {
   return answer;
 }
 
-/** Synchronous functions JS asks before it goes on; the rest only do something on the screen. */
-const SYNCHRONOUS: Record<string, unknown> = { supportsDialTimeout: true, probeLane: true, emitsScreenCapture: true, preferredLanguage: 'en' };
+/** What the module takes from the phone's own settings, which the lab does not have. */
+const SETTINGS: Record<string, unknown> = { preferredLanguage: 'en' };
+
+const bytes = new Uint8Array(65_536);
+/** A synchronous function: the real Kotlin answers, and JS stands still until it did. */
+function now(name: string, args: unknown[]): unknown {
+  writeSync(asks, `${JSON.stringify({ call: name, args: args.map((arg) => arg ?? null) })}\n`);
+  const parts: Uint8Array[] = [];
+  do parts.push(bytes.slice(0, readSync(answers, bytes)));
+  while (parts.at(-1)!.at(-1) !== 10);
+  const line = JSON.parse(Buffer.concat(parts).toString()) as Line;
+  if (line.error !== undefined) throw Object.assign(new Error(line.error), { code: line.code });
+  return line.ok;
+}
 
 const own: Record<string, unknown> = {
   addListener(name: string, listener: Listener) {
@@ -136,12 +156,7 @@ export const GhostexNative: any = new Proxy(own, {
     const isAsync = available.get(key);
     if (isAsync === undefined) return undefined;
     if (!isAsync) {
-      if (!(key in SYNCHRONOUS)) appendFileSync(`${LOG}.native`, `lab: ${key} is synchronous; it is sent and answers nothing\n`);
-      return (target[key] = (...args: unknown[]) => {
-        if (key in SYNCHRONOUS) return SYNCHRONOUS[key];
-        void call(key, args).catch(() => undefined);
-        return undefined;
-      });
+      return (target[key] = (...args: unknown[]) => (key in SETTINGS ? SETTINGS[key] : now(key, args)));
     }
     return (target[key] = (...args: unknown[]) => call(key, args));
   },

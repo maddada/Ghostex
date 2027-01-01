@@ -34,6 +34,9 @@ import org.json.JSONObject
 
 private lateinit var out: PrintStream
 
+/** What the app's module offers, once its script asked for it. */
+@Volatile private var definition: ModuleDefinitionData? = null
+
 private fun send(line: JSONObject) = synchronized(out) {
   out.println(line.toString())
   out.flush()
@@ -75,7 +78,7 @@ private fun readRecord(value: JSONObject, kind: KClass<*>): Any {
   return record
 }
 
-private class Reply(private val id: Any) : Promise {
+private class Reply(private val id: Any, private val send: (JSONObject) -> Unit = ::send) : Promise {
   private val settled = AtomicBoolean()
 
   override fun resolve(value: Any?) {
@@ -101,6 +104,28 @@ private fun call(function: LabFunction, args: JSONArray, reply: Reply) {
     error.printStackTrace()
     reply.reject("ERR_UNEXPECTED", error.toString(), error)
   }
+}
+
+/** Android opened the app's screen, or it went out of sight. The app keeps that itself from 15.2 on (GhostexFront). */
+private val front = runCatching { Class.forName("expo.modules.ghostexnative.GhostexFront") }.getOrNull()
+
+private fun inFront(open: Boolean) {
+  val kept = front?.getField("INSTANCE")?.get(null) ?: return
+  if (open) front.getMethod("opened", Any::class.java, Long::class.java).invoke(kept, "screen", System.currentTimeMillis())
+  else front.getMethod("closed", Any::class.java).invoke(kept, "screen")
+}
+
+/** Answers what JS waits for on a thread of its own; on the phone that is JS's own thread, which stands still meanwhile too. */
+private fun answerNow(asks: String, answers: String, function: (String) -> LabFunction?) {
+  val answer = File(answers).outputStream()
+  Thread {
+    File(asks).inputStream().bufferedReader().forEachLine { text ->
+      val line = JSONObject(text)
+      val name = line.getString("call")
+      val reply = Reply(0) { answer.write("$it\n".toByteArray()) }
+      function(name)?.let { call(it, line.getJSONArray("args"), reply) } ?: reply.reject("ERR_NO_FUNCTION", "GhostexNative has no function $name", null)
+    }
+  }.apply { isDaemon = true }.start()
 }
 
 /** A connection nobody listens to. From 15.2 on it reports one thing more, so its listeners are made to fit. */
@@ -134,10 +159,10 @@ fun main(args: Array<String>) {
   val context = LabContext(File(args[0]))
   val connectivity = ConnectivityManager.lab()
   var module: GhostexNativeModule? = null
-  var definition: ModuleDefinitionData? = null
   // Expo runs a module's async functions one after the other on its own queue; the synchronous ones run on JS's thread.
   val queue = Executors.newSingleThreadExecutor { Thread(it, "expo.modules.AsyncFunctionQueue").apply { isDaemon = true } }
 
+  answerNow(args[1], args[2]) { name -> definition?.functions?.get(name) }
   send(JSONObject().put("event", "ready"))
   for (text in generateSequence(::readLine)) {
     val line = JSONObject(text)
@@ -181,6 +206,7 @@ fun main(args: Array<String>) {
         val network = Network(line.getString("name"), line.getString("address"), line.getString("transport"))
         if (line.getBoolean("up")) connectivity.labUp(network) else connectivity.labDown(network)
       }
+      "front" -> inFront(line.getBoolean("open"))
       "slept" -> SystemClock.labSlept(line.getLong("ms"))
       "stop" -> {
         module = null

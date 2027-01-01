@@ -65,6 +65,17 @@ const AppState = {
     return { remove: () => void stateListeners.delete(listener) };
   },
 };
+/**
+ * What React Native says to the script's first question. It calls the app "background" until its own part is ready, and
+ * on Android that is mostly later than the script's first lines: in 9 of 12 starts of the app of December 2026 on an
+ * emulator. So the first answer is "background" and later ones are true; NETLAB_START=active is the other kind of start.
+ */
+let asked = false;
+function stateAtStart(): string {
+  const first = !asked;
+  asked = true;
+  return first && process.env.NETLAB_START !== 'active' ? 'background' : AppState.currentState;
+}
 export function setAppState(state: 'active' | 'background'): void {
   AppState.currentState = state;
   timersRun(state === 'active');
@@ -110,7 +121,7 @@ const subscription = () => ({ remove: noop });
 function nameModules({ reactNative: drawn, stub }: { reactNative: Exports; stub: any }): void {
   const React = g.require('react');
   const turbo: Exports = {
-    AppState: { getConstants: () => ({ initialAppState: AppState.currentState }) },
+    AppState: { getConstants: () => ({ initialAppState: stateAtStart() }) },
     ExpoModulesCore: { installModules: noop },
   };
   /** Whatever else the app takes from a package does nothing here. */

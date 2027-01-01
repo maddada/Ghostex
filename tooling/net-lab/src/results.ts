@@ -12,7 +12,7 @@ export function quantile(values: number[], q: number): number {
 }
 
 const WORDS: Record<string, string> = {
-  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', newDial: 'first new dial', messageBack: 'message back in the box', pausedThere: 'paused on the computer', listGap: 'longest gap in the list', keyRefused: 'refused key noticed', whyShown: 'reason shown', chatGap: 'longest gap in the chat', secondList: 'second live computer', terminalOpen: 'terminal open', pictureShown: 'picture there', uploadDone: 'upload there', messageThere: 'message with the agent', secondKey: 'second key registered',
+  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', nativeAnswer: 'longest wait for a native answer', forwardStopped: 'forward given up', newDial: 'first new dial', messageBack: 'message back in the box', pausedThere: 'paused on the computer', listGap: 'longest gap in the list', keyRefused: 'refused key noticed', whyShown: 'reason shown', chatGap: 'longest gap in the chat', secondList: 'second live computer', terminalOpen: 'terminal open', pictureShown: 'picture there', uploadDone: 'upload there', messageThere: 'message with the agent', secondKey: 'second key registered',
 };
 const seconds = (ms: number) => (ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
 
