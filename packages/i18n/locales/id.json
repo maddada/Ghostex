@@ -1,4 +1,6 @@
 {
+  "Send right away with a shortcut": "Kirim langsung dengan pintasan",
+  "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Jika aktif, Cmd+Enter (Ctrl+Shift+Enter di Windows dan Linux) di kotak chat langsung mengirim pesan Anda, tanpa menunggu waktu batal kirim. Pesan yang masih menunggu dikirim lebih dulu. Enter tetap menunggu. Nonaktif secara bawaan, dan tampil selama waktu batal kirim aktif dan pengiriman memakai Enter.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex tidak dapat membuka jendelanya karena kartu grafis belum siap.\n\nTutup program lain yang memakai banyak memori grafis, atau mulai ulang komputer, lalu buka Ghostex lagi. Chat Anda tetap berjalan.",
   "Add to Chat": "Ke chat",
   "Catch up: Seen or Skip": "Kejar Kotak Masuk: Sudah dilihat atau Lewati",

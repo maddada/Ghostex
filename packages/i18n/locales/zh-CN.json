@@ -1,4 +1,6 @@
 {
+  "Send right away with a shortcut": "用快捷键立即发送",
+  "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "开启后，在聊天框中按 Cmd+Enter（Windows 和 Linux 上为 Ctrl+Shift+Enter）会立即发送消息，不等待撤回时间。仍在等待的消息会先发送。Enter 仍会等待。默认关闭，仅在撤回发送已开启且发送键为 Enter 时显示。",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "显卡尚未就绪，Ghostex 无法打开窗口。\n\n请关闭其他占用大量显存的程序，或重启电脑，然后再次打开 Ghostex。你的聊天会继续运行。",
   "Add to Chat": "添加到聊天",
   "Catch up: Seen or Skip": "逐项处理：标记已查看或跳过",

@@ -17,6 +17,22 @@
 - **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
 - **Queue a message you just sent.** While the agent works, a clock stands beside Unsend: press it and the message waits in the queue until the agent or coordinator has finished its reply, then goes by itself. On the computer Tab does the same while the chat box is empty. On the phone too.
 - **A queued message has its buttons in its popup too.** Click a queued message: **Edit**, **Pause** and **Send now** are at the bottom right, and **Delete** at the bottom left.
+- **See which chats are open in Ghostex Flow.** A small faded dot stands at the left of every chat in the sidebar that is open as a pane, except the one you're in. Point at a chat to see which pane is its.
+- **Reopen a closed browser tab.** Right-click a browser tab for **Reopen tab** and **Duplicate Tab**, in Flow and in Classic. Ghostex remembers a project's closed tabs until you quit.
+- **Send right away with a shortcut,** without the Unsend wait: `Cmd+Enter` on a Mac, `Ctrl+Shift+Enter` on Windows and Linux. Off by default, in **Settings > Chat**.
+- **Tab indents by 4 spaces** where you let Tab indent, and it works in an empty chat box too. **Tab indents by** in **Settings > Chat Box** makes it 2.
+- **A page with one question reaches you as buttons** in the chat.
+- **Your workers are sorted by what is going on.** Unfold a coordinator: the newest activity comes first, ten at a time.
+- **12 or 24 hours.** Choose how Ghostex shows the time.
+- **The Maximize button stands beside the three dots** of the chat box and no longer moves the buttons next to it.
+- **The agent's status is the chat's last line,** and a ring on the scroll-to-bottom button shows it while you read further up.
+- **OpenCode shows the provider of every model,** and a model you pick stays picked.
+- **Limit resets are only suggested when they help** with the limit that ran out.
+- **One alert when a worker stays stuck,** also for a worker on another computer.
+- **Idle chats with open to-dos rest again,** so they use less memory. Their dot stays.
+- **On Windows, tool windows snap to the screen's edges,** and Ghostex tries again when the graphics card isn't ready at the start.
+- **On the phone:** mute chats from their menu, a better Inbox filter, and a draft from an extension reaches the new chat.
+- **Fixes:** Catch up keeps its background while you type, a page with open questions stays in your Inbox, a Native chat says at once why its agent closed, and feedback that waits is never lost.
 
 ## 15.1.0 - 2026-12-31
 

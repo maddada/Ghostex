@@ -1,4 +1,6 @@
 {
+  "Send right away with a shortcut": "ショートカットですぐに送信",
+  "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "オンにすると、チャットボックスで Cmd+Enter（Windows と Linux では Ctrl+Shift+Enter）を押したとき、送信取り消しの待ち時間なしでメッセージをすぐに送信します。まだ待っているメッセージが先に送られます。Enter では引き続き待ちます。初期設定はオフで、送信取り消しがオン、かつ送信キーが Enter のときに表示されます。",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "グラフィックカードの準備ができていないため、Ghostex のウィンドウを開けませんでした。\n\nグラフィックメモリを多く使うほかのプログラムを閉じるか、コンピューターを再起動してから、もう一度 Ghostex を開いてください。チャットはそのまま動き続けます。",
   "Add to Chat": "チャットに追加",
   "Catch up: Seen or Skip": "まとめて確認: 確認済みまたはスキップ",

@@ -1,4 +1,6 @@
 {
+  "Send right away with a shortcut": "Mit einem Tastenkürzel sofort senden",
+  "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Ist das an, sendet Cmd+Enter (Ctrl+Shift+Enter unter Windows und Linux) im Chatfeld Ihre Nachricht sofort, ohne auf „Zurückholen“ zu warten. Nachrichten, die noch warten, gehen zuerst raus. Enter wartet weiterhin. Standardmäßig aus, und nur zu sehen, solange das Zurückholen an ist und mit Enter gesendet wird.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex konnte sein Fenster nicht öffnen, weil die Grafikkarte nicht bereit ist.\n\nSchließen Sie andere Programme, die viel Grafikspeicher brauchen, oder starten Sie den Computer neu, und öffnen Sie Ghostex dann noch einmal. Ihre Chats laufen weiter.",
   "Add to Chat": "In den Chat",
   "Catch up: Seen or Skip": "Aufholen: Gesehen oder Überspringen",
