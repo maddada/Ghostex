@@ -41,6 +41,9 @@ const WORDS: Record<string, string> = {
   uploadDone: 'upload there',
   messageThere: 'message with the agent',
   secondKey: 'second key registered',
+  linkUp: 'connected',
+  linkEnded: 'first connection ended',
+  linkAgain: 'connected again',
 };
 const seconds = (ms: number) =>
   ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;

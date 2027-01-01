@@ -156,6 +156,13 @@ export class Phone {
     ).length;
   }
 
+  /** Every change of the first computer's connection since `from`, as the app hears it. */
+  links(from: number): { at: number; state: string }[] {
+    return this.reports
+      .filter(({ event, at }) => event === 'link' && at >= from)
+      .map(({ at, state }) => ({ at, state: String(state) }));
+  }
+
   /** Whether the computer has accepted a second Easy Connect key of this phone (src/machines/easyConnectLinkKeyState.ts in the app). */
   hasSecondKey(): boolean {
     try {

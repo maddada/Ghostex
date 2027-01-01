@@ -35,6 +35,8 @@ type Case = {
   route: Route;
   /** Changes what the phone kept, before the app starts. */
   kept?(data: string): void;
+  /** The phone knows no computer yet; `run` pairs it. */
+  unpaired?: true;
   run(lab: Lab, phone: Phone, sent: string[]): Promise<Measures>;
 };
 
@@ -596,6 +598,31 @@ const cases: Record<string, Case> = {
     route: 'easyConnectOnly',
     kept: sharedKeyAndOtherKeepAlive,
     run: coldStart,
+  },
+  '2p': {
+    title:
+      'The first 15 s after pairing through Easy Connect only, the list on screen; the phone gets a key of its own',
+    route: 'easyConnectOnly',
+    unpaired: true,
+    async run(lab, phone) {
+      const from = await lab.pairNow(phone);
+      const listFresh = await after(phone, 'list.fresh', from);
+      await Bun.sleep(Math.max(0, from + 15_000 - Date.now()));
+      const links = phone.links(from);
+      const first = links.find(({ state }) => state === 'connected');
+      const ended = first && links.find(({ at, state }) => at > first.at && state === 'disconnected');
+      const again = ended && links.find(({ at, state }) => at > ended.at && state === 'connected');
+      if (links.findLast(({ state }) => !state.startsWith('connecting'))?.state !== 'connected')
+        phone.faults.push('not connected after 15 s');
+      return {
+        listFresh,
+        linkUp: first === undefined ? null : first.at - from,
+        // Left out when the first connection holds all the time.
+        ...(ended === undefined
+          ? {}
+          : { linkEnded: ended.at - from, linkAgain: again === undefined ? null : again.at - from }),
+      };
+    },
   },
   '23a': turnedAway(
     'Cold start, the computer shows another host key than before, without Easy Connect',
@@ -1216,8 +1243,8 @@ export const CASES: Readonly<Record<string, Case>> = cases;
 export const NAMES = Object.keys(cases).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 
 export async function runCase(lab: Lab, name: string): Promise<Outcome> {
-  const { route, kept, run } = CASES[name]!;
-  let phone = await lab.phone(route, kept && (await lab.keptButChanged(route, kept)));
+  const { route, kept, unpaired, run } = CASES[name]!;
+  let phone = unpaired ? await lab.unpaired() : await lab.phone(route, kept && (await lab.keptButChanged(route, kept)));
   const sent: string[] = [];
   const captures = await lab.capture(phone);
   const before = lab.network.counters();

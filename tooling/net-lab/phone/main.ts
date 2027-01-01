@@ -134,6 +134,11 @@ const commands: Record<string, (args: any) => unknown> = {
       ({ machineId: id, state }: { machineId: string; state: string }) =>
         id !== machineId() || state.startsWith('connect') || once('drop.noticed')
     );
+    // The same, each time it changes.
+    app.native.addListener(
+      'onConnectionState',
+      ({ machineId: id, state }: { machineId: string; state: string }) => id === machineId() && say('link', { state })
+    );
     // The saved list is there before the screen that shows it, and no store changes when that comes.
     const looking = bun.setInterval(() => {
       lookAtList();

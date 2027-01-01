@@ -157,8 +157,8 @@ export class Lab {
     return { ...paired, addresses };
   }
 
-  /** A phone that knows the computer through Easy Connect alone, paired and used once. */
-  private async pairedOnly(): Promise<Phone> {
+  /** The app open on Wi-Fi, without a computer. */
+  async unpaired(): Promise<Phone> {
     this.restore();
     const phone = new Phone(
       this.network,
@@ -172,8 +172,22 @@ export class Lab {
     phone.tell('network', { ...WIFI, up: true });
     phone.tell('start');
     await phone.event('app.loaded', 30);
+    return phone;
+  }
+
+  /** Pairs it with the computer through Easy Connect alone; answers when the phone had what the pairing gives it. */
+  async pairNow(phone: Phone): Promise<number> {
     phone.tell('pairingKeys');
-    phone.tell('pairedOnly', await this.pair(phone));
+    const paired = await this.pair(phone);
+    const from = Date.now();
+    phone.tell('pairedOnly', paired);
+    return from;
+  }
+
+  /** A phone that knows the computer through Easy Connect alone, paired and used once. */
+  private async pairedOnly(): Promise<Phone> {
+    const phone = await this.unpaired();
+    await this.pairNow(phone);
     await phone.event('list.fresh', 60);
     phone.tell('ownKey');
     await phone.event('ownKey', 60);
