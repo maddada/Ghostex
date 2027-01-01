@@ -7,19 +7,22 @@ here=$(cd "$(dirname "$0")" && pwd); native=$(cd "${1:-$here/../../app}" && pwd)
 out=$(mktemp -d "${TMPDIR:-/tmp}/ghostex-wait.XXXXXX") || exit 3; server=; rekeys=
 end() {
   for s in $server $rekeys; do for p in $(pgrep -P "$s"); do kill -9 $(pgrep -P "$p") "$p" 2>/dev/null; done; kill "$s" 2>/dev/null; done
-  rm -rf "$out"; defaults delete ghostex-wait-checks 2>/dev/null
+  rm -rf "$out"; defaults delete ghostex-wait-checks 2>/dev/null; rm -f "$HOME/Library/Preferences/ghostex-wait-checks.plist"
 }
 trap end EXIT
 cd "$out" || exit 3
+grep -q "var abandonedStart" "$native/SSH/SSHConnection.swift" && knows=-DKNOWS_ABANDONED_STARTS || knows=
 nice xcrun swiftc -swift-version 5 -suppress-warnings -parse-as-library -emit-library -static -emit-module -module-name Tailcatbridge \
   "$here/Tailcatbridge.swift" -o libTailcatbridge.a &&
-  nice xcrun swiftc -swift-version 5 -suppress-warnings -parse-as-library -DGHOSTEX_SSH_HARNESS -I . -I "$ssh2" -L . -L "$ssh2/macos/lib" \
+  nice xcrun swiftc -swift-version 5 -suppress-warnings -parse-as-library -DGHOSTEX_SSH_HARNESS $knows -I . -I "$ssh2" -L . -L "$ssh2/macos/lib" \
     -lTailcatbridge -lssh2 -lssl -lcrypto -lz "$native"/SSH/*.swift "$here/WaitChecks.swift" -o ghostex-wait-checks || { echo "not compiled"; exit 4; }
 echo "compiled"
 ssh-keygen -q -t ed25519 -N '' -f phone && ssh-keygen -q -t ed25519 -N '' -f host || exit 3
+mkdir zdot && : > zdot/.zshrc # The user's own shell files and history stay out of it.
 port=$((20000 + RANDOM % 20000))
 printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $out/host" "PidFile none" "AuthorizedKeysFile $out/phone.pub" "StrictModes no" \
-  "PermitUserRC no" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "UsePAM no" > sshd.conf
+  "PermitUserRC no" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "UsePAM no" \
+  "SetEnv ZDOTDIR=$out/zdot SHELL_SESSIONS_DISABLE=1" > sshd.conf
 /usr/sbin/sshd -D -f "$out/sshd.conf" -E "$out/sshd.log" & server=$!
 /usr/sbin/sshd -D -f "$out/sshd.conf" -p $((port + 1)) -o "RekeyLimit 64K" -E "$out/sshd.log" & rekeys=$!
 sleep 1; kill -0 "$server" "$rekeys" 2>/dev/null || { cat sshd.log; exit 3; }

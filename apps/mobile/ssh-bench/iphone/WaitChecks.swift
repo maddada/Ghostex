@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// Who waits when a computer stops answering, against a real sshd: a terminal that opens must not hold its connection,
-/// and dials that hang must not hold the rest of the app. Arguments: port, private key file, user name, the sshd's pid, and
+/// and dials that hang must not hold the rest of the app. And what starts at the same moment must not take each other's
+/// answers. Arguments: port, private key file, user name, the sshd's pid, and
 /// the port of a second sshd, which changes the keys after every 64 KB.
 @main
 enum WaitChecks {
@@ -13,7 +14,10 @@ enum WaitChecks {
         let description: String
     }
 
-    static func main() {
+    /// `main` belongs to the main thread, and the checks would wait there for work that needs it.
+    static func main() { runAll() }
+
+    nonisolated static func runAll() {
         check("a terminal opens and its command runs") {
             let connection = try connected(timeout: 5)
             let text = try value { () async throws -> String in
@@ -34,6 +38,59 @@ enum WaitChecks {
                 return try await ["\(first.id)", "\(second.id)", said]
             }
             try require(all[0] != all[1] && all[2].contains("there"), "\(all)")
+        }
+        check("a terminal and two commands start at the same moment, 15 times") {
+            let connection = try connected(timeout: 5)
+            for round in 1...15 {
+                let said = try value { () async throws -> [String] in
+                    async let terminal = connection.startShell(cols: 80, rows: 24, startupCommand: "sleep 5")
+                    async let one = connection.execute("echo one").stdout
+                    async let two = connection.execute("echo two", input: "x").stdout
+                    let all = try await [one, two]
+                    let opened = try await terminal.id
+                    await connection.closeShell(opened)
+                    return all
+                }
+                try require(said == ["one\n", "two\n"], "round \(round): \(said)")
+            }
+        }
+        check("uploads start at the same moment as a terminal and a command") {
+            let connection = try connected(timeout: 5)
+            let data = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+            for (name, strategy) in [("scp", SSHUploadStrategy.automatic), ("exec", .execPreferred)] {
+                let path = arguments[2] + "-upload-" + name
+                let said = try value { () async throws -> String in
+                    async let terminal = connection.startShell(cols: 80, rows: 24, startupCommand: "sleep 5")
+                    async let sent: Void = connection.upload(data, to: path, strategy: strategy)
+                    async let said = connection.execute("echo there").stdout
+                    try await sent
+                    let opened = try await terminal.id
+                    await connection.closeShell(opened)
+                    return try await said
+                }
+                try require(said == "there\n", "\(name): \(said)")
+                try require(try Data(contentsOf: URL(fileURLWithPath: path)) == data, "\(name): another file arrived")
+            }
+        }
+        check("commands given up while they start: the next terminal and command are fine") {
+            let connection = try connected(timeout: 5)
+            var inTheirStart = 0
+            for round in 0..<40 {
+                let wait = 0.0005 * Double(round % 20 + 1)
+                let said = try value { () async throws -> (String, Bool) in
+                    _ = try? await connection.execute("sleep 0.01", timeout: wait)
+                    let early = await connection.givenUpInItsStart
+                    async let terminal = connection.startShell(cols: 80, rows: 24, startupCommand: "sleep 5")
+                    async let said = connection.execute("echo there").stdout
+                    let opened = try await terminal.id
+                    await connection.closeShell(opened)
+                    return (try await said, early)
+                }
+                try require(said.0 == "there\n", "round \(round): \(said.0)")
+                if said.1 { inTheirStart += 1 }
+            }
+            // Always 0 for a version of the app that cannot tell.
+            print("        \(inTheirStart) of 40 were given up between their start and its answer")
         }
         check("terminals open while the keys change again and again") {
             let connection = try connected(timeout: 5, port: Int(arguments[5])!)
@@ -177,20 +234,32 @@ enum WaitChecks {
     }
 }
 
+extension SSHConnection {
+    /// True while the computer still owes the answer to the start of a command nobody waits for.
+    var givenUpInItsStart: Bool {
+        #if KNOWS_ABANDONED_STARTS
+        return abandonedStart != nil
+        #else
+        return false
+        #endif
+    }
+}
+
 /// Takes connections and never says a word.
 final class SilentServer {
     let port: Int
     private let listener: Int32
 
     init() throws {
-        listener = socket(AF_INET, SOCK_STREAM, 0)
+        let made = socket(AF_INET, SOCK_STREAM, 0)
+        listener = made
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let bound = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(listener, $0, length) == 0 && listen(listener, 64) == 0 && getsockname(listener, $0, &length) == 0
+                bind(made, $0, length) == 0 && listen(made, 64) == 0 && getsockname(made, $0, &length) == 0
             }
         }
         guard bound else { throw WaitChecks.Failed(description: "no silent server: \(errno)") }
