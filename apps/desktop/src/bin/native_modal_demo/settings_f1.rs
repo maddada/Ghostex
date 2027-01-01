@@ -366,7 +366,7 @@ pub(super) fn studio_accounts() -> Value {
 }
 
 /// Kubuntu VM's accounts in the `machines-computers` preview: Work (`claude-1`) signed out there and
-/// marked Not used until Use here again clears it.
+/// marked Not used until Sign in there clears it.
 pub(super) fn computers_remote_accounts(params: &Value) -> Value {
     use std::sync::atomic::{AtomicBool, Ordering};
     static NOT_USED: AtomicBool = AtomicBool::new(true);

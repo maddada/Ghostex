@@ -310,7 +310,7 @@ impl AccountsTab {
             .children(settings_section(
                 p,
                 "Your computers",
-                Some(tr(lasts)),
+                Some(tr_text(lasts)),
                 None,
                 computers,
             ))

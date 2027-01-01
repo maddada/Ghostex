@@ -18,7 +18,7 @@
 //! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names (each a `cargo xtask test-server` env.sh), through
 //! `ghostex session-chat-rpc agentAccounts`.
 //! `machines-computers` (Accounts on this computer, scripted): Kubuntu VM's Work account is
-//! signed out and marked Not used, so Work's Computers list offers Use here again there.
+//! signed out and marked Not used, so the page Work's Manage opens offers Sign in there.
 //! `machines-extensions` (Extensions, Kubuntu VM picked) and `machines-extensions-open` (Extensions
 //! on this computer with the picker open) send Kubuntu VM's `/api/machineExtensions` to the real test
 //! gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names, with its token file, as the app's tunnel
