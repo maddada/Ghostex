@@ -284,6 +284,11 @@ mod windows {
     /// Ends the app, its tray icon and gxserver, so nothing new starts, then moves the files that
     /// sessions run from out of `install_root`. Returns one line per step for the caller's log.
     pub fn keep_running(install_root: &Path) -> Vec<String> {
+        keep_running_for(install_root, false)
+    }
+
+    /// `hook_waits`: the parent is the hook of `Ghostex.exe`, and Update.exe goes on once it ends.
+    fn keep_running_for(install_root: &Path, hook_waits: bool) -> Vec<String> {
         let Some(kept_root) = kept_root(install_root) else {
             return vec!["Sessions end: their programs can't move from this folder".to_string()];
         };
@@ -292,10 +297,9 @@ mod windows {
         let mut log = Vec::new();
         let kept = comparable(&kept_root);
         let programs_now = programs();
-        // The hook of `Ghostex.exe` that waits for this. Update.exe goes on once it ends.
         let waiting = programs_now
             .iter()
-            .find(|program| program.pid == std::process::id())
+            .find(|program| hook_waits && program.pid == std::process::id())
             .map(|program| program.parent);
         for program in programs_now {
             // After an update that failed, a new gxserver can run as the file that moved out.
@@ -323,6 +327,7 @@ mod windows {
             let programs = programs();
             let mut images: Vec<&str> = session_programs(&programs, &root)
                 .iter()
+                .filter(|program| program.pid != std::process::id())
                 .map(|program| program.path.as_str())
                 .collect();
             images.sort_unstable();
@@ -453,7 +458,7 @@ mod windows {
             return 2;
         };
         if action == super::KEEP {
-            let log = keep_running(&install_root);
+            let log = keep_running_for(&install_root, true);
             let _ = fs::write(
                 install_root.join("Logs").join("update-sessions.log"),
                 log.join("\r\n"),
