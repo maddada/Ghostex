@@ -47,8 +47,9 @@ type knocked struct {
 // relayGap is a time in which the relay did not answer.
 type relayGap struct {
 	since time.Time
-	// usual is how long an answer through the tunnel takes otherwise.
-	usual time.Duration
+	// usual is how long an answer through the tunnel takes otherwise, in nanoseconds. The next check sets it while a knock
+	// of the one before may still read it.
+	usual atomic.Int64
 	// silent is whether the relay's system took a connection meanwhile and the relay said nothing on it.
 	silent atomic.Bool
 }
@@ -119,6 +120,11 @@ func knock(ctx context.Context, addresses []string, gap *relayGap, knocks chan<-
 			ask, cancel := context.WithTimeout(ctx, max(knockWait, slow))
 			answered := greet(ask, got.conn, got.address)
 			cancel()
+			if ctx.Err() != nil {
+				// Nobody waits for it any more, and that it was cut short says nothing about the relay.
+				_ = got.conn.Close()
+				return
+			}
 			got.held = gap.silent.Load() || time.Since(asked) > slow
 			if !answered {
 				gap.silent.Store(true)
@@ -202,7 +208,7 @@ func reach(ctx context.Context, addresses []string, gap *relayGap, dial func(ctx
 				first.lost = first.lost || sentAt[got].Sub(sentAt[round]) >= knockMissed
 			}
 			// A request that gets lost is repeated only after knockWait, so one that took long was held back.
-			first.held = !first.lost && (others > 0 || first.took > gap.usual+knockMissed)
+			first.held = !first.lost && (others > 0 || first.took > time.Duration(gap.usual.Load())+knockMissed)
 			return first, true
 		case <-again.C:
 			if got < 0 && !networkGone.Load() {

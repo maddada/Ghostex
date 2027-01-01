@@ -89,6 +89,7 @@ mod settings_sync_not_seen;
 mod settings_sync_session_tags;
 mod settings_sync_space_places;
 mod settings_sync_unsend;
+mod sleep_until_compaction;
 mod sleeping_coordinator_questions;
 mod slept_while_waiting;
 mod ssh_pairing_easy_connect;

@@ -960,6 +960,24 @@ func TestGreetTellsWhetherTheRelaySpeaks(t *testing.T) {
 	l.link.hold(false)
 }
 
+func TestKnockCutShortSaysNothingAboutTheRelay(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	dial := func(context.Context, string) (net.Conn, error) {
+		phone, _ := net.Pipe()
+		return phone, nil
+	}
+	greet := func(ctx context.Context, _ net.Conn, _ string) bool {
+		cancel()
+		<-ctx.Done()
+		return false
+	}
+	gap := &relayGap{since: time.Now()}
+	knock(ctx, []string{"relay"}, gap, make(chan knocked, 1), dial, greet)
+	if gap.silent.Load() {
+		t.Fatal("the relay counts as silent")
+	}
+}
+
 func TestDeadRelayConnectionIsMadeAgainOnceTheRelayIsBack(t *testing.T) {
 	l := newLab(t, 939)
 	usePhoneKey(t)
@@ -1054,7 +1072,9 @@ func TestKnockTellsAStallFromALoss(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			knocks := make(chan knocked, 1)
-			knock(ctx, []string{"relay", "unreachable"}, &relayGap{since: time.Now(), usual: trip}, knocks, dial, greet)
+			gap := &relayGap{since: time.Now()}
+			gap.usual.Store(int64(trip))
+			knock(ctx, []string{"relay", "unreachable"}, gap, knocks, dial, greet)
 			select {
 			case got := <-knocks:
 				if got.sent.IsZero() {
