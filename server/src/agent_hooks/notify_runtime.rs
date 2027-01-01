@@ -141,6 +141,13 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
     {
         return Ok(None);
     }
+    if agent_key == "antigravity" && event_name.eq_ignore_ascii_case("PreToolUse") {
+        if let Some(refusal) = crate::acp::antigravity_message_to_another_chat(&payload) {
+            return Ok(Some(
+                json!({ "decision": "deny", "reason": refusal }).to_string(),
+            ));
+        }
+    }
     if agent_key == "antigravity" && antigravity_subagent_hook(&payload) {
         return Ok(None);
     }
@@ -475,9 +482,12 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
             // message (the Ghostex note, agents/activity.rs `SESSION_START_NOTE_AGENTS`).
             let answer = match agent_key.as_str() {
                 "zcode" => Some(json!({ "additionalContext": context })),
-                "antigravity" => Some(json!({
-                    "injectSteps": [{ "systemMessage": { "systemMessage": context } }],
-                })),
+                "antigravity" => {
+                    let context = crate::ghostex_tools::note_for_this_chat(context);
+                    Some(json!({
+                        "injectSteps": [{ "systemMessage": { "systemMessage": context } }],
+                    }))
+                }
                 "claude" | "codex" | "codebuddy" | "qoder" => Some(json!({
                     "continue": true,
                     "hookSpecificOutput": {

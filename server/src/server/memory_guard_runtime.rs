@@ -236,7 +236,9 @@ fn chats_of(codex: &SharedCodexUsage, sessions: &[Candidate]) -> (Vec<SharedChat
                 unsure = true;
                 return None;
             };
-            let pid = host.pointer("/sharedAgent/codexPid")?.as_u64()?;
+            let pid = ["/sharedAgent/codexPid", "/sharedAgent/agentPid"]
+                .into_iter()
+                .find_map(|field| host.pointer(field)?.as_u64())?;
             let is_its = codex
                 .members
                 .iter()
@@ -680,6 +682,7 @@ async fn restart_shared_codex(
         "memoryGuardRestartedSharedCodex",
         LogLevel::Warn,
         json!({
+            "agent": codex.agent,
             "bytes": codex.total,
             "chats": chats.iter().map(|chat| &chat.candidate.key.1).collect::<Vec<_>>(),
             "working": chats.iter().filter(|chat| chat.working).count(),

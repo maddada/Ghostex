@@ -1,0 +1,383 @@
+//! What the host of a chat that may share starts in place of `agy`: it passes the chat's messages
+//! to the shared one, or becomes an `agy` of the chat's own.
+//!
+//! To its host it is the agent's process: it ends when the shared `agy` does, so a crash, a stop and
+//! a restart of the chat go the way they always did (host/run_generic.rs), and what it is stopped
+//! with reaches this chat alone.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::identity::share_or_own;
+use crate::acp::codex_share::connect::{connect, ShareLink};
+use crate::acp::codex_share::serve::log_as;
+use crate::acp::codex_share::{ENDED_BY_KERNEL, GOODBYE};
+
+/// What a program that Linux ended for its memory returns (acp/out_of_memory.rs reads it so).
+const KILLED: i32 = 128 + libc::SIGKILL;
+/// Settings of the conversation an `agy` of the chat's own has to be given again.
+const SETTINGS: [&str; 3] = [
+    "session/set_mode",
+    "session/set_model",
+    "session/set_config_option",
+];
+
+/// `args`: the `agy` the chat would start, with its arguments.
+pub(super) fn run(args: &[String]) -> i32 {
+    let Some((prog, argv)) = args.split_first() else {
+        eprintln!("This command is only used by Ghostex itself.");
+        return 2;
+    };
+    match join(prog, argv) {
+        Ok((link, variables)) => Relay::default().run(link, &variables, prog, argv),
+        Err(why) => {
+            log(&format!("a chat has an Antigravity of its own: {why}"));
+            let error = Command::new(prog).args(argv).exec();
+            // The words of a start that failed without us (startup_error.rs reads them).
+            eprintln!("Failed to start `{prog} {}`: {error}", argv.join(" "));
+            127
+        }
+    }
+}
+
+fn log(line: &str) {
+    log_as(super::ANTIGRAVITY.folder, line);
+}
+
+fn join(prog: &str, argv: &[String]) -> Result<(ShareLink, BTreeMap<String, String>), String> {
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let mut why = String::new();
+    for _ in 0..2 {
+        let shared = share_or_own(prog, argv, &cwd)?;
+        match connect(&shared.spec) {
+            Ok(link) => return Ok((link, shared.variables)),
+            Err(error) if error.again => why = error.why,
+            Err(error) => return Err(error.why),
+        }
+    }
+    Err(why)
+}
+
+/// The chat's messages on their way, both directions.
+#[derive(Default)]
+struct Relay(Mutex<Passing>);
+
+#[derive(Default)]
+struct Passing {
+    /// To `agy`: the shared one, later the chat's own. `None` while the chat moves, and at the end.
+    to: Option<Box<dyn Write + Send>>,
+    /// The chat's messages since it began to move.
+    held: Option<Vec<String>>,
+    /// The chat must not stay in the shared `agy`.
+    must_leave: bool,
+    /// It has an `agy` of its own by now.
+    moved: bool,
+    /// The host closed our input: the chat ends.
+    over: bool,
+    /// The chat's requests `agy` has not answered.
+    open: BTreeMap<String, Value>,
+    begin: Value,
+    /// The conversation, as it was opened.
+    conversation: Option<Value>,
+    settings: Vec<Value>,
+    by_kernel: bool,
+}
+
+impl Relay {
+    fn passing(&self) -> MutexGuard<'_, Passing> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn run(
+        self,
+        link: ShareLink,
+        variables: &BTreeMap<String, String>,
+        prog: &str,
+        argv: &[String],
+    ) -> i32 {
+        // SAFETY: only the disposition of one signal, before any thread starts. A shared agy that
+        // ends while the chat writes must not take this program along before it could say so.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
+        let (Ok(from), Ok(mut to)) = (link.reader(), link.writer()) else {
+            return 1;
+        };
+        let chat = json!({ "jsonrpc": "2.0", "method": super::CHAT, "params": variables });
+        if writeln!(to, "{chat}").is_err() {
+            return 1;
+        }
+        self.passing().to = Some(Box::new(to));
+        let shared = json!({ "agentPid": link.codex_pid, "linkedAtMs": link.linked_at_ms });
+        say(&json!({ "jsonrpc": "2.0", "method": super::SHARED, "params": shared }).to_string());
+
+        // For as long as the program runs, whatever becomes of the thread below.
+        let relay: &'static Relay = Box::leak(Box::new(self));
+        std::thread::spawn(move || {
+            each_line(std::io::stdin(), |line| {
+                relay.from_host(line);
+                true
+            });
+            let mut passing = relay.passing();
+            passing.over = true;
+            passing.to = None;
+        });
+        each_line(from, |line| relay.from_agy(line));
+        // Here the shared agy is done with this chat, or gone.
+        drop(link);
+        let (moves, over, by_kernel) = {
+            let passing = relay.passing();
+            (passing.held.is_some(), passing.over, passing.by_kernel)
+        };
+        match (over, moves) {
+            (true, _) => 0,
+            (_, true) => relay.move_out(prog, argv),
+            _ if by_kernel => KILLED,
+            _ => 1,
+        }
+    }
+
+    fn from_host(&self, line: &str) {
+        let message = serde_json::from_str::<Value>(line).unwrap_or_default();
+        let mut passing = self.passing();
+        if message["method"] == super::MAY_STAY {
+            passing.must_leave = message["params"] == false;
+            passing.leave_when_idle();
+            return;
+        }
+        passing.note_request(&message);
+        match passing.held.as_mut() {
+            Some(held) => held.push(line.to_string()),
+            None => passing.send(line),
+        }
+    }
+
+    /// Says whether to go on.
+    fn from_agy(&self, line: &str) -> bool {
+        let message = serde_json::from_str::<Value>(line).unwrap_or_default();
+        if message["method"] == GOODBYE {
+            self.passing().by_kernel = message["params"]["why"] == ENDED_BY_KERNEL;
+            return true;
+        }
+        // The host hears the end of its turn before the chat moves.
+        let said = say(line);
+        let mut passing = self.passing();
+        passing.note_answer(&message);
+        passing.leave_when_idle();
+        said
+    }
+
+    /// Goes on with an `agy` of the chat's own, on the same conversation.
+    ///
+    /// CDXC:AgentProviders 2027-01-01 WHY: in a shared `agy` a chat can act through the others (the DECISION in `mod.rs`), so one whose permissions were lowered can't stay. Its host goes on as if nothing happened: messages that come meanwhile wait here and reach the new `agy` once, and none is on its way in the old one, since the chat leaves only when every request was answered. A command it left running in the background ends with that, as it does when a chat is stopped.
+    fn move_out(&self, prog: &str, argv: &[String]) -> i32 {
+        let moved = self.start_own(prog, argv);
+        let (mut agy, from) = match moved {
+            Ok(own) => own,
+            Err(why) => {
+                log(&format!("a chat could not move out: {why}"));
+                eprintln!("Antigravity did not start again after the permissions changed: {why}");
+                return 1;
+            }
+        };
+        log("a chat moved to an Antigravity of its own");
+        each_line(from, say);
+        self.passing().to = None;
+        match agy.wait() {
+            Ok(status) => status
+                .code()
+                .or_else(|| status.signal().map(|signal| 128 + signal))
+                .unwrap_or(1),
+            Err(_) => 1,
+        }
+    }
+
+    fn start_own(
+        &self,
+        prog: &str,
+        argv: &[String],
+    ) -> Result<(Child, BufReader<ChildStdout>), String> {
+        let mut command = Command::new(prog);
+        command
+            .args(argv)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        #[cfg(target_os = "linux")]
+        // SAFETY: prctl is async-signal-safe and touches only the new process. It stays in our
+        // process group, which is what the host stops, and ends with this (the main) thread.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut agy = command.spawn().map_err(|error| error.to_string())?;
+        let (Some(mut to), Some(from)) = (agy.stdin.take(), agy.stdout.take()) else {
+            return Err("no pipes".to_string());
+        };
+        let mut from = BufReader::new(from);
+        let (begin, conversation, settings) = {
+            let passing = self.passing();
+            let conversation = passing.conversation.clone().unwrap_or_default();
+            (
+                passing.begin.clone(),
+                conversation,
+                passing.settings.clone(),
+            )
+        };
+        let mut ask = |method: &str, params: &Value| ask(&mut to, &mut from, method, params);
+        let opened = ask("initialize", &begin)
+            .and_then(|()| {
+                ask("session/resume", &conversation).or_else(|_| ask("session/load", &conversation))
+            })
+            .and_then(|()| {
+                settings.iter().try_for_each(|it| {
+                    ask(it["method"].as_str().unwrap_or_default(), &it["params"])
+                })
+            });
+        if let Err(why) = opened {
+            let _ = agy.kill();
+            let _ = agy.wait();
+            return Err(why);
+        }
+        let mut passing = self.passing();
+        let held = passing.held.take().unwrap_or_default();
+        passing.moved = true;
+        if !passing.over {
+            passing.to = Some(Box::new(to));
+            held.iter().for_each(|line| passing.send(line));
+        }
+        drop(passing);
+        Ok((agy, from))
+    }
+}
+
+impl Passing {
+    fn send(&mut self, line: &str) {
+        if let Some(to) = self.to.as_mut() {
+            let _ = writeln!(to, "{line}").and_then(|()| to.flush());
+        }
+    }
+
+    fn note_request(&mut self, message: &Value) {
+        let id = message.get("id").filter(|id| !id.is_null());
+        let (Some(method), Some(id)) = (message["method"].as_str(), id) else {
+            return;
+        };
+        if method == "initialize" {
+            self.begin = message["params"].clone();
+        }
+        // While the chat moves, its messages go to the new agy as they are.
+        if self.held.is_some() || self.moved {
+            return;
+        }
+        // Only what is needed again is kept: a message can carry pictures.
+        let again = method.starts_with("session/") && method != "session/prompt";
+        let request = if again { message.clone() } else { Value::Null };
+        self.open.insert(id.to_string(), request);
+    }
+
+    fn note_answer(&mut self, message: &Value) {
+        if message.get("method").is_some() {
+            return;
+        }
+        let Some(mut request) = self.open.remove(&message["id"].to_string()) else {
+            return;
+        };
+        if message.get("error").is_some() || request.is_null() {
+            return;
+        }
+        match request["method"].as_str().unwrap_or_default() {
+            "session/new" | "session/fork" | "session/resume" | "session/load" => {
+                let mut opened = request["params"].take();
+                if let Some(id) = message["result"]["sessionId"].as_str() {
+                    opened["sessionId"] = json!(id);
+                }
+                self.conversation = Some(opened);
+            }
+            method if SETTINGS.contains(&method) => {
+                let what = |it: &Value| (it["method"].clone(), it["params"]["configId"].clone());
+                self.settings.retain(|it| what(it) != what(&request));
+                self.settings.push(request);
+            }
+            _ => {}
+        }
+    }
+
+    /// Ends the connection to the shared `agy` once no request of the chat is open there. The
+    /// sharing program then closes the conversation and ends the connection from its side.
+    fn leave_when_idle(&mut self) {
+        let idle = self.open.is_empty() && self.conversation.is_some();
+        if self.must_leave && idle && self.held.is_none() && !self.moved && !self.over {
+            self.held = Some(Vec::new());
+            self.to = None;
+        }
+    }
+}
+
+/// One request of our own to an `agy` nobody else talks to yet. What it says meanwhile (the
+/// messages `session/load` repeats) the host has already.
+fn ask(
+    to: &mut impl Write,
+    from: &mut impl BufRead,
+    method: &str,
+    params: &Value,
+) -> Result<(), String> {
+    const ID: u64 = 1 << 52;
+    let request = json!({ "jsonrpc": "2.0", "id": ID, "method": method, "params": params });
+    writeln!(to, "{request}").map_err(|error| error.to_string())?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if from
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?
+            == 0
+        {
+            return Err(format!("it ended at {method}"));
+        }
+        let answer = serde_json::from_str::<Value>(&line).unwrap_or_default();
+        if answer["id"] == ID && answer.get("method").is_none() {
+            return match answer.get("error") {
+                Some(error) => Err(format!("{method}: {}", error["message"])),
+                None => Ok(()),
+            };
+        }
+    }
+}
+
+/// To the host, which ends us when it is gone.
+fn say(line: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+}
+
+fn each_line(from: impl Read, mut each: impl FnMut(&str) -> bool) {
+    let mut reader = BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => return,
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(['\n', '\r']);
+                if !text.is_empty() && !each(text) {
+                    return;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return,
+        }
+    }
+}

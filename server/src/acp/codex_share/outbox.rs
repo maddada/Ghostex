@@ -27,17 +27,17 @@ impl Shared {
 }
 
 /// Dropping it ends the connection once what waits is written.
-pub(super) struct OutboxIn(Arc<Shared>);
+pub(in crate::acp) struct OutboxIn(Arc<Shared>);
 
-pub(super) struct OutboxOut(Arc<Shared>);
+pub(in crate::acp) struct OutboxOut(Arc<Shared>);
 
-pub(super) fn outbox() -> (OutboxIn, OutboxOut) {
+pub(in crate::acp) fn outbox() -> (OutboxIn, OutboxOut) {
     let shared = Arc::new(Shared::default());
     (OutboxIn(shared.clone()), OutboxOut(shared))
 }
 
 impl OutboxIn {
-    pub(super) fn send(&self, line: String) {
+    pub(in crate::acp) fn send(&self, line: String) {
         let mut waiting = self.0.waiting();
         if waiting.closed {
             return;
@@ -65,7 +65,7 @@ impl Drop for OutboxIn {
 
 impl OutboxOut {
     /// Waits for the next line; `None` once the connection is to end.
-    pub(super) fn take(&self) -> Option<String> {
+    pub(in crate::acp) fn take(&self) -> Option<String> {
         let mut waiting = self.0.waiting();
         loop {
             if let Some(line) = waiting.lines.pop_front() {
@@ -83,12 +83,12 @@ impl OutboxOut {
         }
     }
 
-    pub(super) fn is_closed(&self) -> bool {
+    pub(in crate::acp) fn is_closed(&self) -> bool {
         self.0.waiting().closed
     }
 
     #[cfg(test)]
-    pub(super) fn all(&self) -> Vec<String> {
+    pub(in crate::acp) fn all(&self) -> Vec<String> {
         let mut waiting = self.0.waiting();
         waiting.bytes = 0;
         waiting.lines.drain(..).collect()

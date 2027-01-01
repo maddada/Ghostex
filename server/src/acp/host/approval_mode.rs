@@ -18,7 +18,13 @@ pub(super) fn apply_approval_level_and_sync_native_mode(
     target_level: AcpApprovalLevel,
 ) -> Result<(), String> {
     let _mode_guard = mode_sync_lock.lock().unwrap_or_else(|p| p.into_inner());
-    apply_approval_level_and_sync_native_mode_locked(transport, state, target_level)
+    let applied = apply_approval_level_and_sync_native_mode_locked(transport, state, target_level);
+    let level = state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .approval_level;
+    transport.note_level(level);
+    applied
 }
 
 /// Acquires `mode_sync_lock` FIRST, then re-reads the current `approval_level` and native mode

@@ -7,11 +7,13 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// Changes when the sharing program and the hosts would no longer understand each other.
-pub(super) const SHARE_PROTOCOL: u32 = 2;
+pub(in crate::acp) const SHARE_PROTOCOL: u32 = 2;
 
 /// Every program of the group this chat belongs to is the same in all of this.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(in crate::acp) struct ShareSpec {
+    /// Whose sharing program it is.
+    pub(in crate::acp) program: &'static super::Program,
     /// Names the program: one per group.
     pub(in crate::acp) key: String,
     pub(in crate::acp) prog: String,
@@ -100,6 +102,7 @@ pub(in crate::acp) fn share_or_own(chat: &ChatFacts) -> Sharing {
         return own("Codex's .env file sets a variable of the chat");
     }
     let spec = ShareSpec {
+        program: &super::CODEX,
         key: group_key(chat, &env, &login, &dotenv, &paths),
         prog: chat.prog.to_string(),
         argv: chat.argv.to_vec(),
@@ -108,7 +111,7 @@ pub(in crate::acp) fn share_or_own(chat: &ChatFacts) -> Sharing {
     };
     #[cfg(unix)]
     {
-        let files = super::connect::ShareFiles::of(&spec.key);
+        let files = super::connect::ShareFiles::of(spec.program, &spec.key);
         if !files.socket_path_fits() {
             return own("the path of the state folder is too long for a socket");
         }
@@ -159,7 +162,7 @@ const SHELL_OWN_VARIABLES: [&str; 6] = ["COLUMNS", "LINES", "OLDPWD", "PWD", "SH
 const LOG_VARIABLE: &str = "RUST_LOG";
 
 /// A variable of one chat: never in the shared program, always given to that chat's commands.
-fn is_per_chat(name: &str) -> bool {
+pub(in crate::acp) fn is_per_chat(name: &str) -> bool {
     ((name.starts_with("GHOSTEX_") || name.starts_with("ZMX_"))
         && !KEPT_GHOSTEX_VARIABLES.contains(&name))
         || PER_START_VARIABLES.contains(&name)
@@ -176,14 +179,16 @@ fn chat_environment(envs: &[(String, String)]) -> Option<BTreeMap<String, String
     Some(all)
 }
 
-fn program_environment(all: BTreeMap<String, String>) -> BTreeMap<String, String> {
+pub(in crate::acp) fn program_environment(
+    all: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
     all.into_iter()
         .filter(|(name, _)| !is_per_chat(name) && !SHELL_OWN_VARIABLES.contains(&name.as_str()))
         .collect()
 }
 
 /// `PATH` without the folder fnm makes anew for every shell.
-fn path_for_key(path: &str) -> String {
+pub(in crate::acp) fn path_for_key(path: &str) -> String {
     path.split(':')
         .filter(|folder| !folder.contains("/fnm_multishells/"))
         .collect::<Vec<_>>()
@@ -279,7 +284,7 @@ pub(super) fn login_of_this_program() -> String {
 
 /// Every program `prog` can lead to, except Ghostex's own `codex` wrapper: that is written again at
 /// every chat's start and runs the next one on `PATH`, which is what an update changes.
-fn program_files(prog: &str, path: Option<&String>) -> Vec<PathBuf> {
+pub(in crate::acp) fn program_files(prog: &str, path: Option<&String>) -> Vec<PathBuf> {
     if prog.contains('/') {
         return vec![PathBuf::from(prog)];
     }
@@ -292,7 +297,7 @@ fn program_files(prog: &str, path: Option<&String>) -> Vec<PathBuf> {
 
 /// Which file this is right now: an update writes another one. The time is the system's own where
 /// it has one: npm gives every version's files the same date.
-fn file_stamp(file: &Path) -> String {
+pub(in crate::acp) fn file_stamp(file: &Path) -> String {
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let meta = std::fs::metadata(&real).ok();
     #[cfg(unix)]

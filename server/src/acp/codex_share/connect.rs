@@ -11,27 +11,25 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::ShareSpec;
+use super::{Program, ShareSpec};
 use crate::ghostex_cli::launchers::{cli_command, running_program};
 
-/// Codex answers `initialize` in well under a second; a cold disk takes longer.
-const START_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a host that leaves waits until its conversation is free: the sharing program stops the
 /// running turn first ([`super::router::Router::leave`]).
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// The files of one sharing program, all owner-only.
-pub(super) struct ShareFiles {
-    pub(super) dir: PathBuf,
-    pub(super) socket: PathBuf,
-    pub(super) lock: PathBuf,
+pub(in crate::acp) struct ShareFiles {
+    pub(in crate::acp) dir: PathBuf,
+    pub(in crate::acp) socket: PathBuf,
+    pub(in crate::acp) lock: PathBuf,
     /// The Codex a sharing program started, for the next one to end if it was left behind.
-    pub(super) record: PathBuf,
+    pub(in crate::acp) record: PathBuf,
     /// Present when this group's Codex is too old to share.
-    pub(super) unfit: PathBuf,
+    pub(in crate::acp) unfit: PathBuf,
     /// What a host must say first. It lies beside gxserver's own token, which the chats of
     /// strangers can't read (`gxserver_private_paths`).
-    pub(super) secret: PathBuf,
+    pub(in crate::acp) secret: PathBuf,
 }
 
 /// Why this chat does not run in a shared Codex.
@@ -52,22 +50,22 @@ impl NotShared {
 }
 
 impl ShareFiles {
-    pub(super) fn of(key: &str) -> Self {
+    pub(in crate::acp) fn of(program: &Program, key: &str) -> Self {
         let paths = crate::paths::get_gxserver_paths(None);
-        let dir = paths.runtime_dir.join("codex-share");
+        let dir = paths.runtime_dir.join(program.folder);
         let file = |ending: &str| dir.join(format!("{key}.{ending}"));
         Self {
             socket: file("sock"),
             lock: file("lock"),
             record: file("json"),
             unfit: file("unfit"),
-            secret: paths.auth_dir.join("codex-share.key"),
+            secret: paths.auth_dir.join(format!("{}.key", program.folder)),
             dir,
         }
     }
 
     /// The system's limit for a socket's path: 104 bytes on macOS, 108 on Linux, with the end mark.
-    pub(super) fn socket_path_fits(&self) -> bool {
+    pub(in crate::acp) fn socket_path_fits(&self) -> bool {
         self.socket.as_os_str().len() < 104
     }
 
@@ -76,7 +74,7 @@ impl ShareFiles {
             .map(|secret| secret.trim().to_string())
             .ok()
             .filter(|secret| secret.len() >= 32)
-            .ok_or_else(|| "the key of the shared Codex can't be read".to_string())
+            .ok_or_else(|| "the key of the shared agent can't be read".to_string())
     }
 
     /// Made under the lock, once.
@@ -134,7 +132,7 @@ impl StartLock {
             // SAFETY: flock on a descriptor this function owns; closing the file releases it.
             while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
                 if Instant::now() >= until {
-                    return Err("another chat is still starting the shared Codex".to_string());
+                    return Err("another chat is still starting the shared agent".to_string());
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -189,6 +187,7 @@ pub(super) fn remove_old_files(dir: &Path) {
 
 /// One chat's line to the shared Codex: the same newline-separated JSON as Codex's own stdio.
 pub(in crate::acp) struct ShareLink {
+    program: &'static Program,
     key: String,
     stream: UnixStream,
     /// The shared Codex. Only ever shown or looked at: every chat of the group runs in it.
@@ -200,7 +199,7 @@ impl ShareLink {
     /// Whether this very Codex still runs. The sharing program takes its socket away before any
     /// chat can notice that Codex ended, so then only a later Codex answers, or none.
     pub(in crate::acp) fn codex_lives(&self) -> bool {
-        join(&self.key).is_some_and(|again| again.codex_pid == self.codex_pid)
+        join(self.program, &self.key).is_some_and(|again| again.codex_pid == self.codex_pid)
     }
 
     pub(in crate::acp) fn reader(&self) -> std::io::Result<UnixStream> {
@@ -280,8 +279,8 @@ impl Drop for HostWriter {
 /// Joins the sharing program of `spec`'s group, or starts it. The error says why this chat needs a
 /// Codex of its own instead.
 pub(in crate::acp) fn connect(spec: &ShareSpec) -> Result<ShareLink, NotShared> {
-    let files = ShareFiles::of(&spec.key);
-    if let Some(link) = join(&spec.key) {
+    let files = ShareFiles::of(spec.program, &spec.key);
+    if let Some(link) = join(spec.program, &spec.key) {
         return Ok(link);
     }
     std::fs::DirBuilder::new()
@@ -289,22 +288,23 @@ pub(in crate::acp) fn connect(spec: &ShareSpec) -> Result<ShareLink, NotShared> 
         .mode(0o700)
         .create(&files.dir)
         .map_err(|error| NotShared::because(error.to_string()))?;
-    let lock = StartLock::take(&files.lock, START_TIMEOUT).map_err(NotShared::because)?;
+    let lock =
+        StartLock::take(&files.lock, spec.program.start_limit).map_err(NotShared::because)?;
     // Another chat may have started it while this one waited for the lock.
-    if let Some(link) = join(&spec.key) {
+    if let Some(link) = join(spec.program, &spec.key) {
         return Ok(link);
     }
     // The age of the file says when its group was last used (`remove_old_files`).
     let _ = lock.0.set_modified(std::time::SystemTime::now());
     files.ensure().map_err(NotShared::because)?;
     start(spec)?;
-    join(&spec.key)
-        .ok_or_else(|| NotShared::because("the shared Codex ended while this chat joined it"))
+    join(spec.program, &spec.key)
+        .ok_or_else(|| NotShared::because("the shared agent ended while this chat joined it"))
 }
 
 /// `None` when no sharing program answers: none runs, or it is just ending.
-fn join(key: &str) -> Option<ShareLink> {
-    let files = ShareFiles::of(key);
+fn join(program: &'static Program, key: &str) -> Option<ShareLink> {
+    let files = ShareFiles::of(program, key);
     let mut stream = UnixStream::connect(&files.socket).ok()?;
     let secret = files.read_secret().ok()?;
     stream
@@ -316,13 +316,14 @@ fn join(key: &str) -> Option<ShareLink> {
     Some(ShareLink {
         codex_pid: u32::try_from(hello["codexPid"].as_u64()?).ok()?,
         linked_at_ms: crate::acp::host::now_ms(),
+        program,
         key: key.to_string(),
         stream,
     })
 }
 
 /// One line, byte by byte: what follows it belongs to the chat's reader.
-pub(super) fn read_line(stream: &mut impl Read) -> Option<Value> {
+pub(in crate::acp) fn read_line(stream: &mut impl Read) -> Option<Value> {
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     while line.len() < 16 << 20 {
@@ -349,7 +350,7 @@ fn start(spec: &ShareSpec) -> Result<(), NotShared> {
     let ghostex = running_program().map_err(failed)?;
     let mut command = cli_command(&ghostex);
     command
-        .arg(super::SHARE_COMMAND)
+        .arg(spec.program.command)
         .arg("detach")
         .arg(&spec.key)
         .env_clear()
@@ -376,7 +377,7 @@ fn start(spec: &ShareSpec) -> Result<(), NotShared> {
             let mut stdout = stdout;
             let _ = tx.send(read_line(&mut stdout));
         });
-        rx.recv_timeout(START_TIMEOUT).ok().flatten()
+        rx.recv_timeout(spec.program.start_limit).ok().flatten()
     });
     let _ = child.wait();
     match answer {
@@ -384,10 +385,10 @@ fn start(spec: &ShareSpec) -> Result<(), NotShared> {
         Some(answer) => Err(NotShared {
             why: answer["error"]
                 .as_str()
-                .unwrap_or("the shared Codex did not start")
+                .unwrap_or("the shared agent did not start")
                 .to_string(),
             again: answer["again"] == true,
         }),
-        None => Err(NotShared::because("the shared Codex did not start in time")),
+        None => Err(NotShared::because("the shared agent did not start in time")),
     }
 }

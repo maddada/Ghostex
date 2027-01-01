@@ -19,6 +19,8 @@ pub(super) struct AcpTransport {
     spool: Mutex<SpoolWriter>,
     /// The agent closed its output: nothing answers any more.
     ended: AtomicBool,
+    /// The chat's agent is one that other chats run in too (acp/agy_share/).
+    shared: AtomicBool,
 }
 
 impl AcpTransport {
@@ -29,6 +31,7 @@ impl AcpTransport {
             pending: Mutex::new(HashMap::new()),
             spool: Mutex::new(SpoolWriter::open(session_id)),
             ended: AtomicBool::new(false),
+            shared: AtomicBool::new(false),
         }
     }
 
@@ -54,6 +57,18 @@ impl AcpTransport {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = None;
+    }
+
+    pub(super) fn note_shared(&self) {
+        self.shared.store(true, Ordering::Release);
+    }
+
+    /// The chat is at `level` now, which says whether it may stay in a shared agent.
+    pub(super) fn note_level(&self, level: AcpApprovalLevel) {
+        if self.shared.load(Ordering::Acquire) {
+            let may_stay = level == AcpApprovalLevel::FullAccess;
+            let _ = self.notify(super::agy_share::MAY_STAY, json!(may_stay));
+        }
     }
 
     pub(super) fn notify(&self, method: &str, params: Value) -> Result<(), String> {

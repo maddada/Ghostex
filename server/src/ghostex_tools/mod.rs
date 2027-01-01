@@ -25,7 +25,7 @@ pub(crate) use card::command_on_card;
 use ghostex_agent_tools::catalog;
 pub use ghostex_agent_tools::catalog::{tool_list_for, MCP_SERVER_NAME, SERVER_ABOUT};
 pub(crate) use launch::{
-    acp_ghostex_mcp_server, acp_ghostex_mcp_servers_bundled,
+    acp_ghostex_mcp_server, acp_ghostex_mcp_servers_bundled, antigravity_tools_note,
     ensure_antigravity_acp_cli_sandbox_read_allow, is_bundled_ghostex_mcp_permission,
-    native_tool_args, ANTIGRAVITY_TOOLS_NOTE,
+    native_tool_args, note_for_this_chat,
 };

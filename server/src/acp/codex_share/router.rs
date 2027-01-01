@@ -13,12 +13,13 @@ use serde_json::{json, Value};
 
 use super::alive::{Alive, Look, QUESTION};
 use super::outbox::OutboxIn;
+use super::serve::ChatRouter;
 use super::{EndReason, GOODBYE, NOT_STOPPED};
 
-pub(super) type HostId = u64;
+pub(in crate::acp) type HostId = u64;
 
 /// Holds the subagents whose chat is already gone until they are stopped.
-pub(super) const NOBODY: HostId = 0;
+pub(in crate::acp) const NOBODY: HostId = 0;
 
 /// How long a host waits for a conversation another chat still has open before it hears that.
 const TAKEN_WAIT: Duration = Duration::from_secs(5);
@@ -506,6 +507,42 @@ impl Router {
         state.unknown.clear();
         drop(state);
         self.changed.notify_all();
+    }
+}
+
+impl ChatRouter for Router {
+    fn join(&self, lines: OutboxIn) -> HostId {
+        self.join(lines)
+    }
+    fn from_host(&self, host: HostId, line: &str) {
+        self.from_host(host, line);
+    }
+    fn from_agent(&self, line: &str) -> bool {
+        self.from_codex(line)
+    }
+    fn tick(&self, now: Instant) -> bool {
+        self.tick(now)
+    }
+    fn leave(&self, host: HostId) {
+        self.leave(host);
+    }
+    fn look_whether_alive(&self, passed: Duration) -> bool {
+        self.look_whether_alive(passed)
+    }
+    fn ask_if_there(&self) {
+        self.ask_if_there();
+    }
+    fn must_end(&self) -> Option<EndReason> {
+        self.must_end()
+    }
+    fn say_goodbye(&self, why: EndReason) {
+        self.say_goodbye(why);
+    }
+    fn close_agent(&self) {
+        self.close_codex();
+    }
+    fn agent_ended(&self) {
+        self.codex_ended();
     }
 }
 

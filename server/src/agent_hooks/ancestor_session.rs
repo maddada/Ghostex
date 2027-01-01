@@ -310,7 +310,7 @@ pub fn caller_ancestry() -> CallerAncestry {
         };
         if let Some(stem) = table.executable_stem(parent) {
             let stem = stem.trim_start_matches('-').to_ascii_lowercase();
-            if stem == "zmx" || stem == "wmx" || is_shared_codex(parent, &stem) {
+            if stem == "zmx" || stem == "wmx" || is_sharing_program(parent, &stem) {
                 ancestry.in_session_pane = true;
             }
             if stem.starts_with("grok bot") {
@@ -327,15 +327,15 @@ pub fn caller_ancestry() -> CallerAncestry {
 
 /// CDXC:AgentProviders 2026-12-28 WHY: the Codex that Native chats share is a child of no session's `zmx`, so a command one of those chats runs has none above it. Without this an agent there that dropped its variables could speak as the user, turn Autopilot on or clear a chat, which every other agent is kept from. A command that detached itself is found too for as long as the shared Codex runs, whichever chats are closed: the sharing program takes in what loses its parent below it (`codex_share/serve.rs` `take_in_orphans`), so on Linux the walk up from there ends at it and not at init.
 #[cfg(unix)]
-fn is_shared_codex(pid: u32, stem: &str) -> bool {
+pub(super) fn is_sharing_program(pid: u32, stem: &str) -> bool {
     NATIVE_HOST_NAMES.contains(&stem)
         && crate::accounts::process_arguments(i64::from(pid))
             .is_some_and(|arguments| crate::acp::is_share_arguments(&arguments))
 }
 
-/// Windows has no shared Codex (acp/codex_share/identity.rs).
+/// Windows has no shared agent (acp/codex_share/identity.rs).
 #[cfg(not(unix))]
-fn is_shared_codex(_pid: u32, _stem: &str) -> bool {
+pub(super) fn is_sharing_program(_pid: u32, _stem: &str) -> bool {
     false
 }
 
@@ -364,7 +364,7 @@ fn responsible_app_is_session(table: &super::nested_agent::ProcessTable) -> bool
         .and_then(|pid| Some((pid, table.executable_stem(pid)?)))
         .is_some_and(|(pid, stem)| {
             let stem = stem.trim_start_matches('-').to_ascii_lowercase();
-            stem == "zmx" || is_shared_codex(pid, &stem)
+            stem == "zmx" || is_sharing_program(pid, &stem)
         })
 }
 

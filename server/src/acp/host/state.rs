@@ -39,6 +39,8 @@ pub(super) struct HostState {
     /// When the current turn's prompt went to the agent (`turn_quiet.rs` counts quiet from here).
     pub(super) turn_started_at_ms: i64,
     pub(super) child_exited: bool,
+    /// The process this chat shares with others, when it does (acp/agy_share/).
+    pub(super) shared_agent: Value,
     /// Why the last turn failed when the agent said it isn't signed in (the chat's sign-in card,
     /// session_chat_agent_sign_in.rs); cleared when the next turn starts.
     pub(super) last_auth_error: Option<String>,
@@ -86,6 +88,7 @@ impl HostState {
             last_event_at_ms: now_ms(),
             turn_started_at_ms: now_ms(),
             child_exited: false,
+            shared_agent: Value::Null,
             last_auth_error: None,
         }
     }
@@ -193,6 +196,7 @@ impl HostState {
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childExited": self.child_exited,
+            "sharedAgent": self.shared_agent,
             "authError": self.last_auth_error,
         })
     }

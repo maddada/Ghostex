@@ -46,6 +46,15 @@ if [ "${{GHOSTEX_AGENT:-}}" = "antigravity" ]; then
   HOOK_RESPONSE=''
 fi
 
+# A shared Antigravity has the variables of no chat, and its hooks for a subagent name the chat only
+# in their input (acp/agy_share/shells.rs).
+if [ -n "${{GHOSTEX_SHARED_AGENT_CHATS:-}}" ] && [ -z "${{GHOSTEX_GLOBAL_SESSION_REF:-}}" ]; then
+  ROOT_CHAT='"rootConversationId": *"([0-9A-Za-z-]+)"'
+  if [[ "$INPUT_ARG" =~ $ROOT_CHAT ]] && [ -r "$GHOSTEX_SHARED_AGENT_CHATS/${{BASH_REMATCH[1]}}" ]; then
+    . "$GHOSTEX_SHARED_AGENT_CHATS/${{BASH_REMATCH[1]}}"
+  fi
+fi
+
 SESSION_STATE_FILE="${{VSMUX_SESSION_STATE_FILE:-${{GHOSTEX_SESSION_STATE_FILE:-$ghostex_SESSION_STATE_FILE}}}}"
 DEFAULT_HOOK_STATE_DIR={hook_state_directory}
 HOOK_STATE_DIR="${{GHOSTEX_AGENT_HOOK_STATE_DIR:-$DEFAULT_HOOK_STATE_DIR}}"

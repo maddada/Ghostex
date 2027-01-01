@@ -19,14 +19,14 @@ const LONGEST_STEP: Duration = Duration::from_secs(1);
 pub(super) const QUESTION: &str = "thread/loaded/list";
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Look {
+pub(in crate::acp) enum Look {
     Fine,
     Ask,
     Frozen,
 }
 
 #[derive(Default)]
-pub(super) struct Alive {
+pub(in crate::acp) struct Alive {
     since_line: Duration,
     since_answer: Duration,
     /// How long the question waits, while one is open.
@@ -34,18 +34,18 @@ pub(super) struct Alive {
 }
 
 impl Alive {
-    pub(super) fn said_something(&mut self) {
+    pub(in crate::acp) fn said_something(&mut self) {
         self.since_line = Duration::ZERO;
     }
 
     /// Any answer shows that Codex takes requests; `ours` is the one to the question.
-    pub(super) fn answered(&mut self, ours: bool) {
+    pub(in crate::acp) fn answered(&mut self, ours: bool) {
         self.since_answer = Duration::ZERO;
         self.waiting = self.waiting.filter(|_| !ours).map(|_| Duration::ZERO);
     }
 
     /// `passed`: since the last look.
-    pub(super) fn look(&mut self, passed: Duration) -> Look {
+    pub(in crate::acp) fn look(&mut self, passed: Duration) -> Look {
         let step = passed.min(LONGEST_STEP);
         self.since_line += step;
         self.since_answer += step;

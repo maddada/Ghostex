@@ -4,6 +4,23 @@ use std::time::Instant;
 
 use super::*;
 
+/// What the host says of itself. All chats in a shared agent say the same (acp/agy_share/).
+pub(in crate::acp) fn acp_initialize_params(family: &str) -> Value {
+    let mut params = json!({
+        "protocolVersion": 1,
+        "clientCapabilities": {
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "terminal": false,
+            "elicitation": { "form": {} },
+        },
+        "clientInfo": crate::acp::client_info(),
+    });
+    if let Some(meta) = super::antigravity_review::client_capabilities_meta(family) {
+        params["clientCapabilities"]["_meta"] = meta;
+    }
+    params
+}
+
 /// One start of the generic Native host (every family without a driver of its own), and its run
 /// until the chat ends.
 pub(super) fn run_generic(
@@ -78,11 +95,32 @@ pub(super) fn run_generic(
     let record_target = endpoint
         .as_ref()
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
-    let mut cmd = Command::new(&prog);
+    // Keep default (no `--approval-level`): Antigravity's own `toolPermission` names the level
+    // its `--cli_dir_name ghostex-acp` host would otherwise hide (CDXC:NativeApprovals 2026-11-25
+    // in `acp/cli_default.rs`); other agents start in the mode they report.
+    let initial_explicit_level = parsed
+        .approval_level
+        .or_else(|| parsed.read_only.then_some(AcpApprovalLevel::Ask))
+        .or_else(|| super::cli_default::cli_default_level(spec.family));
+    let may_share = super::agy_share::may_share(&super::agy_share::HostFacts {
+        family: spec.family,
+        level: initial_explicit_level,
+        read_only: parsed.read_only,
+        private_profile,
+        own_command: parsed.profile.custom_agent.is_some(),
+        gbot: parsed.profile.gbot_chat || parsed.profile.gbot_api_chat,
+    });
+    let mut cmd = may_share
+        .then(|| super::agy_share::link_command(&prog, &argv))
+        .flatten()
+        .unwrap_or_else(|| {
+            let mut own = Command::new(&prog);
+            own.args(&argv);
+            own
+        });
     super::child_lifetime::end_with_host(&mut cmd)
         .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
         .envs(acp_envs)
-        .args(&argv)
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -132,13 +170,6 @@ pub(super) fn run_generic(
     let stderr = child.stderr.take();
 
     let transport = Arc::new(AcpTransport::new(stdin, &spool_session_id));
-    // Keep default (no `--approval-level`): Antigravity's own `toolPermission` names the level
-    // its `--cli_dir_name ghostex-acp` host would otherwise hide (CDXC:NativeApprovals 2026-11-25
-    // in `acp/cli_default.rs`); other agents start in the mode they report.
-    let initial_explicit_level = parsed
-        .approval_level
-        .or_else(|| parsed.read_only.then_some(AcpApprovalLevel::Ask))
-        .or_else(|| super::cli_default::cli_default_level(spec.family));
     let state = Arc::new(Mutex::new(HostState::new(
         spec.family,
         initial_explicit_level.unwrap_or(AcpApprovalLevel::Ask),
@@ -510,6 +541,14 @@ pub(super) fn run_generic(
                         }
                         return;
                     }
+                    if msg.get("method").and_then(Value::as_str) == Some(super::agy_share::SHARED) {
+                        t_out.note_shared();
+                        st_out
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .shared_agent = msg["params"].clone();
+                        return;
+                    }
                     // JSON-RPC notification from agent.
                     if msg.get("method").and_then(Value::as_str) == Some("$/cancel_request") {
                         if let Some(cancel_id) = msg.pointer("/params/requestId") {
@@ -719,18 +758,7 @@ pub(super) fn run_generic(
     }
 
     // 1. Initialize ACP protocol.
-    let mut init_params = json!({
-        "protocolVersion": 1,
-        "clientCapabilities": {
-            "fs": { "readTextFile": false, "writeTextFile": false },
-            "terminal": false,
-            "elicitation": { "form": {} },
-        },
-        "clientInfo": crate::acp::client_info(),
-    });
-    if let Some(meta) = super::antigravity_review::client_capabilities_meta(spec.family) {
-        init_params["clientCapabilities"]["_meta"] = meta;
-    }
+    let init_params = acp_initialize_params(spec.family);
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {

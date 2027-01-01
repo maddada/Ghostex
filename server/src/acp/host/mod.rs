@@ -32,10 +32,10 @@ use super::spec::{
     transcript_path_for_session, AcpAccountWrapper, AcpAgentSpec, AcpLaunchProfile,
 };
 use super::{
-    acp_mirror, activity_report, agent_updating, antigravity_profile, antigravity_review,
-    antigravity_rules, approval, channel, child_lifetime, claude_config_dir, cli_default,
-    custom_command, driver_claude, driver_codex, driver_grok, driver_muse, driver_opencode,
-    driver_pi, elicitation, family_options, hermes, host_lock, omp_elicitation,
+    acp_mirror, activity_report, agent_updating, agy_share, antigravity_profile,
+    antigravity_review, antigravity_rules, approval, channel, child_lifetime, claude_config_dir,
+    cli_default, custom_command, driver_claude, driver_codex, driver_grok, driver_muse,
+    driver_opencode, driver_pi, elicitation, family_options, hermes, host_lock, omp_elicitation,
     read_validated_acp_image, screen_input, spec, startup_error, turn_quiet,
     validate_acp_image_path, FX_HELD_BACK_ASK_REASON, OPEN_NOW_FLAG,
 };
@@ -62,6 +62,7 @@ pub use entry::*;
 pub(crate) use live_stream::*;
 pub(super) use permissions::*;
 use prompt::*;
+pub(in crate::acp) use run_generic::acp_initialize_params;
 use run_generic::*;
 use session_config::*;
 pub(super) use signals::*;
