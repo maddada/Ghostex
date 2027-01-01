@@ -239,6 +239,9 @@ struct World {
     calm: bool,
     unsend: bool,
     restarted: bool,
+    /// The computer runs Ghostex 15.2.0, which types an id once as well, but does not refuse a
+    /// message that was taken back.
+    released: bool,
     ends_at: f64,
 }
 
@@ -290,6 +293,7 @@ impl World {
             calm: false,
             unsend,
             restarted: false,
+            released: seed % 3 == 0,
             ends_at: f64::INFINITY,
             rng,
         }
@@ -1405,7 +1409,8 @@ impl World {
             "check" => {
                 let id = params["sendRequestId"].as_str().unwrap_or_default();
                 let mut held = matches!(self.computer.copies.get(&hold), Some(Copy::Waiting(..)));
-                if held && params["takeBack"] == true {
+                let takes_back = params["takeBack"] == true && !self.released;
+                if held && takes_back {
                     self.computer
                         .copies
                         .insert(hold.clone(), Copy::Dropped(now));
@@ -1421,10 +1426,10 @@ impl World {
                     return ok(json!({ "waiting": true, "sent": false }));
                 }
                 let mut answer = json!({ "waiting": false, "sent": sent });
-                if unknown {
+                if unknown && !self.released {
                     answer["unknown"] = json!(true);
                 }
-                if params["takeBack"] == true && !sent && !unknown {
+                if takes_back && !sent && !unknown {
                     answer["takenBack"] = json!(true);
                     let taken = (Entry::TakenBack, now);
                     self.computer.ledger.insert(id.to_string(), taken);
@@ -1554,6 +1559,9 @@ impl World {
 
     /// Something happens every few seconds; once in a while hours pass.
     fn plan(&mut self) {
+        if self.released {
+            self.tell("== the computer runs 15.2.0");
+        }
         self.later(0.0, What::Open);
         if self.holder.is_some() {
             self.later(5.0 * SECOND, What::HolderLooks);
@@ -1668,6 +1676,8 @@ impl World {
                     assert!(
                         !message.boxed
                             || message.closed_on_cancel
+                            // That one can't say that a restart cut the message off.
+                            || unknown && self.released
                             || (message.cancelled || unknown || old) && told,
                         "IN BOTH: the agent has {text:?}, and it was handed back without a word"
                     );
