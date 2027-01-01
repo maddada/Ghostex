@@ -78,7 +78,10 @@ fn rights_are_set(_secrets: &Path) -> bool {
 /// Whether the folder itself, not a link to it, has Codex's rule for the sandbox users of now.
 #[cfg(windows)]
 fn rights_are_set(secrets: &Path) -> bool {
-    windows::group_sid("CodexSandboxUsers").is_some_and(|group| windows::keeps_out(secrets, &group))
+    // The folder first: Windows may ask a company's domain for a group it doesn't have.
+    secrets.is_dir()
+        && windows::group_sid("CodexSandboxUsers")
+            .is_some_and(|group| windows::keeps_out(secrets, &group))
 }
 
 #[cfg(windows)]
