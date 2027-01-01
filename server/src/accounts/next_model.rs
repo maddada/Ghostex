@@ -14,12 +14,16 @@ use serde_json::{json, Map, Value};
 
 use super::continuation::SwitchSource;
 use super::endpoint;
-use super::model::{Priority, Provider, Registry, Snapshot};
+use super::model::{LimitAction, Priority, Provider, Registry, Snapshot};
 use super::model_fallback::{account_for, continue_with, Alternative};
 use crate::coordinators::{after_move, thread_models, ListModel, THREAD_MODELS_KEY};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::logging::LogLevel;
 use crate::server::AppState;
+use crate::session_chat_notice::{
+    SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity, SessionChatTerminalNoticeSource,
+    SESSION_CHAT_NOTICE_USAGE_LIMIT,
+};
 use crate::storage::open_gxserver_database;
 
 /// One model a thread can go on with now.
@@ -95,7 +99,22 @@ impl Waiting {
         runtime.remove(STOPPED);
         let mut members = vec![STOPPED];
         if self.recovery.is_object() {
-            runtime.insert("accountRecovery".into(), self.recovery);
+            let mut recovery = self.recovery;
+            if recovery["status"] == "waiting" {
+                // The agent was started again, so its screen no longer names the limit: the wait
+                // is what its card and its Continue go by (`card`, asleep.rs).
+                super::asleep::wait_unseen(&mut recovery);
+                if !recovery["accountWait"].is_object() {
+                    let named = recovery["noticeResetAt"].is_string();
+                    recovery["accountWait"] = json!({
+                        "mode": "reset",
+                        "resetsAt": named.then(|| recovery["nextAttemptAt"].clone()),
+                        "since": recovery["noticeDetectedAt"],
+                    });
+                }
+                recovery["accountWait"][LISTED] = json!(true);
+            }
+            runtime.insert("accountRecovery".into(), recovery);
             members.push("accountRecovery");
         }
         let row = endpoint::update_session_members(repo, &session, &runtime, &members)?;
@@ -105,6 +124,83 @@ impl Waiting {
         }
         endpoint::publish(state, repo, &row)
     }
+}
+
+/// `accountWait` member: the thread waits after a switch that didn't come about.
+const LISTED: &str = "listed";
+/// The title of [`card`], for clients that don't read `accountWait`.
+const CARD_TITLE: &str = "Waiting for the usage limit to reset";
+
+/// The limit card of a coordinator's thread whose screen no longer shows the limit: it fell asleep
+/// while it waited, or its agent was started again. Without it nothing said why it stands still,
+/// or offered its next model.
+pub(crate) fn card(project: &str, session: &str) -> Option<SessionChatTerminalNotice> {
+    let wait = super::limit_wait::notice_wait(project, session)?;
+    let listed = wait["exactModel"].is_string() || wait["nextModel"].is_object();
+    if wait["mode"] == "afterRestart" || !(listed || wait[LISTED] == true) {
+        return None;
+    }
+    let mut notice = SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_USAGE_LIMIT,
+        SessionChatTerminalNoticeSeverity::Warning,
+        SessionChatTerminalNoticeSource::Watchdog,
+        CARD_TITLE,
+    )
+    .with_input_blocking(false);
+    if let Some(since) = wait["since"].as_str() {
+        notice.detected_at = since.to_string();
+    }
+    Some(notice)
+}
+
+/// Whether `notice` is [`card`]: it follows from the wait, so the recovery pass must not take it
+/// for a new limit.
+pub(super) fn is_card(notice: &SessionChatTerminalNotice) -> bool {
+    notice.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT && notice.title == CARD_TITLE
+}
+
+/// A thread that waits without its limit on screen ([`card`]) goes on once another agent of its
+/// list has room, or its card offers it.
+pub(super) fn look_again(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    registry: &Registry,
+    project: &Value,
+    session: &Value,
+    provider: Provider,
+) -> Result<(), DomainStateError> {
+    let runtime = &session["runtimeSettings"];
+    let recovery = &runtime["accountRecovery"];
+    let policy = super::launch::effective_policy(registry, provider, session);
+    if recovery["trigger"] != SESSION_CHAT_NOTICE_USAGE_LIMIT
+        || runtime["accountRecoverySuppressed"] == true
+        || !policy.enabled
+        || policy.at_limit != LimitAction::Switch
+        || !has_a_say(repo, session)
+    {
+        return Ok(());
+    }
+    let model = super::reset_used::session_model(session).unwrap_or_default();
+    let found = next(state, repo, session, model, None)?;
+    if let Next::Go(steps) = found {
+        let waiting = Waiting::of(session);
+        super::limit_wait::forget(state, repo, session);
+        return go(state, repo, project, session, None, None, steps, waiting).map(|_| ());
+    }
+    if !matches!(found, Next::Offer(_)) || !recovery["accountWait"].is_object() {
+        return Ok(());
+    }
+    let mut recovery = recovery.clone();
+    add_card_facts(&mut recovery["accountWait"], &found);
+    if recovery != runtime["accountRecovery"] {
+        super::recovery::save(state, repo, session, recovery)?;
+        if let Some(key) = key_of(session) {
+            if let Some(row) = repo.get_session(&key.0, &key.1)? {
+                super::limit_wait::restore(&row);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What Ghostex reads of a session's accounts, for an agent that has saved ones.

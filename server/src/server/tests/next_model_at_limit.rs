@@ -115,5 +115,39 @@ async fn a_switch_to_that_fails_brings_the_wait_back() {
     let went = next_model::switch_from_card(&chat.state, &key, "codex", waiting).await;
     assert_eq!(went, None);
     assert_eq!(chat.runtime("/accountRecoverySuppressed"), Value::Null);
-    assert_eq!(chat.runtime("/accountRecovery"), wait);
+    for key in ["status", "trigger", "attempt", "nextAttemptAt"] {
+        assert_eq!(chat.runtime("/accountRecovery")[key], wait[key], "{key}");
+    }
+    assert!(card(&chat).is_some());
+}
+
+/// What the chat shows once the agent's screen says nothing of the limit any more.
+fn card(chat: &Chat) -> Option<Value> {
+    chat.state.session_chat_option_cache.lock().unwrap().clear();
+    let notice = crate::session_chat_options::cached_session_chat_terminal_notice(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    )?;
+    assert_eq!(notice.kind, "usageLimit");
+    notice.account_wait
+}
+
+/// A waiting chat falls asleep after a while, and its screen with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reason_stays_on_the_card_when_the_screen_is_gone() {
+    let chat = thread(json!({
+        "exact": "model", "now": { "agent": "claude", "model": "opus[1m]" },
+    }));
+    pass(&chat);
+    let before = chat.runtime("/accountRecovery");
+    assert!(card(&chat).unwrap()["exactModel"].is_string());
+    // The pass doesn't take its own card for a new limit.
+    pass(&chat);
+    assert_eq!(chat.runtime("/accountRecovery"), before);
+    assert_eq!(bell_rows(&chat).len(), 1);
+    // Stop ends it.
+    chat.user_action(true);
+    pass(&chat);
+    assert!(card(&chat).is_none());
 }
