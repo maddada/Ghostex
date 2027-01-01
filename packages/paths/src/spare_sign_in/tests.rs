@@ -239,15 +239,13 @@ fn a_spare_made_with_another_ssh_config_is_not_used() {
 }
 
 #[test]
-fn a_spare_ends_when_the_agent_has_a_touched_key_by_then() {
+fn a_spare_ends_when_the_agent_has_a_key_by_then() {
     let (lab, keeper) = Lab::new("added");
     fs::write(lab.folder.join("config"), "identityagent /run/agent\n").unwrap();
-    fs::write(lab.folder.join("agent"), "ssh-ed25519 AAAA me\n").unwrap();
     keeper.link_is_up(1);
     ready(&lab, &keeper, 1);
-    let keys = "ssh-ed25519 AAAA me\nsk-ssh-ed25519@openssh.com AAAA me\n";
-    fs::write(lab.folder.join("agent"), keys).unwrap();
-    assert!(click(&keeper).is_none(), "the terminal's ssh asks for it");
+    fs::write(lab.folder.join("agent"), "ssh-ed25519 AAAA me\n").unwrap();
+    assert!(click(&keeper).is_none(), "the terminal's ssh uses it");
     soon("the spare ends", || lab.ended() == 1);
     thread::sleep(Duration::from_millis(500));
     assert!(!keeper.has_spare());
@@ -383,10 +381,10 @@ fn nothing_that_may_ask_the_user_is_done_without_a_click() {
         soon("it ends", || lab.ended() == 1);
         assert!(!keeper.has_spare());
     }
-    let (lab, keeper) = Lab::new("touched");
+    // Whether a key in the agent has to be touched or confirmed can't be told.
+    let (lab, keeper) = Lab::new("agent");
     fs::write(lab.folder.join("config"), "identityagent /run/agent\n").unwrap();
-    let keys = "ssh-ed25519 AAAA me\nsk-ssh-ed25519@openssh.com AAAA me\n";
-    fs::write(lab.folder.join("agent"), keys).unwrap();
+    fs::write(lab.folder.join("agent"), "ssh-ed25519 AAAA me\n").unwrap();
     keeper.link_is_up(1);
     thread::sleep(Duration::from_millis(400));
     assert!(click(&keeper).is_none());
@@ -398,7 +396,7 @@ fn nothing_that_may_ask_the_user_is_done_without_a_click() {
         .status();
     assert!(pipe.unwrap().success());
     let login = keeper.computer.login().unwrap();
-    assert_eq!(login.made_with().unwrap().1, SignIns::Asks);
+    assert_eq!(login.made_with().unwrap().1, SignIns::MayAsk);
     // One without keys, and none at all.
     fs::remove_file(lab.folder.join("agent")).unwrap();
     assert_eq!(login.made_with().unwrap().1, SignIns::Quiet);

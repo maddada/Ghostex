@@ -20,7 +20,8 @@
 //!   and the last one that goes takes the spare with it.
 //! - No prompt comes up for it, and none stands in for one: where a sign-in may ask the user for
 //!   something, none is made without a click and none is kept. That is so where the user confirms
-//!   each one, and for every computer behind a jump host or a proxy program ([`sign_ins`]).
+//!   each one, for every computer behind a jump host or a proxy program, and while the ssh agent
+//!   has a key, as nothing tells one that is confirmed each time from the others ([`sign_ins`]).
 //! SEE-ALSO: apps/desktop/src/app/helpers/remote/terminal_sign_in.rs (the app's side).
 
 mod hand_over;

@@ -30,9 +30,9 @@ pub struct Login {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SignIns {
     Quiet,
-    /// It gets there by a jump host or a proxy program, and nothing says what that needs. It may ask
-    /// the user for something or have each sign-in confirmed. Only a click makes one, in the
-    /// terminal's pane, where the question can be read, and none is kept.
+    /// Nothing says whether it asks the user for something or has each sign-in confirmed: it gets
+    /// there by a jump host or a proxy program, or the agent has a key. Only a click makes one, in
+    /// the terminal's pane, where the question can be read, and none is kept.
     MayAsk,
     /// The user confirms each one, by a touch, a PIN or an approval. None is kept, or the next
     /// terminal would open without that.
@@ -71,7 +71,7 @@ impl Login {
             |path| fs::canonicalize(path).ok(),
         );
         let sign_ins = match sign_ins {
-            SignIns::Quiet if self.agent_has_touched_keys(&config, agent) => SignIns::Asks,
+            SignIns::Quiet if self.agent_has_keys(&config, agent) => SignIns::MayAsk,
             other => other,
         };
         let mut hasher = DefaultHasher::new();
@@ -93,15 +93,16 @@ impl Login {
         Some((made_with, sign_ins))
     }
 
-    /// A key that has to be touched can be in the agent alone, without a file.
-    fn agent_has_touched_keys(&self, config: &str, usual: Option<String>) -> bool {
+    /// A key that has to be touched can be in the agent alone, without a file, and one that has to be
+    /// confirmed each time (`ssh-add -c`) looks like every other there.
+    fn agent_has_keys(&self, config: &str, usual: Option<String>) -> bool {
         let Some(agent) = agent(config, usual.as_deref()) else {
             return false;
         };
         let mut command = Command::new(Path::new(&self.ssh).with_file_name("ssh-add"));
         command.arg("-L").env("SSH_AUTH_SOCK", meant(agent));
         // One that isn't there or has no keys fails. One that doesn't answer may be asking the user.
-        said_by(command).is_none_or(|(_, keys)| keys.lines().any(|key| key.starts_with("sk-")))
+        said_by(command).is_none_or(|(fine, _)| fine)
     }
 
     fn config(&self) -> Option<String> {
@@ -291,8 +292,8 @@ fn is_on_a_security_key(key: &str) -> bool {
     start.contains("sk-ssh-ed25519@") || start.contains("sk-ecdsa-sha2-")
 }
 
-/// `config` is what `ssh -G` says, `agent` the SSH_AUTH_SOCK of this app. What asks without a sign
-/// of it in there can't be told: a key added with `ssh-add -c`, above all.
+/// `config` is what `ssh -G` says, `agent` the SSH_AUTH_SOCK of this app. The keys
+/// in that agent are looked at beside it ([`Login::made_with`]).
 pub(super) fn sign_ins(
     config: &str,
     agent: Option<&str>,
