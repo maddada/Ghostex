@@ -19,6 +19,7 @@ const HANDLES: Record<string, string> = {
   'acquireRustChatHost, rustChatKey': 'src/chat/rust/host',
   // Older apps don't export all of it.
   '* as chatHosts': 'src/chat/rust/host',
+  '* as machineLink': 'src/chat/rust/machine-link',
   wasmCoreBridge: 'src/chat/rust/wasm-core/bridge',
   readPaintedChat: 'src/chat/rust/paintedChat',
   '* as credentials': 'src/machines/credentials',

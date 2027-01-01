@@ -472,7 +472,8 @@ const tapWhileAhead = (
   behind: 'asks' | 'whole' | 'loads' | 'nothing',
   orMs: number,
   slow: (lab: Lab) => void,
-  { threeTabs = false, writes = false, waits = 0 } = {}
+  /** `dies`: so long after the tap every connection of the phone goes silent, in the middle of loading. */
+  { threeTabs = false, writes = false, waits = 0, dies = 0 } = {}
 ): Case => ({
   title,
   route: 'tailscale',
@@ -496,6 +497,13 @@ const tapWhileAhead = (
     phone.tell('open', { chat: other, marker: answer });
     if (threeTabs) phone.tell('beside', { chats: [lab.computer.sessions[2]!, lab.chat] });
     const { at: tap } = await phone.event('chat.open', 10, from);
+    if (dies > 0) {
+      await Bun.sleep(Math.max(0, tap + dies - Date.now()));
+      if (phone.reports.some(({ event, at }) => event === 'chat.live' && at >= tap))
+        throw new Error(`The chat was there before its connection could go silent ${dies} ms after the tap.`);
+      lab.killConnections();
+    }
+    const silentAt = Date.now();
     const [chatSaved, chatFresh] = await Promise.all([
       after(phone, 'chat.painted', tap),
       after(phone, 'chat.live', tap),
@@ -506,7 +514,7 @@ const tapWhileAhead = (
     const sendAccepted = await send(lab, phone, sent);
     if (writes) await keepsWriting(phone, 8000);
     await Bun.sleep(Math.max(0, Math.max(from + listFresh + 25_000, tap + 10_000) - Date.now()));
-    return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
+    return { ...noticed(phone, dies > 0 ? silentAt : from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
   },
 });
 
@@ -1165,6 +1173,24 @@ const cases: Record<string, Case> = {
     threeTabs: true,
   }),
   '9f': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped 1.7 s after the list', 'nothing', 1700, slowWay),
+  '9x': tapWhileAhead(
+    '400 kbit/s and 300 ms: the connection goes silent 1.5 s after the tap',
+    'nothing',
+    7500,
+    slowWay,
+    {
+      dies: 1500,
+    }
+  ),
+  '9y': tapWhileAhead(
+    '400 kbit/s and 300 ms: the connection goes silent 3.3 s after the tap',
+    'nothing',
+    7500,
+    slowWay,
+    {
+      dies: 3300,
+    }
+  ),
   '9e': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while the line is tried', 'asks', 1800, slowWay, {
     waits: 5000,
   }),

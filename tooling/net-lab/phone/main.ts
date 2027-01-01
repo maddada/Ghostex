@@ -78,7 +78,12 @@ function lookAtChat(): void {
   const title: string = state.document?.computerNotice?.title ?? '';
   if (title !== notice && title !== '') say('notice', { title });
   notice = title;
-  if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) once('chat.live');
+  if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) {
+    once('chat.live');
+    // Whether the chat's socket went beside SSH, where the connection doesn't count what comes in.
+    const machine = app.useMachinesStore.getState().machines[0];
+    once('chat.way', { besideSsh: app.machineLink.chatMachineLink(machine).besideSsh === true });
+  }
   for (const [text, before] of rows) {
     const now = items
       .filter((item) => String(item.text ?? '').includes(text))
@@ -319,6 +324,7 @@ const commands: Record<string, (args: any) => unknown> = {
     // What the chat before this one showed does not count for it.
     seen.delete('chat.painted');
     seen.delete('chat.live');
+    seen.delete('chat.way');
     const machine = app.useMachinesStore.getState().machines[0];
     const painted = app.readPaintedChat(machine.id, app.rustChatKey({ machine, ...chat }));
     if (painted !== null) once('chat.painted', { by: 'saved rows' });
