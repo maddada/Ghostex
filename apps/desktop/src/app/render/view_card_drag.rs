@@ -21,7 +21,7 @@ use crate::app::helpers::{
 use crate::app::islands::{set_view_pinned_in_settings, view_pinned};
 use crate::app::model::{TitlebarMode, TitlebarModeSwitcherItem};
 use crate::app::render::workarea_header::header_pins::header_pin_label;
-use crate::app::window::settings_modal::tabs::extensions::ViewOrder;
+use crate::app::workarea::view_visibility::saved_view_order;
 use crate::shared_settings;
 
 /// How near an end of the list a card has to be for the list to scroll, and how far each time.
@@ -184,7 +184,7 @@ impl GhostexGpuiApp {
         let mut settings = shared_settings::shared_sidebar_settings_snapshot()
             .object()
             .clone();
-        let (key, order) = ViewOrder::saved().reordered(&shown);
+        let (key, order) = saved_view_order().reordered(&shown);
         settings.insert(key.to_string(), order);
         if let Err(error) = shared_settings::write_shared_sidebar_settings_object(settings) {
             log::error!("Open a view: could not save the order: {error:?}");

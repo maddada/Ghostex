@@ -7,7 +7,9 @@
 //! CDXC:Spaces 2026-12-28 WHY:
 //! The computers and the workspace tile were not in the pictures the user picked from. They take the same look because a filled tile next to bare tabs reads as chosen.
 
-use gpui::{Div, Hsla, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div, px,
+};
 use gpui_component::h_flex;
 
 use super::appearance::SidebarAppearance;
@@ -39,6 +41,30 @@ pub(super) fn tab_face(icon: impl IntoElement, scale: f32) -> Div {
         .h(px(TAB_WIDTH * scale))
         .justify_center()
         .child(icon)
+}
+
+/// The fill behind a tab's icon, shown at rest or while the pointer is over the tab (`group` is the
+/// tab's own GPUI group). The tab must be `relative()` and centre its children, and draw this first.
+///
+/// CDXC:Spaces 2027-01-01 DECISION:
+/// User, on a picture of a Space under the pointer: "please fix this should be square around these / not rectangle". The tab stays higher than wide for its line and for clicks; only its fill is square, also when a full row narrows the tab. A tab with its name fills its width.
+pub(super) fn tab_fill(
+    group: impl Into<SharedString>,
+    hover: Hsla,
+    named: bool,
+    scale: f32,
+) -> Div {
+    let fill = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
+        .group_hover(group, move |fill| fill.bg(hover));
+    if named {
+        fill.h(px(TAB_WIDTH * scale))
+    } else {
+        fill.aspect_square()
+    }
 }
 
 /// The short line under the chosen tab.

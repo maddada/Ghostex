@@ -14,7 +14,11 @@ use ghostex_gx_core::flow_lanes::{
     FLOW_UNGROUPED, FlowChat, FlowCopies, FlowEdit, FlowEditContext, FlowEditor, FlowHolds,
     FlowList, FlowNewChats, FlowScope, FlowSpaceRef, flow_list, flow_scope,
 };
-use ghostex_gx_core::{ChangeSummary, SessionKey, SidebarView};
+use ghostex_gx_core::unified_sidebar::unified_space_scope;
+use ghostex_gx_core::{
+    ChangeSummary, MergedProjectRow, PresentationStore, SessionKey, SidebarInputs, SidebarView,
+    merged_projects_as_drawn,
+};
 use gpui::App;
 use serde_json::json;
 
@@ -43,6 +47,8 @@ pub(crate) struct FlowLanesHost {
     pub(super) held: bool,
     /// So did something the rows show; it is in the store's changes until then.
     held_update: bool,
+    /// The sidebar's rows `list` has its order from, and whether they stood without folders.
+    ordered_by: (Vec<MergedProjectRow>, bool),
     /// What the Space row has picked of them.
     pub(super) scope: FlowScope,
     /// Which of the strips of Home the sidebar lists, while its Active projects are picked.
@@ -167,11 +173,28 @@ impl GhostexGpuiApp {
         if starts {
             self.gx_store_read_chat_places(cx);
         }
-        if starts || moved || self.gx_store_flow_chat_changed(changes) {
+        if starts
+            || moved
+            || self.gx_store_flow_order_changed()
+            || self.gx_store_flow_chat_changed(changes)
+        {
             self.gx_store_build_flow_list(cx);
         } else {
             self.gx_store_follow_flow_scope(cx);
         }
+    }
+
+    /// Whether the sidebar has its projects in another order than the strips. A drag there changes no
+    /// computer's own list when it moves a project of another computer.
+    fn gx_store_flow_order_changed(&self) -> bool {
+        let store = &self.gx_store;
+        let (rows, flat) = &store.flow_lanes.ordered_by;
+        *rows != store.sidebar_list.view().merged_project_rows
+            || *flat
+                != active_projects_picked(
+                    store.core.presentation(),
+                    &store.sidebar_list.last_inputs,
+                )
     }
 
     fn gx_store_flow_chat_changed(&self, changes: &ChangeSummary) -> bool {
@@ -240,9 +263,13 @@ impl GhostexGpuiApp {
             .filter_map(|(machine, _)| views.get(machine).copied());
         let presentation = core.presentation();
         let strips = places_saved.for_strips();
+        let rows = store.sidebar_list.view().merged_project_rows.clone();
+        let flat = active_projects_picked(presentation, list_inputs);
+        let drawn = merged_projects_as_drawn(presentation, list_inputs, &rows, flat);
         let list = flow_list(
             presentation,
             list_inputs,
+            &drawn,
             views,
             &strips,
             &FlowNewChats::default(),
@@ -250,6 +277,7 @@ impl GhostexGpuiApp {
             now_ms(),
         );
         let deadline = list.deadline_ms;
+        store.flow_lanes.ordered_by = (rows, flat);
         store.flow_lanes.places = places(&list);
         store.flow_lanes.scope = flow_scope(presentation, list_inputs, &list);
         store.flow_lanes.home_listed = home_listed(store.sidebar_list.view());
@@ -305,6 +333,11 @@ pub(super) fn home_listed(view: &SidebarView) -> HomeListed {
                 .any(|chief| !view.machines_with_home.contains(&chief.machine_id)),
         no_project,
     }
+}
+
+/// Whether the sidebar lists the Active projects, which have no folders.
+fn active_projects_picked(store: &PresentationStore, list_inputs: &SidebarInputs) -> bool {
+    unified_space_scope(store, list_inputs).is_some_and(|scope| scope.is_active_projects())
 }
 
 /// The context of a change shown before gxserver answers; the answer brings the saved one.

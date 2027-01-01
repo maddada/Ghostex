@@ -276,7 +276,87 @@ pub(crate) fn grip(p: &ChatAppearance) -> AnyElement {
         .into_any_element()
 }
 
+/// Something a queued message can do now: a button of its row and of its popup.
+pub(super) struct QueueRowAction {
+    pub(super) name: &'static str,
+    pub(super) label: String,
+    pub(super) icon: &'static str,
+    pub(super) command: Value,
+}
+
 impl NativeChatView {
+    /// What queued row `prompt` can do now, in its buttons' order. The popup's foot has the same
+    /// ones (queued_prompt_panel.rs).
+    pub(super) fn queue_row_actions(&self, prompt: &Value) -> Vec<QueueRowAction> {
+        let id = text(prompt, "id");
+        let can = |capability: &str| self.snapshot["queue"]["capabilities"][capability] == true;
+        let blocked = self.snapshot["sendBlockedReason"].is_string();
+        // A row on its way to the agent can't be changed any more, so it has no buttons.
+        let busy = prompt["busy"] == true;
+        let failed = prompt["state"] == "failed";
+        let paused = prompt["paused"] == true;
+        let on_card = self.snapshot["sendFailureCardPromptId"].as_str() == Some(id.as_str());
+        let mut actions = Vec::new();
+        let mut add = |shows: bool, name, label: String, icon, command| {
+            if shows {
+                actions.push(QueueRowAction {
+                    name,
+                    label,
+                    icon,
+                    command,
+                });
+            }
+        };
+        add(
+            can("canRetry") && !busy && !blocked && failed && !on_card,
+            "canRetry",
+            "Retry".to_string(),
+            "titlebar/refresh.svg",
+            json!({"type":"retryQueue","promptId":id}),
+        );
+        add(
+            can("canEdit") && !busy,
+            "canEdit",
+            "Edit".to_string(),
+            "titlebar/pencil.svg",
+            json!({"type":"removeQueue","promptId":id,"edit":true}),
+        );
+        // Pause / Resume sits before Send now (CDXC:SessionChat 2026-12-12 on
+        // server/src/session_chat_queue.rs `deliverable_head`).
+        let (label, icon) = if paused {
+            ("Resume", "titlebar/player-play.svg")
+        } else {
+            ("Pause", "titlebar/player-pause.svg")
+        };
+        add(
+            prompt["canPause"] == true,
+            "pause",
+            label.to_string(),
+            icon,
+            json!({"type":"pauseQueue","promptId":id,"paused":!paused}),
+        );
+        add(
+            can("canSendNow") && !busy && !blocked,
+            "canSendNow",
+            "Send now".to_string(),
+            "titlebar/arrow-up.svg",
+            json!({"type":"sendQueue","promptId":id}),
+        );
+        // Taking queued suggestions out puts them back in the Inbox.
+        let (label, icon) = match text(prompt, "removeLabel") {
+            label if label.is_empty() => ("Delete".to_string(), "titlebar/trash.svg"),
+            label => (ghostex_i18n::tr_sent(&label), "titlebar/arrow-back-up.svg"),
+        };
+        add(
+            can("canRemove") && !busy,
+            "canRemove",
+            label,
+            icon,
+            json!({"type":"removeQueue","promptId":id}),
+        );
+        actions
+    }
+
     fn queue_action(
         &self,
         id: String,
@@ -431,8 +511,6 @@ impl NativeChatView {
         if !self.queue_shows_rows(prompts.len()) {
             return line;
         }
-        let capabilities = &self.snapshot["queue"]["capabilities"];
-        let blocked = self.snapshot["sendBlockedReason"].is_string();
         let can_drag = self.queue_can_reorder();
         let s = p.scale;
         // A held row and the ones that make room for it (queue_drag.rs).
@@ -475,72 +553,15 @@ impl NativeChatView {
                             })
                         })
                 });
-            // Taking queued suggestions out puts them back in the Inbox.
-            let remove = match text(prompt, "removeLabel") {
-                label if label.is_empty() => ("Delete".to_string(), "titlebar/trash.svg"),
-                label => (ghostex_i18n::tr_sent(&label), "titlebar/arrow-back-up.svg"),
-            };
-            for (capability, label, icon, command) in [
-                (
-                    "canRetry",
-                    "Retry".to_string(),
-                    "titlebar/refresh.svg",
-                    json!({"type":"retryQueue","promptId":id}),
-                ),
-                (
-                    "canEdit",
-                    "Edit".to_string(),
-                    "titlebar/pencil.svg",
-                    json!({"type":"removeQueue","promptId":id,"edit":true}),
-                ),
-                (
-                    "canSendNow",
-                    "Send now".to_string(),
-                    "titlebar/arrow-up.svg",
-                    json!({"type":"sendQueue","promptId":id}),
-                ),
-                (
-                    "canRemove",
-                    remove.0,
-                    remove.1,
-                    json!({"type":"removeQueue","promptId":id}),
-                ),
-            ] {
-                let on_card =
-                    self.snapshot["sendFailureCardPromptId"].as_str() == Some(id.as_str());
-                // A row on its way to the agent can't be changed any more, so it has no buttons.
-                let sends = matches!(capability, "canRetry" | "canSendNow");
-                if capabilities[capability] == true
-                    && !busy
-                    && !(blocked && sends)
-                    && (capability != "canRetry" || (failed && !on_card))
-                {
-                    actions = actions.child(self.queue_action(
-                        format!("queue-{capability}:{key}"),
-                        label,
-                        icon,
-                        command,
-                        p,
-                        cx,
-                    ));
-                }
-                // Pause / Resume sits before Send now (CDXC:SessionChat 2026-12-12 on
-                // server/src/session_chat_queue.rs `deliverable_head`).
-                if capability == "canEdit" && prompt["canPause"] == true {
-                    let (label, icon) = if paused {
-                        ("Resume", "titlebar/player-play.svg")
-                    } else {
-                        ("Pause", "titlebar/player-pause.svg")
-                    };
-                    actions = actions.child(self.queue_action(
-                        format!("queue-pause:{key}"),
-                        label,
-                        icon,
-                        json!({"type":"pauseQueue","promptId":id,"paused":!paused}),
-                        p,
-                        cx,
-                    ));
-                }
+            for action in self.queue_row_actions(prompt) {
+                actions = actions.child(self.queue_action(
+                    format!("queue-{}:{key}", action.name),
+                    action.label,
+                    action.icon,
+                    action.command,
+                    p,
+                    cx,
+                ));
             }
             let failed_color = gpui::Hsla::from(gpui::rgb(0xef9999));
             let line = div()

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A chat tells you when its folder can't be reached,** for example because its drive isn't connected. Ghostex names the folder, keeps your message and sends it once the folder is back.
+- **Flow shows your projects in the sidebar's order,** also when they come from several computers.
+- **Calmer looks:** the shape behind an icon in the Spaces row is a square, and the choices of a question have no background until you point at them.
+- **Power User Flags** is now also the name of the fold in **Settings > Terminal**.
 - **Swipe between the pictures in What's New.** Two fingers sideways on the trackpad over a picture go to the next or previous one, one picture per swipe. A sideways mouse wheel works too, and up and down still scrolls the page.
 - **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
 - **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
@@ -10,6 +14,8 @@
 - **No more crown on a project's row.** A project with just one coordinator now shows only its name, and a click still opens that coordinator. With several coordinators, unfold the project: the gold crown is on the main one's own row. To change it, right-click another one, or press `⋯` in its chat box, and choose **Coordinator > Make Main Coordinator**.
 - **The Inbox's projects menu is quicker.** It has buttons for **Select all**, **Deselect all** and **Invert**, and **Only** on each project when you point at it. Muted projects are folded at its end, and a click on one unmutes it.
 - **Catch up always goes on to the next item below the one you handled,** and no longer jumps back up the list.
+- **Queue a message you just sent.** While the agent works, a clock stands beside Unsend: press it and the message waits in the queue until the agent or coordinator has finished its reply, then goes by itself. On the computer Tab does the same while the chat box is empty. On the phone too.
+- **A queued message has its buttons in its popup too.** Click a queued message: **Edit**, **Pause** and **Send now** are at the bottom right, and **Delete** at the bottom left.
 
 ## 15.1.0 - 2026-12-31
 

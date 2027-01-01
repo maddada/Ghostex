@@ -12,7 +12,7 @@ use super::document::FlowSpaceRef;
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
 use super::keys::founder_of;
 
-/// A project of one computer, in the order Ghostex Classic lists it (this computer's first).
+/// A project of one computer, this computer's first and each one's in its own order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowProjectInput {
     /// [`super::flow_project_key`]; a worktree has its parent's. `None` when its chats belong to no
@@ -25,6 +25,8 @@ pub struct FlowProjectInput {
     pub space: Option<FlowSpaceRef>,
     /// What the Group its computer has it in is called among the lanes (`project_groups.rs`).
     pub group: Option<String>,
+    /// Its place from top to bottom in the sidebar, whichever computer has it.
+    pub order: usize,
     /// The sidebar does not list it: the user hid it, or it has no chats.
     pub hidden: bool,
 }

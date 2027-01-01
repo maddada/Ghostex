@@ -26,7 +26,7 @@ use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
 #[cfg(not(ghostex_web))]
-use crate::app::window::settings_modal::tabs::extensions::ViewOrder;
+use crate::app::workarea::view_visibility::saved_view_order;
 use crate::*;
 
 /// Where one picker's cards are, and what the keyboard and an x marked among them
@@ -371,7 +371,7 @@ impl GhostexGpuiApp {
         };
         let mut choices = self.view_picker_entries();
         choices.insert(0, chat);
-        let order = ViewOrder::saved();
+        let order = saved_view_order();
         choices.sort_by_cached_key(|choice| order.rank(&choice.mode.element_slug()));
         choices
     }

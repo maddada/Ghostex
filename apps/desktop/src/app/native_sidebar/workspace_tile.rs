@@ -34,6 +34,8 @@ use super::appearance::SidebarAppearance;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 
+/// The tile's GPUI group, which its fill follows.
+const TILE_GROUP: &str = "native-workspace-tile";
 /// The tile's width before the zoom: a square tile matching the Spaces row's height, computer
 /// tiles, and Space tile minimum width.
 pub(super) const WORKSPACE_TILE_WIDTH: f32 = 28.0;
@@ -111,6 +113,8 @@ impl GhostexGpuiApp {
         let aria_label = format!("Workspace {}", tile.name);
         let element = div()
             .id("native-sidebar-workspace-tile")
+            .group(TILE_GROUP)
+            .relative()
             .on_prepaint(super::menus::record_menu_owner(&owner))
             .role(gpui::Role::Button)
             .aria_label(aria_label)
@@ -120,10 +124,17 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
             .cursor_pointer()
-            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
-            .active(|tile| tile.bg(appearance.selected))
+            .child(
+                super::space_tabs::tab_fill(
+                    TILE_GROUP,
+                    super::usage::usage_card_fills(appearance.light).hover,
+                    false,
+                    scale,
+                )
+                .id("native-sidebar-workspace-tile-fill")
+                .group_active(TILE_GROUP, |fill| fill.bg(appearance.selected)),
+            )
             .child(
                 gpui::svg()
                     .path(gpui_sidebar_command_icon_asset_path(Some(&tile.icon)))
