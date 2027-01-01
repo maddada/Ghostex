@@ -255,6 +255,7 @@ pub(crate) async fn chat_of(
         true,
         false,
         false,
+        false,
     ))
     .await;
     if !routed.response.status().is_success() {
@@ -655,14 +656,12 @@ fn grouped(
             continue;
         }
         pings.sort_by_key(ping_order);
-        // Suggestions by their rating, and inside each the newest first.
+        // The newest first; suggestions by their rating, and inside each the newest first.
         for rows in [&mut finished, &mut suggestions] {
-            // What waits for a yes to merge first (gx-chat-core extras/row_asks.rs).
             rows.sort_by_key(|item| {
-                let asks = item["asksMerge"] == true;
                 let rating = suggestion_ratings::rank(item["priority"].as_str().unwrap_or(""));
                 let newest = std::cmp::Reverse(item["at"].as_i64().unwrap_or(0));
-                (!asks, rating, newest)
+                (rating, newest)
             });
         }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
@@ -687,20 +686,12 @@ fn grouped(
     json!({ "projects": listed, "count": count, "mutedSpaces": super::muted_spaces(), "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS })
 }
 
-/// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what
-/// gxserver itself is asked for; then what waits now (an approval names no time), then the newest.
-fn ping_order(item: &Value) -> (u8, i64, String) {
-    let at = item["at"].as_i64();
-    let (rank, at) = if item["kind"] == "secret" {
-        (0, at.unwrap_or(0))
-    } else if item["approvalRequest"].is_object() {
-        (1, at.unwrap_or(0))
-    } else {
-        (2, at.map_or(i64::MIN, |at| -at))
-    };
-    // The chats come by what was last active, and a request in one has no time of its own: its row
-    // and its Allow must not move when another chat does something.
-    (rank, at, text(item, "sessionId").to_string())
+/// The clients' own order (gx-core `ping_order`), then the chat: the chats come by what
+/// was last active, and a request in one has no time of its own. Its row and its Allow must not move
+/// when another chat does something.
+fn ping_order(item: &Value) -> ((u8, std::cmp::Reverse<i64>), String) {
+    let place = ghostex_gx_core::ping_order(item);
+    (place, text(item, "sessionId").to_string())
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

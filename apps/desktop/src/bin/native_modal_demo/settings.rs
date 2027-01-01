@@ -214,6 +214,7 @@ fn deliver_in_turn(slot: &Slot, payload: Value, cx: &mut App) {
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
+    super::connect_app_demo::offer_to_settings(&state, cx);
     let settings = Rc::new(RefCell::new(story_settings(&state)));
     // With a test gxserver, the page starts on that server's settings so its theme changes line up.
     if let Some(server) = settings_themes::server_settings() {

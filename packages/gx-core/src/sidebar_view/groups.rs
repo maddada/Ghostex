@@ -21,6 +21,7 @@ use super::view::{
     FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, NeedsYou,
     ProjectContextView, RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
 };
+use super::worker_order::WorkerOrder;
 
 /// Where a group's rows come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +176,8 @@ pub(crate) struct GroupBuild {
     pub(crate) tag_filtered_out: bool,
     /// The next moment a row moves section or place on its own.
     pub(crate) deadline_ms: Option<u64>,
+    /// The order its unfolded coordinators' workers are drawn in; none while the group is folded.
+    pub(crate) worker_order: WorkerOrder,
 }
 
 impl GroupBuild {
@@ -276,6 +279,7 @@ pub(crate) fn build_group(
         mut lead,
         layout,
         tag_filtered_out,
+        worker_order,
         ..
     } = lay_out_group_rows(
         &store_rows,
@@ -398,6 +402,11 @@ pub(crate) fn build_group(
             .iter()
             .filter_map(|row| row_deadline_ms(row, now_ms))
             .min(),
+        worker_order: if collapsed {
+            WorkerOrder::default()
+        } else {
+            worker_order
+        },
         core: Arc::new(core),
         store_rows,
         tag_filtered_out,
@@ -452,6 +461,7 @@ pub(crate) struct GroupLayout {
     pub(crate) lead: Option<SessionView>,
     /// The tag filter is on and left the group empty.
     pub(crate) tag_filtered_out: bool,
+    pub(crate) worker_order: WorkerOrder,
 }
 
 /// A group's rows (in the group's own order) as the list draws them: sorted into display order, tag
@@ -514,7 +524,15 @@ pub(crate) fn lay_out_group_rows(
         .filter(|id| lane_lead != Some(id.as_str()))
         .filter(|id| !ui.collapse.expanded_coordinators.contains(id))
         .collect();
-    let (mut sessions, mut section_by_session) = nest_threads(
+    // A lane's coordinator folded by the heading over its threads, which stands only while the lane
+    // has chats of its own.
+    let resting = lane_lead.filter(|lead| {
+        !ui.collapse.expanded_coordinators.contains(*lead)
+            && sessions.iter().any(|session| {
+                session.row.coordinator_parent.is_none() && session.row.sidebar_session_id != **lead
+            })
+    });
+    let (mut sessions, mut section_by_session, worker_order) = nest_threads(
         sessions,
         settings.enable_session_parking,
         settings.group_working_sessions,
@@ -522,6 +540,8 @@ pub(crate) fn lay_out_group_rows(
         &folded_coordinators,
         &ui.collapse.expanded_coordinator_older_threads,
         &ui.opened_last,
+        &ui.worker_order,
+        resting,
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
@@ -564,6 +584,7 @@ pub(crate) fn lay_out_group_rows(
         section_by_session,
         layout,
         tag_filtered_out,
+        worker_order,
     }
 }
 

@@ -67,7 +67,11 @@ impl UsageWindowRoot {
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                .child(label(resets_left(count), 12.0, p.dim))
+                .child(label(
+                    scoped(limits.resets_for.as_deref(), resets_left(count)),
+                    12.0,
+                    p.dim,
+                ))
                 .child(div().flex_1())
                 .when(!resets.is_empty(), |this| {
                     let key = key.clone();
@@ -341,9 +345,10 @@ pub(super) fn resets_left(count: u64) -> String {
 /// "Tue, Dec 8, 9:00 PM" in this computer's time zone.
 fn local_date(at: &str) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(at).ok().map(|date| {
-        date.with_timezone(&chrono::Local)
-            .format("%a, %b %-d, %-I:%M %p")
-            .to_string()
+        crate::app::helpers::clock::moment(
+            &date.with_timezone(&chrono::Local),
+            "%a, %b %-d, {time}",
+        )
     })
 }
 
@@ -367,7 +372,8 @@ fn small_button(
         .child(words)
 }
 
-/// "Expires in 2d 4h · Fable" for a reset that only covers Fable; an all-usage reset shows no
+/// "Expires in 2d 4h · Fable" for a reset that only covers Fable, "2 limit resets left · Fable" when
+/// all of them do; an all-usage reset shows no
 /// label (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
 fn scoped(scope: Option<&str>, words: String) -> String {
     match scope {

@@ -1309,7 +1309,9 @@ impl RemoteTab {
                 self.scroll_to("remoteAdvanced", cx);
             }
             "remote-add-machine" => self.open_machine_dialog(None, window, cx),
-            state if state.starts_with("remote-apps") => self.preview_outside_apps(state, cx),
+            state if state.starts_with("remote-apps") => {
+                self.preview_outside_apps(state, window, cx)
+            }
             "remote-edit-machine-advanced" => {
                 machines::preview_open_dialog_advanced(self);
             }

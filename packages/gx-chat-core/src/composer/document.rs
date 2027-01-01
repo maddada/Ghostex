@@ -265,6 +265,12 @@ pub fn queue(state: &ChatState) -> Queue {
         })
         .map(|mut row| {
             row.can_pause = capabilities.can_retry && !row.paused.is_absent() && !row.busy;
+            if let (true, Tri::Value(reason)) = (state.core.screenshot_mode, &mut row.wait_reason) {
+                if let Some(words) = crate::questions::removed_account::unnamed_wait_reason(reason)
+                {
+                    *reason = words.to_string();
+                }
+            }
             row
         })
         .collect();

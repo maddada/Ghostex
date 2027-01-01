@@ -376,6 +376,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
                     effects.push(Effect::Open(OpenTarget::Url {
                         url,
                         external: param(action, "external").and_then(Value::as_bool) == Some(true),
+                        step: None,
                     }));
                     effects
                 }

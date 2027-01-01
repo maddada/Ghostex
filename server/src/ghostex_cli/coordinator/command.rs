@@ -104,6 +104,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "suggest" => suggest(&parsed),
         "thread" => status_parts::thread_brief(&parsed, parsed.rest.first().map(String::as_str)),
         "next-tag" => next_tag(&parsed),
+        "progress" => super::progress_page::run(&parsed),
         "start-thread" => threads::start_thread(rest, &parsed),
         "link" => threads::link(&parsed),
         "unlink" => threads::unlink(&parsed),

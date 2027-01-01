@@ -329,7 +329,7 @@ fn comes_back_as_it_is(repository: &DomainRepository<'_>, session: &Value) -> bo
 
 /// What the presentation row says about compacting a chat: idle, nothing pending, and a
 /// conversation to compact. `chat_qualifies` adds what the row cannot say.
-fn row_allows_compaction(row: &Value) -> bool {
+pub(super) fn row_allows_compaction(row: &Value) -> bool {
     let text = |key: &str| row.get(key).and_then(Value::as_str);
     let non_empty = |key: &str| text(key).is_some_and(|value| !value.trim().is_empty());
     let flag = |key: &str| row.get(key).and_then(Value::as_bool) == Some(true);
@@ -351,9 +351,7 @@ fn row_allows_compaction(row: &Value) -> bool {
     }
     if flag("awaitingApproval")
         || ghostex_gx_protocol::session_has_question(
-            row.get("pendingQuestionCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+            crate::presentation::non_todo_pending_question_count(row),
             flag("awaitingAnswer"),
         )
     {
@@ -441,7 +439,8 @@ fn chat_qualifies(
     }) {
         return None;
     }
-    // Any coordinator or active lead whose agent supports `/compact` is compacted by its own pass
+    // Coordinators, active leads and sessions with a standing role share a pass when their agent
+    // supports `/compact`.
     // (coordinator_compaction.rs) so incoming reports are held cleanly and Antigravity/Claude
     // coordinators never run two overlapping idle-compaction loops (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
     if crate::carry_on_compaction::compact_command(session).is_some()
@@ -450,7 +449,9 @@ fn chat_qualifies(
             .flatten()
             .is_some()
             || crate::agents::lead_links::is_lead(db, project_id, session_id)
-            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id))
+            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id)
+            || crate::agents::standing_role::read_standing_role(db, project_id, session_id)
+                .is_some())
     {
         return None;
     }

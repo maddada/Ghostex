@@ -390,6 +390,21 @@ impl Scene {
         self.lanes.current()?.focused()
     }
 
+    /// The spring that takes the user to where they go: the lanes' between two of them, else the
+    /// strip's. With neither on its way it is one at rest, as the islands move.
+    pub fn travel(&self) -> Spring {
+        if !self.swipe.on_lanes() && !self.lane_pos.settled() {
+            return self.lane_pos;
+        }
+        let lane = self.lanes.current().map(|lane| lane.id);
+        let strip = lane.filter(|id| !self.swipe.strip_of(*id));
+        strip
+            .and_then(|id| self.strips.get(&id))
+            .map(|strip| strip.cam)
+            .filter(|cam| !cam.settled())
+            .unwrap_or_else(|| Spring::new(0.0, GEOM))
+    }
+
     /// Fingers are zooming right now.
     pub fn pinching(&self) -> bool {
         self.pinching

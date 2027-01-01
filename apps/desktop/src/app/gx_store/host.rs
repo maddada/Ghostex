@@ -236,6 +236,8 @@ pub(crate) struct GxStoreHost {
     pub(super) flow_sign_ins: super::flow_sign_ins::FlowSignInsHost,
     /// The Unified sidebar's per-machine lists, alive only while it is selected (unified_sidebar.rs).
     pub(crate) unified_sidebar: super::unified_sidebar::UnifiedSidebarHost,
+    /// The minute tick over the unfolded coordinators runs (worker_resort.rs).
+    pub(super) worker_resort_runs: bool,
     /// The drafts each sidebar last drew, to open Drafts for a new one (draft_arrivals.rs).
     pub(crate) draft_arrivals: super::draft_arrivals::DraftArrivalsHost,
     /// The collection a project move just created, which the renderer opens its Rename on. Held

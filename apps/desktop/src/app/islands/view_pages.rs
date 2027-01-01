@@ -5,6 +5,7 @@
 //! CDXC:Islands 2026-12-25 WHY:
 //! Everything about these pages (their addresses, the VS Code server, an extension's bridge, broadcast covers, the cards while they start) is written for the one view Classic has on screen, of the one project it shows. Flow has several at once, of several projects, and a second copy of that code would drift from the first. So the app works for one pane at a time: `in_view_scope` puts the pane's project, view and pages where Classic's are, runs the same code, and puts Classic's back. Nothing outside sees the difference, because it never leaves the call.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 
 use ghostex_gx_core::{ProjectKey, project_context_payload};
@@ -93,6 +94,8 @@ pub(crate) struct ViewPages {
     start: Vec<ViewScope>,
     /// The pane the app works for right now.
     inside: Option<Inside>,
+    /// The view being drawn has its page in it, and whether that is ready to be seen.
+    drawn_page: Cell<Option<bool>>,
     pub(super) code_runtimes: Vec<SourceCodeServerRuntimeOwner>,
     /// One of `code_runtimes` is in Classic's place while an answer for it is dealt with.
     pub(super) runtime_aside: bool,
@@ -108,6 +111,17 @@ pub(crate) struct ViewPages {
 }
 
 impl GhostexGpuiApp {
+    /// A view draws its page, or its skeleton: over the page until that is `ready`, or in its place.
+    pub(crate) fn note_view_page_drawn(&self, ready: bool) {
+        self.islands.view_pages.drawn_page.set(Some(ready));
+    }
+
+    /// What was noted since it was last asked: nothing for a view with a cover or a setup screen in
+    /// the place of its page.
+    pub(super) fn take_view_page_drawn(&self) -> Option<bool> {
+        self.islands.view_pages.drawn_page.take()
+    }
+
     /// The view of the pane the app works for right now, if it does.
     pub(crate) fn view_scope(&self) -> Option<&ViewScope> {
         let inside = self.islands.view_pages.inside.as_ref()?;

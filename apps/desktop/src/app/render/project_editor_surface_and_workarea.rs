@@ -117,6 +117,7 @@ impl GhostexGpuiApp {
             .project_workarea_runtime_cef_surfaces
             .get(&slot_key)
             .is_none_or(|owned| owned.page_ready() && !owned.server_just_gone(cx));
+        self.note_view_page_drawn(page_ready);
         /*
         CDXC:Theming 2026-09-23 DECISION:
         User: "please stop making any of the views have this 6px margin from all sides when we're in glass mode we don't need it". Under window glass these pages, which cannot be see-through, fill the view panel edge to edge like the opaque window. Supersedes the same day's inset solid card.

@@ -18,7 +18,8 @@ thread_local! {
     static SETTLE_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-fn scroll_in_flight() -> bool {
+/// The list was scrolled by the wheel or by fingers a moment ago.
+pub(super) fn scroll_in_flight() -> bool {
     LAST_WHEEL
         .get()
         .is_some_and(|at| at.elapsed() < SCROLL_SETTLE)

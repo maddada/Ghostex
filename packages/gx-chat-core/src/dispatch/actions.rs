@@ -80,6 +80,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InlineAnswerText
         | ActionKind::PreviousQuestion
         | ActionKind::JumpToQuestion
+        | ActionKind::StepPage
         | ActionKind::QuestionForLater
         | ActionKind::ImportPageAnswers
         | ActionKind::ExportPage
@@ -163,6 +164,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::TakeBackQueued
         | ActionKind::Unsend
         | ActionKind::SendWaitingNow
+        | ActionKind::QueueWaiting
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle

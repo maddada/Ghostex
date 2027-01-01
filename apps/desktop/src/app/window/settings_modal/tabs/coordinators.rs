@@ -17,7 +17,7 @@ use super::super::fields::notice::{is_service_unreachable, service_unreachable_s
 use super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SettingsPage, keep_answer, last_answer, reset_key,
     say_unread, segmented_field, select_field, setting_row, settings_button, settings_section,
-    static_note, switch_control, toggle_field, unread_line,
+    static_note, switch_control, toggle_field, toggle_field_with, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -80,6 +80,8 @@ pub(crate) struct CoordinatorsTab {
     copy: copy_from::CopyState,
     /// The Thread models rows' pickers (coordinators/work_picker.rs).
     work_pickers: work_picker::WorkPickers,
+    /// The row whose picker for one more model opens with the next drawing.
+    add_model: Option<usize>,
     /// The last `/api/readCoordinatorSettings` answer.
     view: Option<Value>,
     /// `view` is this visit's own answer, not what an earlier one read.
@@ -172,6 +174,13 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// Whether some kind of work has a list of models.
+fn names_several(setup: &Value) -> bool {
+    KINDS
+        .iter()
+        .any(|(key, ..)| work_picker::models_of(setup, key).len() > 1)
+}
+
 /// "Claude" for "Claude CLI".
 fn agent_name(name: &str) -> &str {
     name.strip_suffix(" CLI").unwrap_or(name)
@@ -210,6 +219,7 @@ impl CoordinatorsTab {
             customize: Default::default(),
             copy: Default::default(),
             work_pickers,
+            add_model: None,
             view: last_answer(PAGE, None, "setup"),
             own_answer: false,
             machine: None,
@@ -392,7 +402,7 @@ impl CoordinatorsTab {
         self.error = None;
         self.unread = None;
         self.reset_copy();
-        for picker in self.work_pickers.clone() {
+        for picker in self.work_pickers.clone().into_iter().flatten() {
             picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
         }
         self.reload(cx);
@@ -490,14 +500,18 @@ impl CoordinatorsTab {
             if !search.row_visible("models", &format!("coordinatorWork-{kind}")) {
                 continue;
             }
-            let pick = view["setup"]["work"][key].clone();
+            let models = work_picker::models_of(&view["setup"], key);
             let spec = RowSpec::new(title).coming(coming);
-            rows.push(self.work_pick_row(p, index, kind, spec, &pick, cx));
+            rows.push(self.work_pick_row(p, index, spec, &models, cx));
         }
         settings_section(
             p,
             "Thread models",
-            Some("What a coordinator starts a thread on for each kind of work. A coordinator uses another only when you ask it to.".into()),
+            Some(if names_several(&view["setup"]) {
+                "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.".into()
+            } else {
+                "What a coordinator starts a thread on for each kind of work. A coordinator uses another only when you ask it to.".into()
+            }),
             None,
             rows,
         )
@@ -524,6 +538,21 @@ impl CoordinatorsTab {
         let remote = self.machine.is_some();
         let row_id = |local: &'static str, other: &'static str| if remote { other } else { local };
         let mut rows = Vec::new();
+        let setup = &view["setup"];
+        // Only a list of models has a next one.
+        if names_several(setup) && visible("coordinatorCarryOn") {
+            rows.push(toggle_field_with(
+                p,
+                row_id("coordinatorCarryOn", "coordinatorCarryOn-remote"),
+                RowSpec::new("Go on with the next model").description(
+                    "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.",
+                ),
+                setup["carryOn"] != false,
+                None,
+                |page: &mut Self, on, _window, cx| page.set(json!({ "carryOn": on }), cx),
+                cx,
+            ));
+        }
         if visible("coordinatorLowUsage") {
             rows.push(segmented_field(
             p,
@@ -997,6 +1026,7 @@ impl Render for CoordinatorsTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
+        self.open_added_picker(window, cx);
         let playbook = shown("playbook");
         if shown("models") {
             blocks.extend(self.thread_models_section(&p, cx));

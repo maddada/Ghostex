@@ -98,10 +98,12 @@ pub(crate) mod stays_here;
 mod step_lines;
 mod stop_guard;
 mod stopped_by_restart;
+mod stuck_told;
 mod subagent_output;
 mod suggestion_sections;
 pub mod task_wait;
 mod thread_messages;
+mod thread_models;
 mod thread_reads;
 mod thread_rules;
 mod thread_shelves;
@@ -109,6 +111,7 @@ mod title;
 mod turn_work;
 mod turns;
 mod unread_answer;
+mod unseen_news;
 pub(crate) mod user_first;
 mod user_handoff;
 mod user_lists;
@@ -205,6 +208,7 @@ pub use relay::*;
 pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
+pub(crate) use remote_stall::{forget_unwatched_remote_stuck, note_remote_stuck};
 #[cfg(test)]
 pub(crate) use remote_threads::cached_remote_threads_presentation_by_coordinator;
 pub use remote_threads::*;
@@ -237,6 +241,7 @@ pub use session_work::{
 };
 pub use settings::*;
 pub use setup::*;
+pub(crate) use setup_lineup::MODELS_MAX;
 pub use setup_options::*;
 pub(crate) use skill_to_thread::*;
 pub use sleep_threads::*;
@@ -245,11 +250,17 @@ pub use stale_report::*;
 pub use stall::*;
 pub use standing_rules::*;
 pub use state::*;
-pub(crate) use step_lines::{note_answer as note_answer_line, write_due_lines};
+pub(crate) use step_lines::{
+    forget as forget_line, note_answer as note_answer_line, note_next_model, updates_on,
+    write_due_lines, Sender as NewsSender,
+};
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;
+pub(crate) use stuck_told::*;
 pub(crate) use suggestion_sections::suggestion_bullets;
 pub use thread_messages::*;
+pub use thread_models::THREAD_MODELS_KEY;
+pub(crate) use thread_models::{after_move, thread_models, ListModel};
 pub(crate) use thread_reads::*;
 pub use thread_rules::*;
 pub use thread_shelves::*;
@@ -261,6 +272,7 @@ pub(crate) use unread_answer::{
     follow_unread_answer, keep_answer_unread, note_send, report_turn_keeps_unread,
     seen_with_turn_end,
 };
+pub(crate) use unseen_news::{seen as news_seen, unseen_news_at};
 pub use user_lists::*;
 pub use v2_numbers_page::*;
 #[cfg(test)]

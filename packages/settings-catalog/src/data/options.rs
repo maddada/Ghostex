@@ -46,6 +46,10 @@ pub const LANGUAGE_OPTIONS: &[Opt] = &[
     opt("Türkçe", "tr"),
 ];
 
+/// The Time format row's choices, each as it writes the same time (CDXC:TimeFormat 2026-12-31 in
+/// packages/i18n/src/clock.rs, whose values these are).
+pub const TIME_FORMAT_OPTIONS: &[Opt] = &[opt("1:30 PM", "12h"), opt("13:30", "24h")];
+
 pub const COMMANDS_PANEL_SIDE_OPTIONS: &[Opt] = &[opt("Bottom", "bottom"), opt("Right", "right")];
 
 pub const DEFAULT_EDITOR_COMMAND_OPTIONS: &[Opt] = &[

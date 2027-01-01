@@ -153,7 +153,7 @@ fn day_label(date: &str, today: NaiveDate) -> String {
     }
 }
 
-/// `HH:MM` of a run time.
-pub(crate) fn run_clock(run_at: &str) -> &str {
-    run_at.get(11..16).unwrap_or(run_at)
+/// The time of day of a run time.
+pub(crate) fn run_clock(run_at: &str) -> String {
+    crate::app::helpers::clock::shown(run_at.get(11..16).unwrap_or(run_at))
 }

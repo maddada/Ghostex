@@ -116,7 +116,7 @@ function people(raw,list,host){
     if(back){var b=el("button","gx-from-back","Undo");b.type="button";b.addEventListener("click",back);node.append(b);}
     document.body.append(node);toast={node:node,timer:setTimeout(drop,9000)};
   }
-  function when(p){try{var d=new Date(p.answeredAt);if(isNaN(d))return"";return d.toDateString()===new Date().toDateString()?d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):d.toLocaleDateString([],{month:"short",day:"numeric"});}catch(e){return"";}}
+  function when(p){try{var d=new Date(p.answeredAt);if(isNaN(d))return"";return d.toDateString()===new Date().toDateString()?__gxClock(d):d.toLocaleDateString([],{month:"short",day:"numeric"});}catch(e){return"";}}
   /* The one floating piece: a person's answer beside their letter, the two choices behind a name at the top, or, for a finger, either of them at the bottom of the page. */
   function hide(){
     if(!card||!cardFor)return;

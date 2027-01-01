@@ -1,6 +1,6 @@
-//! What a coordinator's threads sent to the Inbox, as rows of the coordinator's chat: one line
-//! "From <thread>" with the time, and under it a row that says which Inbox section it went to,
-//! its title and, once it is answered, a check mark that says what happened.
+//! What a coordinator's threads sent to the Inbox, as rows of the coordinator's chat once the user
+//! dealt with it: a bubble beside the thread's agent icon with its title and a check mark that says
+//! what happened.
 //!
 //! gxserver keeps them with the chat (`inboxDeliveries`); a thread's Live page has its own card from
 //! the resource index (`published_pages.rs`), under the same line ([`DELIVERED`]).
@@ -25,6 +25,9 @@
 //! - "answered can just be a check mark in a cricle filled hover to say what happened", in the green
 //!   of the Answered pill, and "remove the empty circle on the riht for ones that aren't done".
 //! Finished work asks nothing, so it has no check mark.
+//!
+//! CDXC:Coordinators 2027-01-01 DECISION:
+//! User, of the same thing standing in the chat and in the Inbox, picked "One place at a time" (Q4070): what they should look at or answer stands only in the Inbox while it waits, and its row comes into the chat once they dealt with it. Supersedes "Each delivery is a card of its own" of 2026-12-30 for what still waits. Then, of the chat's rows in many looks, "i want it to look different maybe put it in bubbles and also the name of the chat should only show on hover of the agent icon", and picked "Bubbles with pictures" (Q4118): every row a thread caused is a bubble with a small tail beside its agent's icon, a Live page with a small picture of itself, the check mark on the bubble's corner. Supersedes "copy same thing exactly" (the "From <thread>" line) and "no box around the icon and title" above. The coordinator's own work between two replies is one small line however many bubbles stand in it (`QuietStretch::kept`), and says no counts.
 //! SEE-ALSO: server/src/inbox_deliveries.rs (what is kept), apps/desktop/src/app/native_chat/inbox_delivery_card.rs
 //! and apps/mobile/app/src/chat/native/transcript/InboxDelivery.tsx (the card).
 
@@ -98,8 +101,17 @@ impl InboxDeliveriesKey {
 
     /// When the last of them stands, for a transcript that only grew at its end.
     pub fn last_at(&self) -> Option<i64> {
-        self.deliveries.iter().map(stands_at).max()
+        self.deliveries
+            .iter()
+            .filter(|it| is_over(it))
+            .map(stands_at)
+            .max()
     }
+}
+
+/// Whether the user dealt with it, or it went away by itself. Until then only the Inbox has it.
+fn is_over(delivery: &InboxDelivery) -> bool {
+    !delivery.outcome.is_empty()
 }
 
 /// Where a delivery stands: what the user answered, where they answered it, like an answered Live
@@ -140,6 +152,7 @@ pub fn with_inbox_delivery_rows(
     let mut placed: Vec<(i64, &InboxDelivery)> = key
         .deliveries
         .iter()
+        .filter(|it| is_over(it))
         .map(|it| (stands_at(it), it))
         .filter(|(at, it)| {
             *at >= first_at
@@ -216,6 +229,14 @@ fn details(message: &ChatMessage) -> Option<&Value> {
 /// Whether `message` is a delivery's row.
 pub fn is_inbox_delivery_row(message: &ChatMessage) -> bool {
     details(message).is_some()
+}
+
+/// Whether the projected row `id` was placed into the chat by Ghostex: a delivery, a thread's Live
+/// page or a line of news (`step_lines::is_placed_row`).
+pub(crate) fn is_placed_row_id(id: &str) -> bool {
+    id.starts_with(ID_PREFIX)
+        || id.starts_with(crate::transcript::published_pages::PUBLISHED_PAGE_ID_PREFIX)
+        || crate::transcript::step_lines::is_step_line_id(id)
 }
 
 /// Whether `message` is a row placed among the agent's own by its time: a thread's delivery or its
@@ -325,13 +346,15 @@ pub fn with_settled_time(mut card: Value, message: &ChatMessage, context: &ChatC
     card
 }
 
-/// The row's "From <thread>" line, for a delivery and for a thread's Live page. The thread is named
+/// The row's "From <thread>" line, for a delivery, a thread's Live page and its news. The thread is named
 /// once the host's list is read ([`name_sender`]).
 pub fn delivered(message: &ChatMessage, context: &ChatContext) -> Value {
     let (title, reference) = if let Some(details) = details(message) {
         let field = |key: &str| details[key].as_str().unwrap_or_default().to_string();
         (field("thread"), field("threadRef"))
-    } else if let Some(sender) = crate::transcript::published_pages::page_sender(message) {
+    } else if let Some(sender) = crate::transcript::published_pages::page_sender(message)
+        .or_else(|| crate::transcript::step_lines::news_sender(message))
+    {
         sender
     } else {
         return Value::Null;

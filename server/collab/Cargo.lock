@@ -469,6 +469,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "ghostex-gx-protocol",
+ "ghostex-i18n",
  "hex",
  "rand",
  "serde",
@@ -487,6 +488,13 @@ name = "ghostex-gx-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ghostex-i18n"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

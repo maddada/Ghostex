@@ -178,7 +178,14 @@ mod tests {
             asked("skipped", ASKED_AT + 2),
             asked("answered", ASKED_AT + 3),
             answer,
-            dividers::switched("Codex", "Antigravity", "antigravity", false, ASKED_AT + 90),
+            dividers::switched(
+                "Codex",
+                "Antigravity",
+                "antigravity",
+                false,
+                None,
+                ASKED_AT + 90,
+            ),
         ];
         // The change is on the same page, or two rows further on.
         for (name, back) in [("same", 0), ("later", 2)] {

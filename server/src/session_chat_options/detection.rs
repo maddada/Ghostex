@@ -1083,7 +1083,12 @@ pub fn detect_session_chat_terminal_state(
                 .map(str::to_string)
                 // A Claude started while Suggested prompts was on still sends guesses: none show
                 // once it is off (claude_prompt_suggestions.rs).
-                .filter(|_| crate::agents::claude_prompt_suggestions::enabled()),
+                .filter(|_| {
+                    crate::agents::claude_prompt_suggestions::enabled()
+                        && !session_row.as_ref().is_some_and(|session| {
+                            crate::coordinators::is_worker_session(repository.db, session)
+                        })
+                }),
             ..SessionChatDetectedSelection::default()
         };
         let options = Some(SessionChatDetectedOptions::new(selection));

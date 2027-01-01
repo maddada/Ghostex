@@ -1,5 +1,6 @@
 //! A chat message sent to a session whose agent is asleep or still starting.
 
+use ghostex_paths::missing_folder::{diagnose_missing_folder, MissingFolderCause};
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
@@ -175,9 +176,7 @@ fn wake_refusal(outcome: WakeOutcome) -> DomainStateError {
     match outcome {
         WakeOutcome::Blocked(reason) => DomainStateError {
             code: "dependencyUnavailable",
-            message: format!(
-                "The session is asleep and cannot be woken ({reason}), so nothing was sent."
-            ),
+            message: format!("{WAKE_REFUSED_PREFIX}{reason}), so nothing was sent."),
         },
         WakeOutcome::Woke => starting("The session was asleep and is starting now."),
         WakeOutcome::AlreadyWaking | WakeOutcome::Failed(_) => {
@@ -190,6 +189,8 @@ fn wake_refusal(outcome: WakeOutcome) -> DomainStateError {
 pub(crate) const WAKE_RETRIES_EXHAUSTED_PREFIX: &str = "The session could not be started after ";
 /// Prefix stamped on held rows when a wake was blocked (e.g. missing folder).
 pub(crate) const WAKE_BLOCKED_PREFIX: &str = "The session cannot be woken: ";
+/// Prefix of the error a send gets when the wake it began was blocked.
+pub(crate) const WAKE_REFUSED_PREFIX: &str = "The session is asleep and cannot be woken (";
 /// Prefix stamped on held rows retired after waiting over [`STARTUP_SEND_WAKE_MAX_AGE_HOURS`].
 pub(crate) const WAKE_STALE_RETIRE_PREFIX: &str = "It waited more than ";
 
@@ -456,13 +457,31 @@ async fn wake(
                     .to_string(),
             )
         }
-        Some(blocked) => WakeOutcome::Blocked(match blocked.get("cwd").and_then(Value::as_str) {
-            Some(cwd) => format!("its folder {cwd} no longer exists"),
-            None => "its folder no longer exists".to_string(),
-        }),
+        Some(blocked) => WakeOutcome::Blocked(folder_away_reason(
+            blocked.get("cwd").and_then(Value::as_str),
+        )),
         None => WakeOutcome::Woke,
     }
 }
+
+/// Why a chat whose folder is not there can't wake. The card reads the folder out of it
+/// (`folder_away` in packages/gx-chat-core/src/composer/delivery_words.rs), and
+/// [`FOLDER_AWAY_ERRORS`] finds the messages that failed for it.
+fn folder_away_reason(cwd: Option<&str>) -> String {
+    let Some(cwd) = cwd else {
+        return "its folder can't be reached".to_string();
+    };
+    let drive = diagnose_missing_folder(cwd)
+        .is_some_and(|diagnosis| diagnosis.cause == MissingFolderCause::Drive);
+    if drive {
+        format!("its folder {cwd} can't be reached because its drive isn't connected")
+    } else {
+        format!("its folder {cwd} can't be reached")
+    }
+}
+
+/// The errors (SQL `LIKE`) of failed messages whose chat could not wake for [`folder_away_reason`].
+pub(crate) const FOLDER_AWAY_ERRORS: &str = "%be woken%its folder %can't be reached%";
 
 fn record_wake(
     state: &AppState,

@@ -1,9 +1,10 @@
-//! The status bar above the chat box names the running call only where the transcript leaves its
+//! The chat's status line names the running call only where the transcript leaves its
 //! words out (`extras/working_card.rs`): it follows the folds the reader opened or closed under
 //! every Agent work look, and keeps naming the call when a background task ends mid-call.
 
+use ghostex_gx_chat_core::extras::working_card::working_card;
 use ghostex_gx_chat_core::transcript::chat_look::ChatLookSettings;
-use ghostex_gx_chat_core::{ChatContext, ChatState};
+use ghostex_gx_chat_core::{ChatContext, ChatState, WorkingStrip};
 use ghostex_gx_protocol::{ChatMessage, TurnLifecycle, TurnLifecycleState};
 use serde_json::{json, Value};
 
@@ -218,4 +219,37 @@ fn a_background_task_ending_mid_call_keeps_the_running_call_named() {
             "{agent_work}"
         );
     }
+}
+
+#[test]
+fn a_live_thought_the_chat_already_has_is_not_said_twice() {
+    let thought = "I need both price lists side by side.";
+    let strip = |label: &str| WorkingStrip {
+        label: Some("Thinking\u{2026}".into()),
+        presentation: Some(json!({"kind": "cursor-thinking", "label": label})),
+        ..Default::default()
+    };
+    let mut state = chat("default", running_turn());
+    let said = |state: &ChatState, label: &str| {
+        let card = working_card(state, &strip(label), &[]);
+        (card.label, card.label_kind)
+    };
+    let word = Some("word".to_string());
+    assert_eq!(said(&state, thought), (Some(thought.into()), word));
+    let mut rows = running_turn();
+    let at = rows
+        .last()
+        .and_then(|row| row.timestamp)
+        .unwrap_or_default()
+        + 1_000;
+    rows.push(row(
+        "thought",
+        "reasoning",
+        at,
+        json!([{"type": "text", "text": thought}]),
+    ));
+    set_rows(&mut state, rows);
+    let (label, kind) = said(&state, "I need both price lists");
+    assert_ne!(label.as_deref(), Some("I need both price lists"));
+    assert_ne!(kind.as_deref(), Some("activity"));
 }

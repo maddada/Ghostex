@@ -934,7 +934,19 @@ struct CursorMirrorState {
     results: HashMap<String, Option<CursorToolResult>>,
 }
 
-static MIRROR_STATES: Mutex<Option<HashMap<String, CursorMirrorState>>> = Mutex::new(None);
+static MIRROR_STATES: Mutex<Option<HashMap<String, std::sync::Arc<Mutex<CursorMirrorState>>>>> =
+    Mutex::new(None);
+
+fn session_mirror_state(session_id: &str) -> Option<std::sync::Arc<Mutex<CursorMirrorState>>> {
+    let mut guard = MIRROR_STATES.lock().ok()?;
+    let states = guard.get_or_insert_with(HashMap::new);
+    Some(
+        states
+            .entry(session_id.to_string())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(CursorMirrorState::default())))
+            .clone(),
+    )
+}
 
 fn content_hash(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1001,9 +1013,8 @@ fn sync_cursor_transcript_mirror(session_id: &str, raw_hint: Option<&Path>) -> O
     let native_path = crate::acp::cursor_history::cursor_native_transcript_path(session_id)
         .filter(|path| path.is_file());
 
-    let mut states_guard = MIRROR_STATES.lock().ok()?;
-    let states = states_guard.get_or_insert_with(HashMap::new);
-    let state = states.entry(session_id.to_string()).or_default();
+    let state_lock = session_mirror_state(session_id)?;
+    let mut state = state_lock.lock().ok()?;
     let native_dir = crate::acp::cursor_history::cursor_native_transcript_dir();
     let mirror_dir = cursor_mirror_dir();
     // Never treat our own native transcript or mirror file as the raw Cursor CLI transcript.
@@ -1113,7 +1124,7 @@ fn sync_cursor_transcript_mirror(session_id: &str, raw_hint: Option<&Path>) -> O
     } else {
         merge_cursor_transcript(&raw, &turns, &results)
     };
-    write_mirror(&mirror_path, &output, state, mirror_exists)?;
+    write_mirror(&mirror_path, &output, &state, mirror_exists)?;
     state.raw_len = raw_len;
     state.raw_modified = raw_modified;
     state.native_len = native_len;

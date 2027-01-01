@@ -134,7 +134,32 @@ pub(super) fn alternative_in_pool(
     if provider != Provider::Claude || !is_fable(model) {
         return None;
     }
-    let (value, label, effort) = strongest_opus(effort)?;
+    account_for(
+        registry,
+        snapshot,
+        provider,
+        current,
+        strongest_opus(effort)?,
+        priority,
+        session,
+        allowed_ids,
+    )
+}
+
+/// The account a session can continue on with another model of its agent (`model` is its value,
+/// label and effort): the account it is on when that has room for it, else the first account with
+/// Auto-switch on that has.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn account_for(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    current: Option<&str>,
+    (value, label, effort): (String, String, String),
+    priority: Priority,
+    session: &Value,
+    allowed_ids: Option<&[String]>,
+) -> Option<Alternative> {
     let room = |id: &str| {
         snapshot.accounts.iter().any(|found| {
             endpoint::account_id(found) == id && super::recovery::trusted_room(found, &value)

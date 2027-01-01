@@ -65,7 +65,7 @@ const BOOSTS = 'packages/gx-chat-core/src/extras/boosts.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
 /** Drawn words that look like an identifier: the unit after a number box, and what an empty field shows. */
-const LOWER_CASE_WORDS = ['seconds', 'machine username'];
+const LOWER_CASE_WORDS = ['seconds', 'machine username', 'signed in'];
 /** Names written with a small letter, which a drawn sentence may begin with. */
 const SMALL_LETTER_NAME = /^(?:macOS [a-z]|gxserver [A-Za-z]|agentbox (?:on|reported) |xAI API key$)/;
 /** Each language's own name is never translated (the Language row lists them as they are). */

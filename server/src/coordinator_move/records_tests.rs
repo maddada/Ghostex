@@ -126,6 +126,10 @@ fn a_whole_one(db: &Connection, key: &Key) {
             json!({ "owed": true }),
         ),
         (
+            format!("coordinatorStuckTold/{}/{}", key.0, key.1),
+            json!({ "workers": [["", "P1", "G5"], ["S2", "P7", "G6"], ["S3", "P8", "G7"]] }),
+        ),
+        (
             "sessionWorkTopics".to_string(),
             json!({ format!("{}:{}", key.0, key.1): { "text": "Doors" }, "P1:G5": { "text": "x" } }),
         ),
@@ -229,12 +233,12 @@ fn a_line_that_waits_is_written_where_its_coordinator_went() {
 
     // On its way it stays as it was packed, or the old computer wouldn't let it go.
     let packed = Records::read(&old, &here).expect("read");
-    coordinators::write_due_lines(&old);
+    coordinators::write_due_lines(&old, |_| false);
     assert_eq!(Records::read(&old, &here).expect("read"), packed);
 
     coordinators::insert_coordinator(&new, &there.0, &there.1, "", "").expect("row");
     packed.write(&new, &there).expect("written");
-    coordinators::write_due_lines(&new);
+    coordinators::write_due_lines(&new, |_| false);
     assert!(
         has_it(&new, &there),
         "it waited for a chat that isn't there"
@@ -246,7 +250,7 @@ fn a_line_that_waits_is_written_where_its_coordinator_went() {
     assert!(!has_it(&old, &here));
     old.execute("UPDATE coordinator_moves SET state = 'takenBack'", [])
         .expect("taken back");
-    coordinators::write_due_lines(&old);
+    coordinators::write_due_lines(&old, |_| false);
     assert!(has_it(&old, &here));
 }
 
@@ -620,4 +624,30 @@ fn what_cannot_be_read_stops_the_move() {
     db.execute("UPDATE coordinators SET memoryJson = '[{'", [])
         .expect("broken");
     taken("its own notes");
+}
+
+/// A stuck worker the user was told of is the same one after the move: one that stayed here, one of
+/// the computer the coordinator went to, and one that followed it later.
+#[test]
+fn the_stuck_workers_the_user_was_told_of_are_the_same_after_the_move() {
+    let (old, new) = (database(), database());
+    a_whole_one(&old, &chat("G1"));
+    let told = |db: &Connection, key: &Key| {
+        let row = format!("coordinatorStuckTold/{}/{}", key.0, key.1);
+        coordinators::read_metadata(db, &row).expect("read")["workers"].clone()
+    };
+    let mut records = Records::read(&old, &chat("G1")).expect("read");
+    records.name_computers("S1", "S2");
+    let key = ("P9".to_string(), "G9".to_string());
+    records.write(&new, &key).expect("written");
+    assert_eq!(
+        told(&new, &key),
+        json!([["S1", "P1", "G5"], ["", "P7", "G6"], ["S3", "P8", "G7"]])
+    );
+    let from = ("S1".to_string(), "P1".to_string(), "G5".to_string());
+    name_worker(&new, &key, &from, &("P9".into(), "G12".into())).expect("followed");
+    assert_eq!(
+        told(&new, &key),
+        json!([["", "P9", "G12"], ["", "P7", "G6"], ["S3", "P8", "G7"]])
+    );
 }

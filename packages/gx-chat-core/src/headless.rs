@@ -215,6 +215,7 @@ pub fn offers(item: &Value, command: &Value) -> bool {
                 false => answer["command"] == *command,
             })
             || item["read"] == *command
+            || item["pause"]["command"] == *command
             || item["review"]["approve"]["command"] == *command
             || item["dismiss"]["command"] == *command
             || item["markAnswered"] == *command

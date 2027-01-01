@@ -199,6 +199,7 @@ pub fn open_page(state: &mut crate::state::ChatState, id: &str) -> Vec<crate::ef
             effects.push(Effect::Open(OpenTarget::Url {
                 url,
                 external: false,
+                step: None,
             }));
             effects
         }
