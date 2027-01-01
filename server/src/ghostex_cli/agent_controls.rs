@@ -124,7 +124,7 @@ fn when(ms: &Value) -> String {
     use chrono::{Local, TimeZone};
     ms.as_i64()
         .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format("%-d %b %H:%M").to_string())
+        .map(|time| crate::clock_text::moment(&time, "%-d %b {time}"))
         .unwrap_or_default()
 }
 

@@ -1739,6 +1739,7 @@ version = "0.1.0"
 dependencies = [
  "ghostex-gx-protocol",
  "ghostex-gx-visual",
+ "ghostex-i18n",
  "ghostex-settings-catalog",
  "markdown",
  "serde",
@@ -1772,6 +1773,7 @@ dependencies = [
 name = "ghostex-gx-visual"
 version = "0.1.0"
 dependencies = [
+ "ghostex-i18n",
  "serde",
  "serde_json",
 ]

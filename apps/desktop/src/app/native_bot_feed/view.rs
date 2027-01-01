@@ -1139,7 +1139,7 @@ impl NativeBotFeedView {
                             crate::app::screenshot_mode::masked_string(job.name.clone()).into(),
                         ))
                     })
-                    .child(meta(run_clock(&run.run_at).to_string().into()))
+                    .child(meta(run_clock(&run.run_at).into()))
                     .when(run.failed, |header| {
                         header.child(
                             div()

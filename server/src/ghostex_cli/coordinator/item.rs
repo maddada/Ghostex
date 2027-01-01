@@ -964,14 +964,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// An RFC 3339 time as this computer's local "2026-11-10 01:52".
+/// An RFC 3339 time as this computer's local "2026-11-10 1:52 AM".
 fn local_time(at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| at.to_string())
 }
 

@@ -928,7 +928,7 @@ fn short_countdown(remaining: chrono::Duration) -> String {
 fn local_clock(at: DateTime<Utc>) -> String {
     let local = at.with_timezone(&chrono::Local);
     let today = chrono::Local::now().date_naive();
-    let clock = local.format("%-I:%M %p");
+    let clock = crate::clock_text::moment(&local, "{time}");
     if local.date_naive() == today {
         format!("at {clock}")
     } else if Some(local.date_naive()) == today.succ_opt() {

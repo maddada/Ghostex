@@ -329,13 +329,11 @@ fn moved_edit(edit: &str, before: &Value, now: &Value) -> String {
         .map_or(String::new(), |index| format!("/config/rules/{index}"))
 }
 
-/// "24 Dec, 14:05" on this computer's clock.
+/// "24 Dec, 2:05 PM" on this computer's clock.
 fn change_time(at: &Value) -> String {
     chrono::DateTime::parse_from_rfc3339(at.as_str().unwrap_or_default())
         .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%-d %b, %H:%M")
-                .to_string()
+            crate::app::helpers::clock::moment(&at.with_timezone(&chrono::Local), "%-d %b, {time}")
         })
         .unwrap_or_default()
 }

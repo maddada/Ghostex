@@ -795,6 +795,10 @@ Before an update, the **Update** button opens a window with the same pictures an
 
 ---
 
+## Time format (Settings > General > Time format)
+
+Times of day read **1:30 PM** (the default) or **13:30**, everywhere: chats, the Inbox, snooze and reminder menus, limits and resets, Automations, notifications, Live pages, the `ghostex` CLI's text and the phone. Agents are told to write times the same way. It changes at once and follows the user to their other computers and phone. Time fields read both ways of typing. The computer's own 24-hour switch does not matter; its region still decides the order of a date. Setting: `timeFormat` (`12h`, `24h`). JSON output, logs and file names keep ISO times.
+
 ## Language (Settings > General > Language)
 
 Translates Ghostex's UI into 11 languages: English (`en`, built in), Indonesian (`id`), Russian (`ru`), Simplified Chinese (`zh-CN`), Japanese (`ja`), French (`fr`), German (`de`), Brazilian Portuguese (`pt-BR`), Spanish (`es`), Polish (`pl`), and Turkish (`tr`).

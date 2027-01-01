@@ -400,15 +400,15 @@ fn words(hold: Hold, room_at_ms: Option<i64>) -> String {
     }
 }
 
-/// `04:00`, or `04:00 tomorrow`, in this computer's time.
+/// `4:00 AM`, or `4:00 AM tomorrow`, in this computer's time.
 fn clock(at_ms: i64) -> String {
     let Some(at) = chrono::DateTime::from_timestamp_millis(at_ms) else {
         return "midnight".to_string();
     };
     let at = at.with_timezone(&chrono::Local);
-    let time = at.format("%H:%M");
+    let time = crate::clock_text::moment(&at, "{time}");
     if at.date_naive() == chrono::Local::now().date_naive() {
-        time.to_string()
+        time
     } else {
         format!("{time} tomorrow")
     }

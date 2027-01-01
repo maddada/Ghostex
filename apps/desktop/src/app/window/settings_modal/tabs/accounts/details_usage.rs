@@ -85,7 +85,7 @@ impl AccountsTab {
                 .and_then(|v| v["expiresAt"].as_str())
                 .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
                 .map(|at| {
-                    let time = date(at.with_timezone(&chrono::Local), "%a %-d %b, %-H:%M");
+                    let time = date(at.with_timezone(&chrono::Local), "%a %-d %b, {time}");
                     tr_args("Expires {time}", &[("time", &time)])
                 });
             let detail = credit

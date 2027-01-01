@@ -1049,9 +1049,7 @@ fn provider_name(provider: Provider) -> &'static str {
 }
 
 fn local_time(at: DateTime<Utc>) -> String {
-    at.with_timezone(&chrono::Local)
-        .format("%a %b %-d at %H:%M")
-        .to_string()
+    crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%a %b %-d at {time}")
 }
 
 fn time_left(span: Span) -> String {

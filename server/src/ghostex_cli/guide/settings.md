@@ -16,6 +16,7 @@ How to use this file:
 ### General
 
 - **Language** `language` (one of en | id | ru | zh-CN | ja | fr | de | pt-BR | es | pl | tr; default en): The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English. Option labels: en = English, id = Bahasa Indonesia, ru = Русский, zh-CN = 简体中文, ja = 日本語, fr = Français, de = Deutsch, pt-BR = Português (Brasil), es = Español, pl = Polski, tr = Türkçe.
+- **Time format** `timeFormat` (one of 12h | 24h; default 12h): How Ghostex and your agents write the time of day, on all your computers and your phone. Option labels: 12h = 1:30 PM, 24h = 13:30.
 - **How often do you use agents in the terminal?** `agentsInTerminal` (one of rarely | sometimes | daily; default (empty)): Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay. Option labels: rarely = Rarely, sometimes = Sometimes, daily = Daily.
 ### Text and size
 

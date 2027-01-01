@@ -520,7 +520,7 @@ pub(crate) fn slow_retry_note(session: &Value) -> Option<String> {
         .map(|at| {
             format!(
                 " (next try at {} UTC)",
-                at.with_timezone(&Utc).format("%H:%M")
+                crate::clock_text::moment(&at.with_timezone(&Utc), "{time}")
             )
         })
         .unwrap_or_default();

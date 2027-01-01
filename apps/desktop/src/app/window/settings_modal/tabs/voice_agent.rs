@@ -707,7 +707,7 @@ impl VoiceAgentTab {
                     .map(|at| {
                         crate::app::window::settings_modal::fields::dates::date(
                             at.with_timezone(&chrono::Local),
-                            "%-d %b, %H:%M",
+                            "%-d %b, {time}",
                         )
                     })
                     .unwrap_or_default();

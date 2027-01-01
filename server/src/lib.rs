@@ -52,6 +52,7 @@ pub mod claude_cloud;
 pub mod cleanup;
 pub mod cli;
 pub(crate) mod client_presence;
+pub mod clock_text;
 pub mod close_after_done;
 pub mod cloud_boxes;
 pub mod cloud_runner;

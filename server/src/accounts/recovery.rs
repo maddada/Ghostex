@@ -1727,7 +1727,7 @@ pub(crate) fn plan_session(
             let held_back = match &target {
                 SwitchTarget::HeldBack { name, left_at, .. } => Some(format!(
                     "Waiting for a new usage reading of {name} before moving back to it: this session left it at {}.",
-                    left_at.with_timezone(&chrono::Local).format("%-I:%M %p")
+                    crate::clock_text::moment(&left_at.with_timezone(&chrono::Local), "{time}")
                 )),
                 _ => None,
             };

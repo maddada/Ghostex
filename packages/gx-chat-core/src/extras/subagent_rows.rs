@@ -151,9 +151,21 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         page_forms_revision: 0,
         // A subagent's viewer has no bar of its own to share a turn's time with.
         screen_mask: crate::transcript::screen_mask::mask_key(state),
+        clock_format: context.clock_format,
     };
     if state.extras.subagent.view.projection_inputs.as_ref() == Some(&inputs) {
         return;
+    }
+    // The kept rows were written in the other time format.
+    if state
+        .extras
+        .subagent
+        .view
+        .projection_inputs
+        .as_ref()
+        .is_some_and(|previous| previous.clock_format != inputs.clock_format)
+    {
+        state.extras.subagent.view.invalidate();
     }
     let line_breaks = crate::transcript::presentation::line_breaks(state);
     let mut cache = std::mem::take(&mut state.extras.subagent.view.projected);

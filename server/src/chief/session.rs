@@ -447,7 +447,8 @@ pub(super) fn past_chats(repository: &DomainRepository<'_>, db: &Connection) -> 
     chats
 }
 
-/// "8 Nov, 13:30", the day [`dated_title`] writes.
+/// "8 Nov, 1:30 PM" or "8 Nov, 13:30", the day [`dated_title`] writes, whichever way Settings wrote
+/// times when it did.
 pub(super) fn is_started_day(started: &str) -> bool {
     let Some((day, time)) = started.split_once(", ") else {
         return false;
@@ -455,7 +456,7 @@ pub(super) fn is_started_day(started: &str) -> bool {
     let Some((date, month)) = day.split_once(' ') else {
         return false;
     };
-    chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok()
+    ghostex_i18n::clock::parse(time).is_some()
         && date
             .parse::<u32>()
             .is_ok_and(|date| (1..=31).contains(&date))
@@ -563,12 +564,13 @@ pub(crate) fn restored_chat_title(
     (is_plain && is_ghostex_ai_chat(db, old)).then(|| dated_title(super::CHIEF_TITLE, created_at))
 }
 
-/// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 13:30",
+/// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 1:30 PM",
 /// after the moment it started. Flow's chats are renamed the same way (flow_agent/chat.rs).
 pub(crate) fn dated_title(title: &str, created_at: &str) -> String {
     match chrono::DateTime::parse_from_rfc3339(created_at) {
         Ok(at) => {
-            let started = at.with_timezone(&chrono::Local).format("%-d %b, %H:%M");
+            let started =
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%-d %b, {time}");
             format!("{title} \u{b7} {started}")
         }
         Err(_) => title.to_string(),
@@ -577,7 +579,7 @@ pub(crate) fn dated_title(title: &str, created_at: &str) -> String {
 
 /// Retires an earlier Chief chat: unpins it (if it had `isPinned` written while it was Chief) so
 /// it moves out of Pinned into Chats unless the user pins it themselves later, and renames a chat
-/// still titled "Ghostex AI" after the day it started ("Ghostex AI · 8 Nov, 13:30"). A
+/// still titled "Ghostex AI" after the day it started ("Ghostex AI · 8 Nov, 1:30 PM"). A
 /// title the user gave it stays.
 fn retire_earlier(
     state: &AppState,

@@ -512,11 +512,7 @@ fn print_costs(costs: &Value) {
         let made = one["createdMs"]
             .as_i64()
             .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%d %b %H:%M")
-                    .to_string()
-            });
+            .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%d %b {time}"));
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}",
             text(one, "name"),
