@@ -1,4 +1,4 @@
-//! Reopen Closed Tab and Duplicate Tab on a browser tab's right-click menu.
+//! Reopen Tab and Duplicate Tab on a browser tab's right-click menu.
 
 use ghostex_islands_core::ContentId;
 use gpui::Window;

@@ -401,7 +401,7 @@ impl GhostexGpuiApp {
                 Some((content.id, page.clone()))
             })
             .collect::<Vec<_>>();
-        // For Reopen closed tab.
+        // For Reopen tab.
         let lanes = &stage.read(cx).scene.lanes;
         let left_of = |id: &ContentId| {
             let at = lanes.place(*id)?;

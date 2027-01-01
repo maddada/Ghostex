@@ -135,6 +135,16 @@ impl GhostexGpuiApp {
                 browser_tab_id: Some(tab_id.0),
             }),
         );
+        menu = menu.menu_with_disabled(
+            ghostex_i18n::tr("Reopen Tab"),
+            !self
+                .browser_closed_tabs
+                .any(self.browser_tabs_project_id.as_deref()),
+            Box::new(ReopenClosedBrowserTab {
+                pane_id: pane_id.0,
+                tab_id: tab_id.0,
+            }),
+        );
         if self
             .browser_tabs
             .tab(tab_id)
@@ -195,16 +205,6 @@ impl GhostexGpuiApp {
         menu.menu(
             "Close Tab",
             Box::new(CloseBrowserTabInPane {
-                pane_id: pane_id.0,
-                tab_id: tab_id.0,
-            }),
-        )
-        .menu_with_disabled(
-            ghostex_i18n::tr("Reopen Closed Tab"),
-            !self
-                .browser_closed_tabs
-                .any(self.browser_tabs_project_id.as_deref()),
-            Box::new(ReopenClosedBrowserTab {
                 pane_id: pane_id.0,
                 tab_id: tab_id.0,
             }),

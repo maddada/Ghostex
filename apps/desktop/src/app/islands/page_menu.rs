@@ -27,6 +27,9 @@ pub(super) const OPEN_OUTSIDE: &str = "Open in default browser";
 /// Only the menu of the page's own tab has it.
 pub(super) const DUPLICATE: PageRow = ("duplicate", "Duplicate", "copy-plus");
 pub(super) const REOPEN_CLOSED: &str = "reopenClosed";
+/// CDXC:Browser 2027-01-01 DECISION:
+/// User: "move reopen closed tab to be 3rd in that context menu and dimmed when nothing to reopen / also please call it "Reopen tab"". Classic's menu has it third too.
+pub(super) const REOPEN_AT: usize = 2;
 const OUTSIDE: PageRow = ("openOutside", OPEN_OUTSIDE, "external-link");
 
 /// `first`: the row that only this menu has. `outside`: the default browser can open the page, and no

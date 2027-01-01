@@ -372,7 +372,7 @@ pub(crate) struct DuplicateBrowserTab {
     pub(crate) tab_id: u64,
 }
 
-/// Reopen Closed Tab there; the tab is the one the menu is of.
+/// Reopen Tab there; the tab is the one the menu is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct ReopenClosedBrowserTab {
