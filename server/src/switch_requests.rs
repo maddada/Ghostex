@@ -705,11 +705,10 @@ fn extract_url_host(url: &str) -> Option<String> {
 
 /// The page's name as Settings shows it: `remote` is Devices.
 fn settings_page_name(tab: &str) -> String {
-    use ghostex_settings_catalog::{devices_page_title, extra_pages, pages, settings_page};
+    use ghostex_settings_catalog::{devices_page_title, extra_pages, settings_page, Platform};
     let id = settings_page(tab).unwrap_or(tab);
-    let platform = ghostex_settings_catalog::Platform::current();
-    let all = pages(platform).into_iter().chain(extra_pages(platform));
-    let page = all.into_iter().find(|page| page.id == id);
+    let mut pages = extra_pages(Platform::current()).into_iter();
+    let page = pages.find(|page| page.id == id);
     if let Some(page) = page {
         return page.title.to_string();
     }
