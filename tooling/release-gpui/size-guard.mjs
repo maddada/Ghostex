@@ -319,7 +319,7 @@ export function findRepeatedBlocks(bytes) {
     if ((sum >>> 21 !== 0 || at - start < 255) && at !== bytes.length - 1) continue;
     const digest = createHash('sha1')
       .update(bytes.subarray(start, at + 1))
-      .digest('latin1');
+      .digest('base64');
     let firstOffset = pieceOffsets.get(digest);
     if (firstOffset === undefined) {
       pieceOffsets.set(digest, start);
