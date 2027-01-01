@@ -11,8 +11,8 @@ type Listener = (...args: unknown[]) => void;
 /** For whoever reads phone.log: every request to a gxserver, when it left and how it ended. */
 export const trace = (words: string) =>
   console.error(`${Math.round(performance.timeOrigin + performance.now())} ${words}`);
-/** Hears the name of each request in the moment it leaves the phone. */
-export const leaving = new Set<(method: string) => void>();
+/** Hears the name of each request in the moment it leaves the phone; of a read chat also how many messages it asks for. */
+export const leaving = new Set<(method: string, limit: number) => void>();
 
 /**
  * OkHttp's dispatcher (4.12, unchanged by React Native and Expo): of the requests to one host at most five wait for an
@@ -175,10 +175,10 @@ class NativeResponse {
 }
 
 /** Which chat is read, and up to how many messages of it. */
-function whichChat(body: Uint8Array | null): string {
+function whichChat(body: Uint8Array | null): { sessionId: string; limit: string } {
   const text = body === null ? '' : new TextDecoder().decode(body);
   const of = (name: string) => new RegExp(`"${name}":"?([^",}]+)`).exec(text)?.[1] ?? '?';
-  return ` for ${of('sessionId')}, limit ${of('limit')}`;
+  return { sessionId: of('sessionId'), limit: of('limit') };
 }
 
 class NativeRequest {
@@ -205,8 +205,9 @@ class NativeRequest {
       };
       if (this.isCancelled) return free();
       if (from - asked > 1) said(`waited ${Math.round(from - asked)} ms for one of the ${PER_HOST} places`);
-      said(`leaves${method === 'readSessionChat' ? whichChat(body) : ''}`);
-      if (method !== undefined) for (const heard of leaving) heard(method);
+      const read = method === 'readSessionChat' ? whichChat(body) : null;
+      said(read === null ? 'leaves' : `leaves for ${read.sessionId}, limit ${read.limit}`);
+      if (method !== undefined) for (const heard of leaving) heard(method, Number(read?.limit ?? 0));
       // bun takes the packing off again, as TransparentCompressionInterceptor.kt does.
       const headers: [string, string][] = init.headers.some(([name]) => name.toLowerCase() === 'accept-encoding')
         ? init.headers

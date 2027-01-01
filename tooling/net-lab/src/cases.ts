@@ -457,12 +457,22 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
  * ahead: its rows, or a whole chat. An app that doesn't read ahead gets the tap `orMs` after the fresh list. The run goes
  * on until 25 s after the list, for what is read ahead later.
  */
+/** Somebody types without a pause, a few letters at a time. */
+async function keepsWriting(phone: Phone, ms: number): Promise<void> {
+  const words = 'The rye needs a longer rest tonight, and the small oven runs hot on the left side. ';
+  for (let letters = 4, until = Date.now() + ms; Date.now() < until; letters += 4) {
+    phone.tell('type', { text: words.repeat(Math.ceil(letters / words.length)).slice(0, letters) });
+    await Bun.sleep(400);
+  }
+}
+
 const tapWhileAhead = (
   title: string,
-  behind: 'asks' | 'whole',
+  /** What the tap comes 0.1 s behind; `loads`: rows or a whole chat, whichever is first; `nothing`: always at `orMs`. */
+  behind: 'asks' | 'whole' | 'loads' | 'nothing',
   orMs: number,
   slow: (lab: Lab) => void,
-  threeTabs = false
+  { threeTabs = false, writes = false } = {}
 ): Case => ({
   title,
   route: 'tailscale',
@@ -489,8 +499,10 @@ const tapWhileAhead = (
       after(phone, 'chat.live', tap),
     ]);
     // Somebody reads for a moment before writing; that is when the chats beside come.
-    if (threeTabs) await Bun.sleep(1500);
+    if (threeTabs && !writes) await Bun.sleep(1500);
+    if (writes) await keepsWriting(phone, 12_000);
     const sendAccepted = await send(lab, phone, sent);
+    if (writes) await keepsWriting(phone, 8000);
     await Bun.sleep(Math.max(0, Math.max(from + listFresh + 25_000, tap + 10_000) - Date.now()));
     return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
   },
@@ -621,6 +633,8 @@ const pictureUp = async (lab: Lab, phone: Phone): Promise<Measures> => {
 };
 
 const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 });
+/** Where the size of its try decides whether an app reads chats ahead. */
+const middlingWay = (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 1.2 });
 /** Just above the speed from which an app reads chats ahead (src/chat/rust/lineSpeed.ts: about 2.7 Mbit/s). */
 const fairWay = (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 3 });
 
@@ -1144,8 +1158,29 @@ const cases: Record<string, Case> = {
   ),
   '3a': tapWhileAhead('3 Mbit/s and 100 ms: a chat tapped while rows are read ahead', 'asks', 3100, fairWay),
   '3b': tapWhileAhead('3 Mbit/s and 100 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, fairWay),
-  '3c': tapWhileAhead('3 Mbit/s and 100 ms: a chat opened between two other tabs', 'whole', 7500, fairWay, true),
-  '9c': tapWhileAhead('400 kbit/s and 300 ms: a chat opened between two other tabs', 'whole', 7500, slowWay, true),
+  '3c': tapWhileAhead('3 Mbit/s and 100 ms: a chat opened between two other tabs', 'whole', 7500, fairWay, {
+    threeTabs: true,
+  }),
+  '9f': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped 1.7 s after the list', 'nothing', 1700, slowWay),
+  '9e': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while the line is tried', 'asks', 1200, slowWay),
+  '9d': tapWhileAhead('400 kbit/s and 300 ms: three tabs and somebody who keeps writing', 'whole', 7500, slowWay, {
+    threeTabs: true,
+    writes: true,
+  }),
+  '8m': tapWhileAhead('1.2 Mbit/s and 100 ms: a chat tapped while another is loaded ahead', 'loads', 1600, middlingWay),
+  '8n': tapWhileAhead('1.2 Mbit/s and 100 ms: a chat opened between two other tabs', 'whole', 7500, middlingWay, {
+    threeTabs: true,
+  }),
+  '1c': tapWhileAhead(
+    '30 ms and no limit on the speed: a chat opened between two other tabs',
+    'whole',
+    7500,
+    () => undefined,
+    { threeTabs: true }
+  ),
+  '9c': tapWhileAhead('400 kbit/s and 300 ms: a chat opened between two other tabs', 'whole', 7500, slowWay, {
+    threeTabs: true,
+  }),
   '9b': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, slowWay),
   '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) =>
     lab.slowTailscale(0.1)

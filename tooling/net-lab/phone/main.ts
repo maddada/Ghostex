@@ -168,7 +168,10 @@ const commands: Record<string, (args: any) => unknown> = {
           say('ahead.rows', { title: chat.title });
         }
         const runs = (app.chatHosts.runningRustChatHost?.({ machine, ...chat }) ?? null) !== null;
-        if (runs && !whole.has(chat)) say('ahead.whole', { title: chat.title });
+        if (runs && !whole.has(chat)) {
+          say('ahead.whole', { title: chat.title });
+          say('ahead.loads');
+        }
         if (runs) whole.add(chat);
         else whole.delete(chat);
       }
@@ -311,7 +314,7 @@ const commands: Record<string, (args: any) => unknown> = {
     say('ownKey');
   },
   open({ chat, marker }: { chat: Chat; marker?: string }) {
-    say('chat.open');
+    say('chat.open', { chat: chat.sessionId });
     // What the chat before this one showed does not count for it.
     seen.delete('chat.painted');
     seen.delete('chat.live');
@@ -331,6 +334,10 @@ const commands: Record<string, (args: any) => unknown> = {
     host.subscribe(lookAtChat);
     host.subscribe(lookAtQueue);
     lookAtChat();
+  },
+  /** What somebody has typed so far; the app saves it as a draft. */
+  type({ text }: { text: string }) {
+    open!.host.composerInput.replace(text);
   },
   send({ text }: { text: string }) {
     sending.set(text, clock());
@@ -461,7 +468,12 @@ const commands: Record<string, (args: any) => unknown> = {
 };
 
 leaving.add((method) => method === 'sendSessionChatMessage' && say('message.leaves'));
-leaving.add((method) => method === 'readSessionChat' && open === null && say('ahead.asks'));
+leaving.add((method, limit) => {
+  if (method !== 'readSessionChat' || open !== null) return;
+  // One message only times the way there and back (src/chat/rust/lineSpeed.ts).
+  if (limit !== 1) say('ahead.asks', { limit });
+  if (limit >= 300) say('ahead.loads');
+});
 await loadApp();
 const pids = await prepareNative();
 await startNative();
