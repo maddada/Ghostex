@@ -58,8 +58,8 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
     fs::create_dir_all(&folder)
         .and_then(|()| fs::write(&path, page.to_string()))
         .map_err(|error| CliError::Other(format!("Could not write {}: {error}", path.display())))?;
-    crate::ghostex_cli::show::show_shipped_page(&[path.to_string_lossy().into_owned()])?;
-    println!("\nThe page with the progress is in the Inbox; don't put its card into your reply. Now answer the user in the chat, in at most four short lines: where it stands, what comes next, and that the page with the progress is in the Inbox.");
+    crate::ghostex_cli::show::show_shipped_page_in_inbox(&[path.to_string_lossy().into_owned()])?;
+    println!("The page with the progress is in the Inbox, so don't put its card into your reply. Now answer the user in the chat, in at most four short lines: where it stands, what comes next, and that the page with the progress is in the Inbox.");
     Ok(())
 }
 
