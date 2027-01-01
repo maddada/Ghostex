@@ -68,7 +68,10 @@ pub fn open_unified_reveal(
     let in_group = grouped && spot.shelf != UnifiedShelf::Drafts;
     let mut changed = in_group && saved.folded_groups.remove(&spot.repo_key);
     for coordinator in &spot.ancestors {
-        changed |= saved.unfolded_coordinators.insert(coordinator.clone());
+        if saved.unfolded_coordinators.insert(coordinator.clone()) {
+            saved.older_shown_coordinators.remove(coordinator);
+            changed = true;
+        }
     }
     // Sessions is no shelf: its cards are drawn whenever their group is. Pinned is a shelf of its
     // own only above the status groups; inside a project group its cards lead the group.

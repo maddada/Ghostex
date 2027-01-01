@@ -143,7 +143,8 @@ Whole-thread reader (any of these flags switches to it):
   --context <n>         Keep n rows before and after each match.
   --before <n>          Keep n rows before each match (overrides --context on that side).
   --after <n>           Keep n rows after each match; --before 0 --after 1 gives a prompt and its reply.
-  --since <date>        Keep rows at or after a local date or time (2026-09-21, 2026-09-21T18:00).
+  --since <date>        Keep rows at or after a local date or time (2026-09-21, 2026-09-21T18:00,
+                        \"2026-09-21 6:00 PM\").
   --until <date>        Keep rows before a local date or time; with --since it reads one window.
   --last <n>            Keep only the newest n of the rows left after the other filters (with
                         --grep, the newest n matches).

@@ -4,6 +4,8 @@
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 
+const GROK_BOT: &str = "grok-bot";
+
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -29,6 +31,8 @@ struct Kind {
     id: &'static str,
     name: &'static str,
     handoff: Handoff,
+    /// What to press in the app after that.
+    then: Option<&'static str>,
     /// "Set up another way".
     steps: &'static [&'static str],
     note: Option<&'static str>,
@@ -42,12 +46,14 @@ fn encoded(value: &str) -> String {
 /// The user: "put everything that t3 has in pls not just the few u showed in the screen". So every app T3 Code offers is here, each with T3's own way of connecting it. Gemini is left out because T3 hides it too: its sign-in doesn't work there yet.
 const KINDS: &[Kind] = &[
     Kind {
-        id: "grok-bot",
+        id: GROK_BOT,
         name: "Grok Bot",
         handoff: Handoff::CopyMessage {
             link: "https://x.ai/bot",
-            message: |url| format!("Add the MCP server {url} and connect it."),
+            message: |url| format!("Add the MCP server {url} with the name Ghostex and connect it."),
         },
+        // Seen with the real app on 1 Jan 2027.
+        then: Some("Send it to any of your Grok Bots, then press Add connector, Connect and Continue there. A sign-in page opens in your browser."),
         steps: &["Send this message to any of your Grok Bots."],
         note: Some("Shared with all your Grok Bots."),
     },
@@ -60,6 +66,7 @@ const KINDS: &[Kind] = &[
                 encoded(url)
             )
         }),
+        then: None,
         steps: &[
             "In Claude, open Customize, then Connectors.",
             "Choose Add custom connector and paste the address.",
@@ -70,6 +77,7 @@ const KINDS: &[Kind] = &[
         id: "chatgpt",
         name: "ChatGPT",
         handoff: Handoff::CopyAddress("https://chatgpt.com/plugins"),
+        then: None,
         steps: &[
             "Open chatgpt.com/plugins on the web, then + and Add custom MCP server.",
             "Paste the address and choose OAuth.",
@@ -86,6 +94,7 @@ const KINDS: &[Kind] = &[
                 encoded(url)
             )
         }),
+        then: None,
         steps: &[
             "Open poke.com/integrations/new.",
             "Paste the address and add the integration.",
@@ -99,6 +108,7 @@ const KINDS: &[Kind] = &[
             link: "https://muse.ai",
             message: |url| format!("Create a custom connector for the MCP server {url}."),
         },
+        then: None,
         steps: &["Send this message to Muse."],
         note: None,
     },
@@ -109,6 +119,7 @@ const KINDS: &[Kind] = &[
             link: "https://app.instinct.com",
             message: |url| format!("Connect the MCP server {url}."),
         },
+        then: None,
         steps: &["In Instinct, open Settings, then MCP connections, if your account has it."],
         note: None,
     },
@@ -126,6 +137,7 @@ const KINDS: &[Kind] = &[
                 "openclaw gateway start".into(),
             ]
         }),
+        then: None,
         steps: &[
             "Open the Control UI, then + and Plugins, and choose Add MCP server.",
             "Paste the address, and choose Streamable HTTP and OAuth.",
@@ -142,6 +154,7 @@ const KINDS: &[Kind] = &[
                 "hermes mcp add ghostex --url {url} --auth oauth --connect-timeout 315"
             )]
         }),
+        then: None,
         steps: &[
             "Add ghostex under mcp_servers in ~/.hermes/config.yaml, with the address and auth: oauth.",
             "Run hermes mcp login ghostex.",
@@ -152,6 +165,7 @@ const KINDS: &[Kind] = &[
         id: "other",
         name: "Another app",
         handoff: Handoff::CopyAddress(""),
+        then: None,
         steps: &["Add a remote MCP server with this address and OAuth."],
         note: None,
     },
@@ -189,7 +203,10 @@ pub(crate) fn list(mcp_url: Option<&str>) -> Value {
             if let Some(url) = mcp_url {
                 row["steps"] = json!(kind.steps);
                 row["note"] = json!(kind.note);
+                row["then"] = json!(kind.then);
                 row["handoff"] = handoff(&kind.handoff, url);
+                // The window opens the app itself where it is installed, not its website.
+                row["installed"] = json!(kind.id == GROK_BOT && crate::grokbot::is_app_here());
             }
             row
         })

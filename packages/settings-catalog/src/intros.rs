@@ -14,7 +14,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("chatTranscript", "How the chat transcript looks: its width, your messages and the agent's replies, spacing and Quiet View, with a preview of every change."),
     ("sidebarLook", "How the sidebar looks and is laid out: Project or Unified, how sessions are grouped and ordered, its buttons, what each row shows, tooltips and dimming, with a preview of every change."),
     ("sidebar", "What your sessions do: closing and parking them, their hover buttons and titles, their tags, and waking sleeping sessions."),
-    ("terminal", "The terminal's font, size and cursor. Its colors, background, spacing, scrolling and the Commands pane are under Customize the terminal."),
+    ("terminal", "The terminal's font, size and cursor. Its colors, background, spacing, scrolling and the Commands pane are under Power User Flags."),
     ("theme", "Themes, colours and glass for the whole app and the chat."),
     ("flow", "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it."),
     ("broadcastMode", "Hide what is private on screen while you stream, record or take screenshots."),

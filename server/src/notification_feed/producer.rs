@@ -72,6 +72,11 @@ pub(crate) fn observe_agent_activity_result(
         }
     }
     let entered_attention = result.get("enteredAttention").and_then(Value::as_bool) == Some(true);
+    if let Some(session) = result.get("session").filter(|_| {
+        entered_attention || result.get("quietTurnEnd").and_then(Value::as_bool) == Some(true)
+    }) {
+        super::stuck_worker::look_after_turn_end(state, session);
+    }
     if let Some(session) = result.get("session") {
         let bell = params.get("event").and_then(Value::as_str) == Some("bell");
         crate::outside_apps::observe_activity(

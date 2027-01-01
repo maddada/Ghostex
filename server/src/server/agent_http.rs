@@ -590,6 +590,14 @@ pub(crate) fn dispatch_agent_http_blocking(
                     );
                 }
             }
+            // Opened on a phone, or its attention marked as seen.
+            if endpoint_path == "/api/updateAgentActivity"
+                && params.get("event").and_then(Value::as_str) == Some("acknowledge")
+            {
+                if let Some(session) = presentation_session.clone() {
+                    super::news_was_seen(state, &[session]);
+                }
+            }
             // The terminal-typed half of "Unpark after sending a message"; the
             // chat half is in session_chat_queue_runtime/post_send.rs. Runs before the
             // delta below so the same publish carries the cleared flag.

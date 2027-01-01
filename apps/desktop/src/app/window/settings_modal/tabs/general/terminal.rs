@@ -1,5 +1,5 @@
 //! Settings > Terminal: in front the Windows environment rows, the Monospace font, its size and the
-//! cursor style; in the page's fold, Customize the terminal, everything else that shapes a terminal
+//! cursor style; in the page's fold, Power User Flags, everything else that shapes a terminal
 //! (CDXC:Settings 2026-12-27 DECISION in the settings catalog's general/terminal.rs). The rows that
 //! came from Themes and General are drawn by that view (theme/terminal_page.rs).
 use super::super::super::super::native_modal_kit::hsla;

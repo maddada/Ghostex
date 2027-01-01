@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::axis::{self, AxisKind, AxisSpec, Frame, Scale};
 use super::data::{self, Domain};
 use super::scale::{is_year_axis, quant_domain, TickFormat};
-use super::spec::{Aggregate, ChartSpec, MarkKind, StackMode};
+use super::spec::{Aggregate, ChartSpec, FieldType, MarkKind, StackMode};
 use super::tooltip::{self, Shown};
 use super::{legend_on_top, no_values, Series};
 use crate::scene::{Block, Item, TooltipLine};
@@ -152,6 +152,7 @@ pub(crate) fn render(spec: &ChartSpec, width: f32, theme: &Theme) -> Result<Bloc
         Slots::Cat(domain) => AxisKind::Band {
             labels: domain.labels.clone(),
             padding: 0.0,
+            times: x.ty == FieldType::Temporal,
         },
         Slots::Num { values, years } => AxisKind::Linear {
             domain: quant_domain(values, x, false),

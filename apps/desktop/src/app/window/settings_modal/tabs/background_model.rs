@@ -317,6 +317,7 @@ impl BackgroundModelTab {
                     ModelPickerEvent::Failed(error) => {
                         page.picker_error = Some(error.clone());
                     }
+                    ModelPickerEvent::Action(_) => {}
                 }
                 cx.notify();
             },

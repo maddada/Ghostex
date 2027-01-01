@@ -185,6 +185,7 @@ fn open(action: &UserAction) -> Vec<Effect> {
             vec![Effect::Open(OpenTarget::Url {
                 url: url.to_string(),
                 external: false,
+                step: None,
             })]
         }
         "connectors" => host("openSettingsPage", json!({ "page": "connectors" })),

@@ -94,9 +94,17 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // After the transcript's own rows: the messages just sent that the core has not drawn
-        // yet (send_watch.rs).
+        // yet (send_watch.rs), then the agent's status (status_row.rs).
         if index >= self.items.len() {
-            let row = self.sent_row(index, index - self.items.len(), window, cx);
+            let after = index - self.items.len();
+            let row = if after < self.sent_rows_listed {
+                self.sent_row(index, after, window, cx)
+            } else {
+                self.row_motion.start_row(index);
+                let row = self.status_row_content(index, cx);
+                self.row_motion.end_row();
+                row
+            };
             return self.glide.row(index, row);
         }
         let items = self.items.clone();
@@ -238,7 +246,12 @@ impl NativeChatView {
                 .into_any_element(),
             None => content,
         };
-        let bottom = main.then(|| self.quiet_row_bottom(index, &p)).flatten();
+        let bottom = main
+            .then(|| {
+                self.quiet_row_bottom(index, &p)
+                    .or_else(|| self.bubble_gap(items, index, &p))
+            })
+            .flatten();
         self.detail_rows.borrow_mut().end_row();
         self.row_find = None;
         self.row_label_find = None;
@@ -436,15 +449,9 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // What a thread sent to the Inbox stands under the line that names the thread.
-        let sender = &message["delivered"]["card"];
-        if sender.is_object() && !self.delivered_row {
-            let key = format!("delivered:{}", text(message, "id"));
-            let line = self.bubble_sender_line(&key, Some("From"), sender, p, cx);
-            self.delivered_row = true;
-            let row = self.message_row_open(message, p, window, cx);
-            self.delivered_row = false;
-            return super::inbox_delivery_card::under_sender_line(line, row);
+        // What a thread caused is a bubble beside the thread's icon.
+        if message["delivered"]["card"].is_object() && !self.delivered_row {
+            return self.thread_bubble(message, p, window, cx);
         }
         // Under Quiet View an answers card is its own shut line, opening onto the card
         // (quiet_view.rs).

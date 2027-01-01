@@ -71,6 +71,11 @@ fn publish(current: &mut PageSettings) {
             .get(ghostex_i18n::SETTING_KEY)
             .and_then(Value::as_str),
     );
+    ghostex_i18n::clock::set_from_setting(
+        object
+            .get(ghostex_i18n::clock::SETTING_KEY)
+            .and_then(Value::as_str),
+    );
     current.snapshot.revision += 1;
     current.snapshot.object = Arc::new(object);
 }

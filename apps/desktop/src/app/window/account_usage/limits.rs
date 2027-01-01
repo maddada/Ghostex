@@ -1,5 +1,6 @@
 use super::{data::*, panel::AccountUsagePanel, style::*};
 use crate::*;
+use ghostex_gx_protocol::limit_resets;
 use serde_json::Value;
 
 impl AccountUsagePanel {
@@ -118,7 +119,12 @@ impl AccountUsagePanel {
         if reports_resets {
             let resets_text = self.account["resetCredits"]
                 .as_u64()
-                .map(|n| format!("{n} available"))
+                .map(
+                    |n| match limit_resets::all_for(array(&self.account, "resetCreditDetails")) {
+                        Some(model) if n > 0 => format!("{n} for {model}"),
+                        _ => format!("{n} available"),
+                    },
+                )
                 .unwrap_or_else(|| "Not reported".into());
             card = card.child(
                 row("Rate limit resets").child(

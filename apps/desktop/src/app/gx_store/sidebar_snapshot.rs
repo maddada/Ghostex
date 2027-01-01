@@ -1313,6 +1313,7 @@ fn build_session(
         alias: row.alias.clone(),
         activity: row.activity.clone(),
         has_background_work: row.has_background_work,
+        has_unseen_news: row.has_unseen_news,
         model_selection_failed: row.model_selection_failed,
         program_status_failed: row.program_status_failed,
         awaiting_approval: row.awaiting_approval,

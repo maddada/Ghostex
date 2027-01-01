@@ -100,6 +100,7 @@ mod web_commands;
 pub(crate) mod web_transport;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;

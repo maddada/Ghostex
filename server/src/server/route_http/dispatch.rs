@@ -131,6 +131,22 @@ async fn route_http_unboxed(
         return crate::visual_pages::read_page_image(state.clone(), path, query).await;
     }
 
+    // `?w=<width>` behind a page picture's address is a copy for a phone (phone_pictures.rs).
+    if method == Method::GET
+        && (crate::visual_pages::is_video_route(&path)
+            || crate::visual_pages::is_asset_route(&path))
+    {
+        if let Some(answer) = crate::visual_pages::serve_phone_picture(
+            &state.paths.root_dir,
+            &path,
+            parts.uri.query(),
+        )
+        .await
+        {
+            return answer;
+        }
+    }
+
     // Capability-scoped media, including HEAD and ranges for playback and seeking.
     if (method == Method::GET || method == Method::HEAD)
         && crate::visual_pages::is_video_route(&path)

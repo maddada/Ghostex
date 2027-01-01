@@ -249,7 +249,11 @@ impl NativeChatView {
         let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
         let left_bottom =
             super::scroll_bottom::transcript_left_bottom(&self.list, &self.spliced_height, scale);
-        if self.scroll_bottom_drawn.replace(left_bottom) != left_bottom {
+        let away =
+            super::scroll_bottom::transcript_distance_to_end(&self.list, &self.spliced_height)
+                > super::status_row::status_height(scale);
+        let ring = self.status_out_of_sight.replace(away) != away;
+        if self.scroll_bottom_drawn.replace(left_bottom) != left_bottom || ring {
             self.notify_scroll_bottom_changed(cx);
         }
     }
@@ -362,7 +366,8 @@ impl Render for NativeChatView {
             crate::app::helpers::indicator_animation::take_animation_only_render(cx.entity_id());
         // A view shown another session holds no rows for the last one's sent messages
         // (send_watch.rs); a no-op otherwise, since the watch keeps the list in step itself.
-        if self.sync_sent_rows()
+        let sent_changed = self.sync_sent_rows();
+        if (self.sync_status_row() || sent_changed)
             && let Some(host) = &self.transcript_host
         {
             window.render_view_this_frame(host.entity_id());
@@ -380,8 +385,7 @@ impl Render for NativeChatView {
             }
             // The composer is not drawn, so neither is its working card, nor its where pill.
             self.set_where_pill_shows_project(false, cx);
-            overlay.set(indicator_overlay::WORKING_LEAD, None);
-            overlay.set(indicator_overlay::WORKING_TRACK, None);
+            overlay.set(indicator_overlay::JUMP_RING, None);
             overlay.set(indicator_overlay::SEND_TIP, None);
         }
         let composer: StagePart = if !covered {

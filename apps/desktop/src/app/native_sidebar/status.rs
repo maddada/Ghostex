@@ -127,6 +127,26 @@ pub(crate) fn quota_countdown_badge(
     Some(row.into_any_element())
 }
 
+/// The ring of a coordinator whose chat has news the user has not seen, in the attention dot's blue
+/// and size. Hollow, so it reads as quieter than the dot of a finished turn.
+pub(crate) fn news_indicator(scale: f32) -> AnyElement {
+    div()
+        .w(px(STATUS_SLOT_WIDTH * scale))
+        .h(px(16.0 * scale))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(STATUS_DOT_SIZE * scale))
+                .rounded_full()
+                .border(px(1.5 * scale))
+                .border_color(chrome_color(ATTENTION_COLOR, 0x3b9fd1)),
+        )
+        .into_any_element()
+}
+
 pub(crate) fn activity_indicator(
     activity: &str,
     has_background_work: bool,

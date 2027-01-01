@@ -26,7 +26,7 @@ type Spot = Option<usize>;
 
 struct LaneBuild {
     id: String,
-    /// Its first project's index in Classic's order.
+    /// Its first project's place in the sidebar.
     order: usize,
     projects: Vec<FlowLaneProject>,
     space: Option<FlowSpaceRef>,
@@ -45,7 +45,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
     let mut lane_of_key: HashMap<&str, (usize, usize)> = HashMap::new();
     // Each project's lane, by its index.
     let mut project_lanes: Vec<Spot> = Vec::with_capacity(input.projects.len());
-    for (order, project) in input.projects.iter().enumerate() {
+    for project in &input.projects {
         let Some(key) = project.key.as_deref() else {
             project_lanes.push(None);
             continue;
@@ -57,6 +57,9 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         if let Some((lane, at)) = lane_of_key.get(key) {
             let known = &mut lanes[*lane];
             known.listed |= !project.hidden;
+            if founder_of(&known.id) == Some(key) {
+                known.order = known.order.min(project.order);
+            }
             known.projects[*at].copies.push(copy);
             if known.space.is_none() {
                 known.space.clone_from(&project.space);
@@ -66,7 +69,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         }
         let id = document.lane_of_project(key);
         let lane = *lane_at.entry(id).or_insert_with_key(|id| {
-            lanes.push(LaneBuild::new(id, order));
+            lanes.push(LaneBuild::new(id, project.order));
             lanes.len() - 1
         });
         let build = &mut lanes[lane];
@@ -78,7 +81,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
             false => build.projects.len(),
         };
         if founder {
-            build.order = order;
+            build.order = project.order;
         }
         build.listed |= !project.hidden;
         if founder && project.space.is_some() || build.space.is_none() {

@@ -65,6 +65,8 @@ pub struct AgentAccount {
     pub status: Option<String>,
     pub usage: Vec<AccountUsageWindow>,
     pub reset_credits: Option<ResetCredits>,
+    /// Every reset it has is for a model that still has room (gx-protocol `limit_resets.rs`).
+    pub idle_resets: bool,
 }
 
 /// `AgentAccountsState.session`, the fields the menus read.
@@ -252,6 +254,9 @@ fn account(value: &Value) -> Option<AgentAccount> {
         status: optional_text(object.get("status"))?,
         usage,
         reset_credits,
+        // `idleResets`: this reader's own answer sent on (`account_json`), without the details.
+        idle_resets: ghostex_gx_protocol::limit_resets::only_idle_resets(value)
+            || truthy(object.get("idleResets")),
     })
 }
 
@@ -329,6 +334,9 @@ fn account_json(account: &AgentAccount) -> Value {
             object.insert("resetCredits".to_string(), Value::String(text.clone()));
         }
         None => {}
+    }
+    if account.idle_resets {
+        object.insert("idleResets".to_string(), Value::Bool(true));
     }
     Value::Object(object)
 }

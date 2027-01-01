@@ -24,6 +24,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+#[cfg(not(ghostex_web))]
+use super::super::super::super::connect_app_modal::*;
+
 const ENDPOINT: &str = "/api/outsideApps";
 /// Opening the tunnel takes a while.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -84,6 +87,9 @@ pub(super) struct OutsideAppsView {
     confirming: Option<String>,
     /// The user's other computers with their projects, asked for when a change begins.
     computers: Vec<Value>,
+    /// Connecting an app, step by step, in the page's place.
+    #[cfg(not(ghostex_web))]
+    connecting: Option<gpui::Entity<GpuiConnectAppWindow>>,
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -143,6 +149,35 @@ fn app_line(app: &Value, now: i64) -> String {
     parts.join(" · ")
 }
 
+#[cfg(not(ghostex_web))]
+impl RemoteTab {
+    fn connect_app(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        use gpui::AppContext as _;
+        // The app gives its calls with the Settings window; without them its own window opens.
+        let Some(calls) = cx.try_global::<ConnectAppCallsInSettings>() else {
+            return self.post(json!({ "type": "openConnectApp" }), cx);
+        };
+        let calls = calls.0.clone();
+        let palette = self.tokens(cx).p.modal;
+        let tab = cx.weak_entity();
+        let host: ConnectAppHost = std::rc::Rc::new(move |command, cx| {
+            let _ = tab.update(cx, |tab, cx| match command {
+                ConnectAppCommand::Copied => {}
+                ConnectAppCommand::OpenUrl(url) => tab.open_url(&url, cx),
+                ConnectAppCommand::OpenSettings | ConnectAppCommand::Closed => {
+                    tab.outside_apps.connecting = None;
+                    tab.refresh_outside_apps(cx);
+                    cx.notify();
+                }
+            });
+        });
+        let steps =
+            cx.new(|cx| GpuiConnectAppWindow::new(palette, calls, host, window, cx).in_page());
+        self.outside_apps.connecting = Some(steps);
+        cx.notify();
+    }
+}
+
 impl RemoteTab {
     pub(super) fn refresh_outside_apps(&mut self, cx: &mut Context<Self>) {
         let changes = self.outside_apps.changes;
@@ -168,7 +203,24 @@ impl RemoteTab {
     }
 
     /// The window preview's states (bin/native_modal_demo/settings_f2_remote.rs).
-    pub(super) fn preview_outside_apps(&mut self, state: &str, cx: &mut Context<Self>) {
+    pub(super) fn preview_outside_apps(
+        &mut self,
+        state: &str,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(ghostex_web))]
+        if let Some(step) = state.strip_prefix("remote-apps-wizard-") {
+            self.connect_app(window, cx);
+            if let Some(steps) = &self.outside_apps.connecting {
+                steps.update(cx, |_, cx| {
+                    GpuiConnectAppWindow::preview_walk(step.to_string(), window, cx)
+                });
+            }
+            return;
+        }
+        #[cfg(ghostex_web)]
+        let _ = window;
         let view = &mut self.outside_apps;
         match state {
             "remote-apps-change" => {
@@ -233,6 +285,20 @@ pub(super) fn outside_apps_sections(
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
+    #[cfg(not(ghostex_web))]
+    if let Some(steps) = tab.outside_apps.connecting.clone() {
+        steps.update(cx, |steps, _| steps.palette = t.p.modal);
+        // As wide as in its own window: the lines are written for that.
+        let steps = div()
+            .w_full()
+            .max_w(px(CONNECT_APP_MODAL_WIDTH))
+            .mx_auto()
+            .py(px(8.0))
+            .child(steps);
+        return devices_section(t, "", None, None, vec![card_inset(steps)])
+            .into_iter()
+            .collect();
+    }
     let connect = row_button(
         t,
         "outside-apps-connect",
@@ -240,7 +306,12 @@ pub(super) fn outside_apps_sections(
         false,
         !tab.rpc_available(cx),
         None,
-        |tab: &mut RemoteTab, _, cx| tab.post(json!({ "type": "openConnectApp" }), cx),
+        |tab: &mut RemoteTab, window, cx| {
+            #[cfg(not(ghostex_web))]
+            tab.connect_app(window, cx);
+            #[cfg(ghostex_web)]
+            let _ = (tab, window, cx);
+        },
         cx,
     );
     let state = tab.outside_apps.state.clone().unwrap_or(Value::Null);
@@ -282,6 +353,33 @@ pub(super) fn outside_apps_sections(
     sections.extend(devices_section(t, "", None, None, way));
     sections.extend(devices_section(t, "Your apps", None, connect, rows));
     sections.extend(visitor_section(tab, t, &state, cx));
+    if let Some(command) = state["funnelOff"].as_str() {
+        let id = SharedString::from("outside-apps-funnel-off");
+        let copied = tab.copied.contains(&id);
+        let (key, value) = (id.clone(), command.to_string());
+        let copy = row_button(
+            t,
+            id,
+            if copied { "Copied" } else { "Copy command" },
+            false,
+            false,
+            None,
+            move |tab: &mut RemoteTab, _, cx| tab.copy(key.clone(), value.clone(), cx),
+            cx,
+        );
+        let help = ghostex_i18n::tr_args(
+            "When no app needs Funnel any more, run this in a terminal: {command}",
+            &[("command", command)],
+        );
+        let row = info_row(
+            t,
+            "outsideAppsFunnel",
+            "Switch off Tailscale Funnel",
+            help,
+            copy,
+        );
+        sections.extend(devices_section(t, "", None, None, vec![row]));
+    }
     if !none {
         let log = row_button(
             t,

@@ -101,7 +101,9 @@ impl NativeChatView {
                 mode: "queue",
             },
             SendPopupRow {
-                label: "Stash",
+                // User, 2027-01-01: "let's change the feature to be called "Queue & Pause" in the
+                // right click menu".
+                label: "Queue & Pause",
                 icon: "titlebar/player-pause.svg",
                 keys: if super::keyboard::tab_indents() {
                     String::new()

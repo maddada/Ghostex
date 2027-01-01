@@ -117,6 +117,7 @@ fn a_page_sent_with_cards_left_open_stays_in_the_inbox_run() {
     };
     let list = |pages: &[&str]| InboxList {
         projects: vec![InboxProject {
+            same: None,
             machine: MachineId::Local,
             computer: None,
             project_id: "project".to_string(),

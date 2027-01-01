@@ -20,6 +20,8 @@ use serde_json::Value;
 pub(crate) const QUEUE_ICON: &str = "titlebar/playlist-add.svg";
 /// Comment + queue, beside it (gx-chat-core `extras::suggestion_queue::comment`).
 pub(crate) const COMMENT_ICON: &str = "titlebar/message-plus.svg";
+/// Queue & Pause, between the two (gx-chat-core `extras::suggestion_queue::pause`).
+pub(crate) const PAUSE_ICON: &str = "titlebar/player-pause.svg";
 pub(crate) const DISMISS_ICON: &str = "titlebar/x.svg";
 /// The icon of an answer that queues a suggestion, with the user's comment or without.
 pub(crate) fn queue_answer_icon(answer: &Value) -> Option<&'static str> {
@@ -55,7 +57,13 @@ impl NativeChatView {
         if queue_it["queues"] != true || whole - room < LEAST_TITLE {
             return None;
         }
-        // Where only two fit, its card has it.
+        // Where only two fit, its card has them.
+        let pause = Some(&row["suggestion"]["pause"])
+            .filter(|pause| pause["command"].is_object())
+            .filter(|_| whole - room - dock_trail_button() >= LEAST_TITLE);
+        if pause.is_some() {
+            room += dock_trail_button();
+        }
         let comment = Some(&row["suggestion"]["comment"])
             .filter(|comment| comment.is_object())
             .filter(|_| whole - room - dock_trail_button() >= LEAST_TITLE)
@@ -72,12 +80,20 @@ impl NativeChatView {
                 .into_any_element()
             });
         let words = &row["suggestion"]["notNow"]["label"];
+        let none = Value::Null;
+        let pause_it = pause.unwrap_or(&none);
         let buttons = [
             (
                 "queue",
                 QUEUE_ICON,
                 &queue_it["label"],
                 &queue_it["command"],
+            ),
+            (
+                "pause",
+                PAUSE_ICON,
+                &pause_it["label"],
+                &pause_it["command"],
             ),
             ("dismiss", DISMISS_ICON, words, dismiss),
         ];
@@ -102,7 +118,7 @@ impl NativeChatView {
             })
             .collect();
         if let Some(comment) = comment {
-            buttons.insert(1, comment);
+            buttons.insert(buttons.len().min(1 + usize::from(pause.is_some())), comment);
         }
         let buttons = div()
             .flex_shrink_0()

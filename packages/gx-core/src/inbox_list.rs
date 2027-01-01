@@ -10,10 +10,12 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/inbox/ (reads each computer),
 //! apps/mobile/app/src/inbox/list.ts (the phone's copy of these rules).
 
+use std::collections::BTreeMap;
+
 use ghostex_i18n::{tr, tr_args};
 use serde_json::Value;
 
-use crate::keys::MachineId;
+use crate::keys::{MachineId, ProjectKey};
 
 pub const INBOX_READ_ENDPOINT: &str = "/api/readInbox";
 pub const INBOX_UPDATE_ENDPOINT: &str = "/api/updateInbox";
@@ -31,6 +33,8 @@ pub struct MachineInbox<'a> {
     pub order: &'a [String],
     /// The ids of all of its projects, also those the sidebar doesn't show.
     pub every: &'a [String],
+    /// What each project has in common with its copies on other computers (`same_project_keys`).
+    pub same: &'a BTreeMap<ProjectKey, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +43,8 @@ pub struct InboxProject {
     /// The computer's name, for a project of another computer.
     pub computer: Option<String>,
     pub project_id: String,
+    /// The same text for the same project on several computers; `None` for one that is only itself.
+    pub same: Option<String>,
     pub name: String,
     pub muted: bool,
     /// Muted with its Space, not by itself.
@@ -67,12 +73,27 @@ pub(crate) fn suggestion_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
     )
 }
 
-/// Secret requests lead what is urgent, the oldest of them first, whichever project they are from
-/// (CDXC:Secrets 2026-12-25 in gx-chat-core `extras/secret_requests.rs`); the rest keeps its order.
-pub(crate) fn secrets_first(row: &Value) -> (bool, i64) {
-    let secret = row["kind"] == "secret";
-    let at = row["at"].as_i64().filter(|_| secret);
-    (!secret, at.unwrap_or(0))
+/// A ping's place among the others, in a project and in Urgent over all of them: the newest first
+/// (CDXC:Inbox 2027-01-01 in gx-chat-core `extras/work_cards/dock.rs`). Secret requests still lead
+/// (CDXC:Secrets 2026-12-25 there in `extras/secret_requests.rs`), then the other notices:
+/// what gxserver itself is asked for, and a chat's or thread's approval, sign-in or usage limit
+/// (CDXC:Inbox 2026-12-26 there in `extras/notice_rows.rs`), the newest first in both. An
+/// approval that names no time waits now, so it is the newest.
+pub fn ping_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
+    let rank = if row["kind"] == "secret" {
+        0
+    } else if row["approvalRequest"].is_object()
+        || row["kind"] == "approval"
+        || row["kind"] == "wait"
+    {
+        1
+    } else {
+        2
+    };
+    (
+        rank,
+        std::cmp::Reverse(row["at"].as_i64().unwrap_or(i64::MAX)),
+    )
 }
 
 impl InboxProject {
@@ -156,7 +177,8 @@ impl InboxList {
     }
 
     /// The rows an agent has stopped for, with their project, for the Urgent group on top of the
-    /// list. One thing in the whole Inbox needs no group.
+    /// list, the newest first whichever project it is from. One thing in the whole Inbox needs no
+    /// group.
     pub fn urgent(&self) -> Vec<(&InboxProject, &Value)> {
         if self.shown().map(InboxProject::open).sum::<usize>() < 2 {
             return Vec::new();
@@ -166,7 +188,7 @@ impl InboxList {
             .flat_map(|project| project.pings.iter().map(move |row| (project, row)))
             .filter(|(_, row)| row["urgent"] == true)
             .collect();
-        rows.sort_by_key(|(_, row)| secrets_first(row));
+        rows.sort_by_key(|(_, row)| ping_order(row));
         rows
     }
 
@@ -209,6 +231,25 @@ impl InboxList {
         self.projects.iter().filter(|project| !project.muted)
     }
 
+    /// The lines of the Projects menu for `projects`: the copies of one project on several computers
+    /// are one line, where its first copy stands.
+    ///
+    /// CDXC:Inbox 2027-01-01 DECISION:
+    /// User: "in the filters if the same project is there mutliple times please group them like i see 5 "madda" home projects at least we should show the machine icon of each one next to its name but i prefer if we just merge them into 1 where makes sense more than showing each with machine icon". The same project is the same repository and folder, or every computer's Ghostex AI or Chats, never only the same name: those stay apart with their computer's icon. A line acts on all of its copies, and what each computer keeps changes only by a click.
+    pub fn lines<'a>(projects: Vec<&'a InboxProject>) -> Vec<Vec<&'a InboxProject>> {
+        let mut lines: Vec<Vec<&InboxProject>> = Vec::new();
+        for project in projects {
+            let line = project.same.as_ref().and_then(|same| {
+                (lines.iter_mut()).find(|line| line[0].same.as_ref() == Some(same))
+            });
+            match line {
+                Some(line) => line.push(project),
+                None => lines.push(vec![project]),
+            }
+        }
+        lines
+    }
+
     pub fn muted(&self) -> impl Iterator<Item = &InboxProject> {
         (self.projects.iter()).filter(|project| project.muted && !project.muted_by_space)
     }
@@ -247,8 +288,11 @@ impl InboxList {
     /// The Projects button: "All projects", "3 of 4 projects" while some are left out, or "No
     /// projects" when there is none that is ticked.
     pub fn projects_label(&self) -> String {
-        let all = self.choices().count();
-        let on = self.choices().filter(|project| !project.left_out).count();
+        let lines = Self::lines(self.choices().collect());
+        let all = lines.len();
+        let on = (lines.iter())
+            .filter(|line| line.iter().all(|project| !project.left_out))
+            .count();
         if self.nothing_picked() {
             tr("No projects").to_string()
         } else if on == all {
@@ -312,14 +356,19 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
                 let (review, finished) = rows(project, "finished")
                     .into_iter()
                     .partition(|row| row["review"].is_object());
-                InboxProject {
+                let key = ProjectKey {
                     machine: computer.machine.clone(),
-                    computer: (!computer.machine.is_local())
-                        .then(|| computer.machine_name.to_string()),
                     project_id: project["projectId"]
                         .as_str()
                         .unwrap_or_default()
                         .to_string(),
+                };
+                InboxProject {
+                    same: computer.same.get(&key).cloned(),
+                    machine: key.machine,
+                    computer: (!computer.machine.is_local())
+                        .then(|| computer.machine_name.to_string()),
+                    project_id: key.project_id,
                     name: project["name"].as_str().unwrap_or_default().to_string(),
                     muted: project["muted"] == true,
                     muted_by_space: project["mutedBySpace"] == true,
@@ -388,6 +437,7 @@ mod tests {
             list: Some(&list),
             order: &[],
             every: &every,
+            same: &BTreeMap::new(),
         }])
     }
 
@@ -412,5 +462,42 @@ mod tests {
         assert_eq!(list.projects_label(), "0 of 1 projects");
         assert!(list.waits_unticked());
         assert!(joined(unticked, &["a"]).nothing_picked());
+    }
+
+    #[test]
+    fn urgent_is_newest_first_over_all_projects() {
+        let list = joined(
+            json!([
+                { "projectId": "a", "name": "a", "pings": [
+                    { "id": "secret-old", "kind": "secret", "urgent": true, "at": 10 },
+                    { "id": "a-new", "urgent": true, "at": 50 },
+                    { "id": "a-old", "urgent": true, "at": 20 },
+                    { "id": "approval-old", "kind": "approval", "urgent": true, "at": 12 },
+                ] },
+                { "projectId": "b", "name": "b", "pings": [
+                    { "id": "secret-new", "kind": "secret", "urgent": true, "at": 15 },
+                    { "id": "b-now", "kind": "approval", "urgent": true, "at": null },
+                    { "id": "b-newest", "urgent": true, "at": 60 },
+                    { "id": "b-middle", "urgent": true, "at": 30 },
+                ] },
+            ]),
+            &["a", "b"],
+        );
+        let ids: Vec<&str> = (list.urgent().iter())
+            .filter_map(|(_, row)| row["id"].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "secret-new",
+                "secret-old",
+                "b-now",
+                "approval-old",
+                "b-newest",
+                "a-new",
+                "b-middle",
+                "a-old"
+            ]
+        );
     }
 }

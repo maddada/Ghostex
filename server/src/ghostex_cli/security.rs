@@ -97,9 +97,7 @@ pub(crate) fn render(result: &Value) -> String {
             .as_i64()
             .and_then(chrono::DateTime::from_timestamp_millis)
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d %H:%M")
-                    .to_string()
+                crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%Y-%m-%d {time}")
             })
             .unwrap_or_default();
         let text = |key: &str| entry[key].as_str().unwrap_or_default().to_string();

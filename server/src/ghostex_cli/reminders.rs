@@ -115,9 +115,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 fn local_time(iso: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso)
         .map(|date| {
-            date.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
+            crate::clock_text::moment(&date.with_timezone(&chrono::Local), "%Y-%m-%d {time}")
         })
         .unwrap_or_else(|_| iso.to_string())
 }

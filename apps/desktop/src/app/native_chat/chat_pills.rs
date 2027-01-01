@@ -1,4 +1,4 @@
-//! The pills on the working card (working_card.rs) and the floating menu each one opens (Tasks
+//! The pills in the chat box's strip and the floating menu each one opens (Tasks
 //! opens the Session details panel instead wherever that panel can show, session_details/). Always
 //! leftmost, two icon pills: "Scroll to bottom" and "Previous question". Then Threads, Tasks,
 //! Subagents and Background, whose labels, counts and order come from the core (`chatPills`,

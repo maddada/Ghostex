@@ -358,9 +358,19 @@ fn is_worth_drawing(body: &Body, cx: &App) -> bool {
     }
 }
 
-/// A terminal is attached before the first it has to show arrives. It says so when that does.
+/// It had nothing to show yet as it was last drawn. A terminal is attached before the first it has to
+/// show arrives, and a web page runs before it draws. Both say so when that comes.
 fn was_blank(body: &Body, cx: &App) -> bool {
-    matches!(body, Body::Terminal(pane) if pane.read(cx).was_blank(cx))
+    match body {
+        Body::Terminal(pane) => pane.read(cx).was_blank(cx),
+        Body::Page(pane) => pane.read(cx).was_blank(cx),
+        Body::View(pane) => pane.read(cx).was_blank(cx),
+        Body::Chat(_) | Body::Failed(_) => false,
+    }
+}
+
+fn had_no_page(body: &Body, cx: &App) -> bool {
+    !matches!(body, Body::Terminal(_)) && was_blank(body, cx)
 }
 
 /// Its chat asks for a secret, which is not for the disk however well its field hides it.
@@ -453,12 +463,15 @@ impl Pictures {
         let leaving = leaving.map(|(id, size)| (*id, *size)).collect::<Vec<_>>();
         for (id, size) in leaving {
             let shows = |body: &&Body| {
-                let blank = body.waits(cx) || was_blank(body, cx);
+                let blank = body.waits(cx) || body.arrives(cx) || was_blank(body, cx);
                 !blank && !sleeps(body, cx) && !body.lacks_its_page(cx)
             };
             let Some(body) = body(id).filter(shows) else {
                 continue;
             };
+            if self.outlives_a_start(id, body, cx) {
+                continue;
+            }
             let Some((group, missing)) = window.capture_shown(id.0, &body.view()) else {
                 continue;
             };
@@ -478,6 +491,20 @@ impl Pictures {
                 Err(error) => log::error!("no picture of an island that leaves: {error:#}"),
             }
         }
+    }
+
+    /// Its web page was started since its picture was taken, and still loads. The picture says more
+    /// until that is done.
+    fn outlives_a_start(&self, id: ContentId, body: &Body, cx: &App) -> bool {
+        let since = match body {
+            Body::Page(pane) => pane.read(cx).loads_since(cx),
+            Body::View(pane) => pane.read(cx).loads_since(cx),
+            Body::Chat(_) | Body::Terminal(_) | Body::Failed(_) => None,
+        };
+        let picture = self.kept.get(&id).filter(|picture| picture.is_there());
+        let before =
+            |(picture, since): (&Picture, Instant)| picture.is_saved() || picture.taken < since;
+        picture.zip(since).is_some_and(before)
     }
 
     /// Whether a picture of it may show that its chat asks for a secret. Asked with every draw.
@@ -684,7 +711,10 @@ impl Pictures {
     ) -> AnyElement {
         let private = self.is_private(look.id, look.body, cx);
         if look.scale == 1.0 {
-            self.live_now.insert(look.id, look.place.size);
+            // What waits shows a stand-in, and may have what it waits for by the next frame.
+            if !look.body.waits(cx) {
+                self.live_now.insert(look.id, look.place.size);
+            }
             return live(look.body);
         }
         self.small = true;
@@ -727,7 +757,9 @@ impl Pictures {
                     let typed_in = body.painted_focused(cx);
                     let group = window.record_element(id.0, whole, live(&body), cx);
                     body.set_painted_focused(typed_in, cx);
-                    if blank || drawn.borrow().is_some() && was_blank(&body, cx) {
+                    // What it showed before stays, or the card of a page that never drew.
+                    let was_blank = drawn.borrow().is_some() && was_blank(&body, cx);
+                    if blank || was_blank || had_no_page(&body, cx) {
                         return;
                     }
                     match window.draw_group(&group, workspace_column_background()) {
@@ -772,6 +804,15 @@ impl Pictures {
             if picture.failed() {
                 return false;
             }
+            // Its pane says so when its page has loaded.
+            if self.outlives_a_start(id, look.body, cx) {
+                return false;
+            }
+            // Its page says so when it draws. Until then another try would show no more.
+            let tried = !picture.stale && same_size(picture.size, size);
+            if tried && had_no_page(look.body, cx) {
+                return false;
+            }
             if picture.trouble.borrow().tries > 0 {
                 let wait = ONCE_MORE.saturating_sub(picture.taken.elapsed());
                 if !wait.is_zero() {
@@ -805,6 +846,7 @@ impl Pictures {
             self.owed.insert(id);
         }
         if self.live.get(&id).is_some_and(|had| same_size(*had, size))
+            && !was_blank(look.body, cx)
             && let Some((group, missing)) = window.capture_shown(id.0, &look.body.view())
         {
             let part = missing > UNDER_THE_BORDER;
@@ -851,8 +893,12 @@ impl Pictures {
         }
         self.owed.remove(&id);
         let blank = look.body.waits(cx);
+        let before = self.kept.get(&id).map(|picture| picture.taken);
+        let before = before.filter(|_| had_no_page(look.body, cx));
         let picture = self.take(id, size, stands);
         (picture.stale, picture.unsaved) = (blank, !blank);
+        // Nothing new comes of a page that has not drawn, so what stays is as old as it was.
+        picture.taken = before.unwrap_or(picture.taken);
         true
     }
 

@@ -187,6 +187,17 @@ pub fn build_identity_of(health: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
+/// The file in an app folder that names the build of its gxserver and the commit it came from.
+pub fn build_identity_file(app: &Path) -> PathBuf {
+    app.join(if cfg!(windows) {
+        "resources/build-identity.json"
+    } else if cfg!(target_os = "macos") {
+        "Contents/Resources/Web/gxserver/build-identity.json"
+    } else {
+        "gxserver/build-identity.json"
+    })
+}
+
 /// The `buildIdentity` recorded in a gxserver package folder's build-identity.json.
 pub fn read_build_identity(identity_file: &Path) -> Option<String> {
     let text = fs::read_to_string(identity_file).ok()?;

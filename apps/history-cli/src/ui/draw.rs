@@ -4,6 +4,7 @@ use crate::model::TranscriptBlock;
 use crate::model::TranscriptKind;
 use chrono::DateTime;
 use chrono::Local;
+use chrono::Timelike as _;
 use ratatui::layout::Constraint;
 use ratatui::layout::Direction;
 use ratatui::layout::Layout;
@@ -609,7 +610,11 @@ fn agent_style(agent: Agent) -> Style {
 
 fn format_timestamp(ts: i64) -> String {
     DateTime::from_timestamp(ts, 0)
-        .map(|dt| dt.with_timezone(&Local).format("%b %-d %H:%M").to_string())
+        .map(|dt| {
+            let at = dt.with_timezone(&Local);
+            let pattern = ghostex_i18n::clock::pattern("%b %-d {time}", at.hour(), at.minute(), 0);
+            at.format(&pattern).to_string()
+        })
         .unwrap_or_else(|| "unknown".to_string())
 }
 

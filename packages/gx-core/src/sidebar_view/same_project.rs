@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use ghostex_gx_protocol::PresentationProject;
 
+use super::merged::{HOME_KEY, NO_PROJECT_KEY};
 use crate::presentation_store::PresentationStore;
 use crate::unified_sidebar::repo::{
     folder_in_repository, merge_repo_identities, project_repo_key, repo_identity, RepoIdentity,
@@ -29,49 +30,58 @@ pub(crate) fn identity(project: &PresentationProject) -> Option<RepoIdentity> {
     (!identity.key.starts_with("dir:")).then_some(identity)
 }
 
+/// The same for each project of every computer, as one text two copies share. Ghostex AI's and the
+/// chats' projects are one across computers too, as in the merge (merged.rs `identity_of`).
+pub fn same_project_keys(store: &PresentationStore) -> BTreeMap<ProjectKey, String> {
+    let mut keys = BTreeMap::new();
+    let mut known: Vec<(ProjectKey, RepoIdentity, Option<String>)> = Vec::new();
+    for (machine, entry) in store.machines() {
+        let projects = entry.loaded().into_iter();
+        for project in projects.flat_map(|loaded| loaded.projects()) {
+            let key = ProjectKey {
+                machine: MachineId::clone(machine),
+                project_id: project.project_id.clone(),
+            };
+            if project.is_home {
+                keys.insert(key, HOME_KEY.to_string());
+            } else if project.is_no_project {
+                keys.insert(key, NO_PROJECT_KEY.to_string());
+            } else if let Some(identity) = identity(project) {
+                let folder = folder_in_repository(
+                    project.path.as_deref().unwrap_or_default(),
+                    project.git_repository_root_path.as_deref(),
+                );
+                known.push((key, identity, folder));
+            }
+        }
+    }
+    let canonical: BTreeMap<String, RepoIdentity> =
+        merge_repo_identities(known.iter().map(|(_, identity, _)| identity));
+    keys.extend(known.into_iter().map(|(key, identity, folder)| {
+        let of = canonical.get(&identity.key).unwrap_or(&identity);
+        (key, project_repo_key(&of.key, folder.as_deref()))
+    }));
+    keys
+}
+
 /// The copies of `project` on every other computer that is connected.
 pub fn copies_on_other_computers(
     store: &PresentationStore,
     project: &ProjectKey,
 ) -> Vec<ProjectKey> {
-    let known: Vec<(ProjectKey, RepoIdentity, Option<String>)> = store
-        .machines()
-        .filter_map(|(machine, entry)| Some((machine, entry.loaded()?)))
-        .flat_map(|(machine, loaded)| {
-            loaded.projects().iter().filter_map(|project| {
-                let folder = folder_in_repository(
-                    project.path.as_deref().unwrap_or_default(),
-                    project.git_repository_root_path.as_deref(),
-                );
-                let key = ProjectKey {
-                    machine: MachineId::clone(machine),
-                    project_id: project.project_id.clone(),
-                };
-                Some((key, identity(project)?, folder))
-            })
-        })
-        .collect();
-    let canonical: BTreeMap<String, RepoIdentity> =
-        merge_repo_identities(known.iter().map(|(_, identity, _)| identity));
-    let key_of = |identity: &RepoIdentity, folder: &Option<String>| {
-        let key = canonical.get(&identity.key).unwrap_or(identity);
-        project_repo_key(&key.key, folder.as_deref())
-    };
-    let Some(wanted) = (known.iter())
-        .find(|(key, ..)| key == project)
-        .map(|(_, identity, folder)| key_of(identity, folder))
-    else {
+    let keys = same_project_keys(store);
+    let Some(wanted) = keys.get(project) else {
         return Vec::new();
     };
-    (known.iter())
-        .filter(|(key, identity, folder)| {
-            key.machine != project.machine
-                && key_of(identity, folder) == wanted
-                && (key.machine.is_local()
-                    || (store.machine(&key.machine)).is_some_and(|entry| {
-                        entry.connection().phase == crate::ConnectionPhase::Live
-                    }))
+    let connected = |machine: &MachineId| {
+        machine.is_local()
+            || (store.machine(machine))
+                .is_some_and(|entry| entry.connection().phase == crate::ConnectionPhase::Live)
+    };
+    (keys.iter())
+        .filter(|(key, of)| {
+            key.machine != project.machine && *of == wanted && connected(&key.machine)
         })
-        .map(|(key, ..)| key.clone())
+        .map(|(key, _)| key.clone())
         .collect()
 }

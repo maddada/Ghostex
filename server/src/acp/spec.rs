@@ -1566,6 +1566,9 @@ pub(crate) fn build_ghostex_claude_settings_json(
         settings.insert("env".to_string(), serde_json::Value::Object(env_map));
     }
     crate::agents::write_compaction_into_settings(&mut settings);
+    if crate::coordinators::launched_as_coordinator() || crate::coordinators::launched_as_worker() {
+        crate::agents::claude_managed_settings::write_into(&mut settings);
+    }
     crate::model_switch_question::write_into_settings(
         &mut settings,
         profile,
