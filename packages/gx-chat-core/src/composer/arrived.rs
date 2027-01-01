@@ -60,8 +60,18 @@ struct Ask {
     takes_back: bool,
     /// Its row is gone, and the computer has not heard yet that the message was taken back.
     gone: bool,
-    /// The reader has its words back and does not know yet whether that was too late.
-    tell: bool,
+    tell: Tell,
+}
+
+/// What the reader, who has the words back, still hears about a message that is `gone`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tell {
+    /// That the agent has it, or that the computer can't tell.
+    IfArrived,
+    /// The same, and also when the computer does not promise to refuse it: it may still come.
+    InDoubt,
+    /// Nothing: it was said already that the agent may have it.
+    Told,
 }
 
 /// This file's part of the chat state.
@@ -148,7 +158,7 @@ fn position(state: &mut ChatState, id: &str) -> usize {
             denied: false,
             takes_back: false,
             gone: false,
-            tell: false,
+            tell: Tell::IfArrived,
         });
         asks.len() - 1
     })
@@ -161,21 +171,21 @@ pub(crate) fn take_back(state: &mut ChatState, id: &str) -> Vec<Effect> {
     let reachable = computer::reachable(state);
     let at = position(state, id);
     let ask = &mut state.composer.arrivals.asks[at];
-    let known = std::mem::replace(&mut ask.gone, true);
-    ask.tell |= reachable;
-    if reachable || known {
+    let told = ask.gone && ask.tell == Tell::Told;
+    ask.gone = true;
+    ask.tell = if reachable { Tell::InDoubt } else { Tell::Told };
+    if reachable || told {
         return Vec::new();
     }
     vec![could_not_ask(state)]
 }
 
-/// The same for one that was taken back before the app was closed: the reader has its words, and
-/// hears only when it was too late.
+/// The same for one that most likely never left, or that was taken back before the app was closed:
+/// the reader hears of it only when it was too late. The computer may have its own copy, made for
+/// the time of the Unsend (`composer/unsend.rs`), which goes as soon as it wakes up.
 pub(crate) fn refuse_later(state: &mut ChatState, id: &str) {
     let at = position(state, id);
-    let ask = &mut state.composer.arrivals.asks[at];
-    ask.gone = true;
-    ask.tell = true;
+    state.composer.arrivals.asks[at].gone = true;
 }
 
 fn could_not_ask(state: &ChatState) -> Effect {
@@ -272,6 +282,7 @@ fn grant(
             state.composer.arrivals.asks.extend(ask.map(|ask| Ask {
                 wish: None,
                 gone: true,
+                tell: Tell::Told,
                 ..ask
             }));
             effects.push(could_not_ask(state));
@@ -358,15 +369,14 @@ fn answered(
         } else {
             let tell = ask.tell;
             forget(state, Some(&id));
+            let says =
+                |what: &str| matches!(outcome, RpcOutcome::Ok { result } if result[what] == true);
             if taken_back {
                 another_id(state, &id);
-            } else if tell {
-                let sent = matches!(outcome, RpcOutcome::Ok { result } if result["sent"] == true);
-                return vec![if sent {
-                    too_late(state)
-                } else {
-                    toast(MAY_HAVE_IT.to_string())
-                }];
+            } else if tell != Tell::Told && says("sent") {
+                return vec![too_late(state)];
+            } else if tell == Tell::InDoubt || tell == Tell::IfArrived && says("unknown") {
+                return vec![toast(MAY_HAVE_IT.to_string())];
             }
         }
         return Vec::new();

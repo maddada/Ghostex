@@ -170,6 +170,8 @@ struct App {
     /// The text field, and the draft version it stands under.
     field: String,
     version: (String, i64),
+    /// What came back last and leads the field, and whether it is still on its way there.
+    came_back: Option<(String, bool)>,
 }
 
 struct Message {
@@ -474,6 +476,7 @@ impl World {
             timer: 0,
             field: String::new(),
             version: (format!("new-{}", self.run), 1),
+            came_back: None,
         };
         if known {
             app.computer.send_wait_ms = Some(SEND_WAIT);
@@ -621,6 +624,9 @@ impl World {
             Effect::SetComposerText { content, .. } => {
                 self.note_boxed(&content);
                 if let Some(app) = &mut self.app {
+                    if let Some((text, on_its_way)) = &mut app.came_back {
+                        *on_its_way &= !content.starts_with(text.as_str());
+                    }
                     app.field = content;
                     app.version.1 += 1;
                 }
@@ -747,10 +753,20 @@ impl World {
                 let text = params["text"].as_str().unwrap_or_default().to_string();
                 self.tell(format!("back to the chat box: {text:?}"));
                 self.note_boxed(&text);
-                let Some(app) = &self.app else { return };
-                let current = app.field.clone();
+                let Some(app) = &mut self.app else { return };
+                // `failed` in apps/mobile/app/src/chat/rust/composer.ts.
+                let (mut back, mut current) = (text.clone(), app.field.clone());
+                if let Some((before, on_its_way)) = &app.came_back {
+                    let behind = current.strip_prefix(&format!("{before}\n"));
+                    let behind = behind.or((current == *before).then_some(""));
+                    if *on_its_way || behind.is_some() && *before != text {
+                        back = format!("{before}\n{text}");
+                        current = behind.map_or(current.clone(), str::to_string);
+                    }
+                }
+                app.came_back = Some((back.clone(), true));
                 self.answer_app(action(
-                    json!({ "type": "restoreSubmission", "text": text, "current": current }),
+                    json!({ "type": "restoreSubmission", "text": back, "current": current }),
                 ));
             }
             "draftSubmitted" if params["method"] == "handoff" => {
@@ -1323,7 +1339,13 @@ impl World {
             }
             "check" => {
                 let id = params["sendRequestId"].as_str().unwrap_or_default();
-                let held = matches!(self.computer.copies.get(&hold), Some(Copy::Waiting(..)));
+                let mut held = matches!(self.computer.copies.get(&hold), Some(Copy::Waiting(..)));
+                if held && params["takeBack"] == true {
+                    self.computer
+                        .copies
+                        .insert(hold.clone(), Copy::Dropped(now));
+                    held = false;
+                }
                 let (sending, sent, unknown) = match self.computer.ledger.get(id) {
                     Some((Entry::Sending { .. }, _)) => (true, false, false),
                     Some((Entry::Sent, _)) => (false, true, false),

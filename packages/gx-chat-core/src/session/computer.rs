@@ -176,6 +176,8 @@ pub struct ComputerState {
     offline_since_ms: Option<f64>,
     holds: Vec<Hold>,
     list_request: Option<u64>,
+    /// What another computer holds was read since this chat opened.
+    list_read: bool,
     /// `cancelHeldSessionChatSend` calls in flight, and whether the text goes back to the box.
     cancels: Vec<Cancel>,
     /// Messages whose hold got no answer, so another computer may hold them all the same.
@@ -520,17 +522,23 @@ pub(crate) fn cancel_kept(
 ) -> Option<Vec<Effect>> {
     let echo_id = prompt_id.strip_prefix(KEPT_PREFIX)?;
     let mut unsent = state.composer.unsent.iter_mut();
+    let mut never_left = None;
     // Until the computer has answered whether it has the message already, it is one that waits for
     // the person (`composer/arrived.rs`).
     if let Some(unsent) = unsent.find(|unsent| unsent.echo.id == echo_id) {
         unsent.waits = false;
+        never_left = (unsent.send_request_id.clone()).filter(|_| !unsent.uncertain);
     }
     changed_rows(state);
     let row = format!(
         "{}{echo_id}",
         crate::composer::delivery::UNSENT_PROMPT_PREFIX
     );
-    Some(crate::composer::delivery::edit_unsent(state, context, &row))
+    let effects = crate::composer::delivery::edit_unsent(state, context, &row);
+    if let Some(id) = never_left {
+        crate::composer::arrived::refuse_later(state, &id);
+    }
+    Some(effects)
 }
 
 /// A new message is about to leave: what is kept for the computer goes ahead of it, and so does
@@ -542,8 +550,11 @@ pub(crate) fn kept_go_first(state: &mut ChatState, context: &ChatContext) -> Vec
 }
 
 /// The computer is there, and another one still holds messages for it: those go first, one by one.
+/// In a chat that was just opened it may, until its list is read.
 fn watch_held(state: &mut ChatState, context: &ChatContext) {
-    let waits = holds_earlier(state) && !holds_sends(state) && takes_an_id_once(state);
+    let may_hold = !state.session.computer.list_read && keeps_earlier(state);
+    let waits =
+        (holds_earlier(state) || may_hold) && !holds_sends(state) && takes_an_id_once(state);
     let computer = &mut state.session.computer;
     if waits {
         computer.held_still_since_ms.get_or_insert(context.now_ms);
@@ -851,6 +862,8 @@ pub fn cancel(state: &mut ChatState, id: &str) -> Vec<Effect> {
     let mut effects = vec![restore(state, held.text, send_id.clone())];
     if held.tried {
         effects.extend(took_back(state, send_id.as_deref()));
+    } else if let Some(id) = send_id.as_deref().filter(|_| keeps_here(state)) {
+        crate::composer::arrived::refuse_later(state, id);
     }
     // A hold still on its way to gxserver is cancelled once it answers (`settle`).
     if held.id.starts_with(&format!("{HELD_PREFIX}local-")) {
@@ -1114,12 +1127,18 @@ fn settle_call(
     }
     if computer.list_request == Some(request_id) {
         computer.list_request = None;
-        let RpcOutcome::Ok { result } = outcome else {
-            // Read again by itself; whatever was pressed is not refused by it.
-            state.core.claim_refusal();
-            arm_poll(state, context);
-            return Vec::new();
+        let result = match outcome {
+            RpcOutcome::Ok { result } => result,
+            RpcOutcome::Err { code, .. } => {
+                // A computer too old for the question holds nothing.
+                computer.list_read |= !unanswered(code.as_deref());
+                // Read again by itself; whatever was pressed is not refused by it.
+                state.core.claim_refusal();
+                arm_poll(state, context);
+                return settle_kept(state, context);
+            }
         };
+        computer.list_read = true;
         let before = state.session.computer.held.len();
         let mut effects = adopt_list(state, result, context);
         let computer = &mut state.session.computer;
@@ -1419,7 +1438,8 @@ fn arm_poll(state: &mut ChatState, context: &ChatContext) {
     let next = unsure
         .map(|hold| hold.look_at_ms)
         .fold(f64::INFINITY, f64::min);
-    let wait = if computer.held.is_empty() {
+    let waited_for = computer.held_still_since_ms.is_some() && !computer.list_read;
+    let wait = if computer.held.is_empty() && !waited_for {
         (next - context.now_ms).max(HELD_POLL_MS)
     } else {
         HELD_POLL_MS

@@ -2527,6 +2527,77 @@ fn a_call_from_the_day_before_is_not_made_again() {
     assert_eq!(phone.boxed, ["hello"]);
 }
 
+/// The chat's computer made its own copy for the time of the Unsend and fell asleep: Cancel has it
+/// dropped there, without a word unless it was too late.
+#[test]
+fn a_cancelled_message_is_refused_by_its_computer_later() {
+    let too_late = "Too late: Windows PC already has this message.";
+    for (answer, told) in [
+        (
+            json!({ "waiting": false, "sent": false, "takenBack": true }),
+            None,
+        ),
+        (json!({ "waiting": false, "sent": false }), None),
+        (json!({ "waiting": false, "sent": true }), Some(too_late)),
+    ] {
+        let mut phone = Phone::keeping();
+        phone.away_for_long();
+        phone.send("hello", "id-1");
+        phone.refused(Hold, "noHoldComputer");
+        phone.press("removeQueue", "hello");
+        assert_eq!(phone.boxed, ["hello"]);
+        assert!(phone.toasts.is_empty());
+        assert_eq!(phone.called(Ask), 0);
+        phone.offline(false);
+        assert_eq!(asked_last(&phone)["takeBack"], true);
+        phone.says_of_it(answer);
+        assert_eq!(phone.toasts, Vec::from_iter(told));
+        phone.wait(300_000.0);
+        assert_eq!((phone.called(Ask), phone.called(Send)), (1, 0));
+    }
+}
+
+/// Opened again, the chat does not know yet what another computer holds: a message kept here waits
+/// for that list, and behind what is on it, but not for long.
+#[test]
+fn a_kept_message_waits_for_the_list_of_another_computer() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("second", "id-2");
+    phone.refused(Hold, "noHoldComputer");
+    let there = |again: &mut Phone| {
+        again.computer.send_wait_ms = Some(ALONE_MS);
+        again.offline(false);
+    };
+    let mut again = phone.reopened(true);
+    there(&mut again);
+    assert_eq!(again.ids(Send), ["id-2"], "nothing is held");
+
+    let mut again = phone.reopened(true);
+    again.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    there(&mut again);
+    assert_eq!(again.called(Send), 0);
+    again.held.clear();
+    again.wait(6_000.0);
+    assert_eq!(again.ids(Send), ["id-2"]);
+
+    let (key, record) = phone.record.clone().expect("the device keeps it");
+    let mut again = Phone::new(None);
+    again.now_ms = phone.now_ms + 5_000.0;
+    again.computer.keeps_sends = true;
+    again.holder_away = true;
+    there(&mut again);
+    again.drive(Event::StorageLoaded {
+        key,
+        value: Some(record),
+    });
+    again.wait(20_000.0);
+    assert_eq!(again.called(Send), 0);
+    again.wait(20_000.0);
+    assert_eq!(again.ids(Send), ["id-2"]);
+}
+
 /// Closed while another computer is asked to hold the message, which then does: Cancel takes it off
 /// there once its list can be read.
 #[test]

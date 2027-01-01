@@ -81,6 +81,17 @@ async fn a_copy_that_comes_after_its_message_was_taken_back_reaches_no_agent() {
     assert_eq!(ask("removed", true).await["result"], taken_back);
     let refused = send("removed", "two").await;
     assert_eq!(refused["error"], "sendTakenBack", "{refused}");
+    // This computer's own copy still waits for its time: it is dropped.
+    let hold = |id: &str| {
+        let body = json!({ "text": "own copy", "sendRequestId": id });
+        let params = json!({ "op": "hold", "holdId": format!("hold-{id}"), "forMs": 300,
+            "method": "sendSessionChatMessage", "body": body });
+        call("/api/holdSessionChatAnswer", params)
+    };
+    assert_eq!(hold("copied").await["ok"], true);
+    assert_eq!(ask("copied", false).await["result"]["waiting"], true);
+    assert_eq!(ask("copied", true).await["result"], taken_back);
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
     // The words under another id are a new message.
     let sent = send("edited", "three").await;
     assert_eq!(sent["ok"], true, "{sent}");
