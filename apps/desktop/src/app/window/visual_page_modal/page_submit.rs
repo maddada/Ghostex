@@ -197,7 +197,12 @@ impl GpuiVisualPageModalWindow {
 
     /// Undo on what this window sends opens the page as it was opened.
     fn sent_from(&self) -> PageSentFrom {
-        let mut message = json!({ "type": "open", "modal": "visualPage", "url": self.url });
+        let mut message = json!({
+            "type": "open",
+            "modal": "visualPage",
+            "url": self.url,
+            "step": self.step,
+        });
         if self.title_known {
             message["title"] = json!(self.title);
         }

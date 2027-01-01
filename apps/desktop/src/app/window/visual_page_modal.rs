@@ -1343,6 +1343,10 @@ impl GpuiVisualPageModalWindow {
         cx.notify();
     }
 
+    pub(crate) fn step(&self) -> Option<PageStep> {
+        self.step
+    }
+
     /// Whether Previous or Next was just pressed on this page.
     pub(crate) fn stepped_away(&self) -> bool {
         self.stepped_at

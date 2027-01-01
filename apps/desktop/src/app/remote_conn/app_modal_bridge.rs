@@ -499,6 +499,13 @@ impl GhostexGpuiApp {
                         open_message[*field] = serde_json::json!(value);
                     }
                 }
+                // The one field of a page that is no string: its place in the list it was opened
+                // from, `{at, of}`, read as just that by `open_gpui_visual_page_modal`.
+                if modal == GpuiAppModalKind::VisualPage
+                    && let Some(step) = message.get("step")
+                {
+                    open_message["step"] = step.clone();
+                }
                 open_message
             } else {
                 message
