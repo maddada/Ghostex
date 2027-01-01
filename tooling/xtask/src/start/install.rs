@@ -15,7 +15,7 @@ impl Start {
     pub fn install_and_launch(&self) -> Res {
         self.replace_and_launch()?;
         if self.isolated.is_none() {
-            crate::up::installed();
+            crate::up::installed(&self.installed_app_path);
         }
         Ok(())
     }

@@ -185,6 +185,10 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
             "Ghostex cargo up".into(),
             &path,
         )?);
+        let began = Instant::now();
+        while worker_pid().is_none() && began.elapsed() < START_PATIENCE {
+            sleep_ms(100);
+        }
         Ok(None)
     }
 }

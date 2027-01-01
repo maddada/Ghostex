@@ -483,7 +483,6 @@ fn on_disk(about: &fs::Metadata) -> u64 {
     about.len()
 }
 
-/// Brings what this command made back to its limits. Never fails an update.
 /// A version is a folder, or one archive with its checksum beside it.
 fn remove_download(path: &Path) -> Res {
     if !path.is_file() {
@@ -498,6 +497,7 @@ fn in_use(folder: &Path) -> bool {
     fs::File::open(folder.join(".cargo-lock")).is_ok_and(|lock| lock.try_lock().is_err())
 }
 
+/// Brings what this command made back to its limits. Never fails an update.
 pub fn trim() {
     let _ = remove(&folder().join("previous.new"));
     let mut own = own_downloads(&state());

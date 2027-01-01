@@ -289,9 +289,9 @@ pub fn refused(why: &str) {
     }
 }
 
-/// Any finished install, also a plain start's, repairs one that broke off.
-pub fn installed() {
-    if store::is_replacing() {
+/// Any finished install over the same app, also a plain start's, repairs one that broke off.
+pub fn installed(app: &Path) {
+    if app == rebuild::installed_app() && store::is_replacing() {
         let _ = store::mark_replacing(false);
     }
 }
