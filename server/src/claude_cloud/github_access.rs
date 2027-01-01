@@ -85,7 +85,7 @@ pub(super) fn ask_to_connect(
         ),
         (Asked::Card(tag), false) => (
             tag,
-            format!("{refused} Connect GitHub on the card, and it starts by itself."),
+            format!("{refused} It can start once GitHub is connected."),
         ),
         (Asked::NotNow, true) => (String::new(), refused),
         (Asked::NotNow, false) => return None,
