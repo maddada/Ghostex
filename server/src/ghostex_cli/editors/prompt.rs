@@ -81,7 +81,7 @@ pub fn prompt_editor_command(args: &[String]) -> CliResult<()> {
     if selection.kind == "code-server" {
         return run_code_server_prompt_editor(&selection.command_args, &cwd);
     }
-    run_editor_inline(&selection.command_args, &cwd)
+    run_machine_editor(&selection.command_args, &cwd, &resolved_file_path)
 }
 
 /// CDXC:PromptEditor 2026-09-23 WHY:
@@ -497,11 +497,11 @@ pub(super) fn machine_editor_args(command: &str, file_path: &str) -> Vec<String>
 }
 
 /// CDXC:PromptEditor 2027-01-01 WHY:
-/// PowerShell's `&` waits for a console program but not for one with a window: Notepad opened, `ghostex prompt-editor` ended at once, and the agent took its file back before anyone had typed, so what they wrote was lost. Piping the call would make PowerShell wait, but takes the screen away from a console editor such as vim. So the editor starts as before, and the script then waits for what it started itself (by parent and start time: the profile may have started something that stays, and Windows reuses process ids).
+/// PowerShell's `&` waits for a console program but not for one with a window: Notepad opened, `ghostex prompt-editor` ended at once, and the agent took its file back before anyone had typed, so what they wrote was lost. Piping the call would make PowerShell wait, but takes the screen away from a console editor such as vim. So the editor starts as before, and the script then waits for what it started itself (by parent and start time: the profile may have started something that stays, and Windows reuses process ids; 50 ms back because Windows may stamp a new process by a coarser clock).
 #[cfg(any(windows, test))]
 pub(super) fn windows_machine_editor_script(command: &str, file_path: &str) -> String {
     format!(
-        "$gxStart = Get-Date\n\
+        "$gxStart = (Get-Date).AddMilliseconds(-50)\n\
          & {command} '{}'\n\
          $gxCode = $LASTEXITCODE\n\
          Get-CimInstance Win32_Process -Filter \"ParentProcessId=$PID\" -ErrorAction SilentlyContinue | \
