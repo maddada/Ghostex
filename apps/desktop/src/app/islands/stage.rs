@@ -179,6 +179,8 @@ pub(crate) struct IslandsStage {
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
     /// visible while its menu is open.
     pub(super) open_menu_trigger: Option<String>,
+    /// The pane whose row in the sidebar is under the pointer (open_rows.rs).
+    pub(super) pointed_at: Option<ContentId>,
 }
 
 /// The islands stopped sliding, so what waited for that can go on.
@@ -238,6 +240,7 @@ impl IslandsStage {
             bars: RefCell::default(),
             ground_cards: GroundCards::default(),
             open_menu_trigger: None,
+            pointed_at: None,
         }
     }
 

@@ -177,6 +177,9 @@ impl GhostexGpuiApp {
             || machine_fold_lead
                 .as_ref()
                 .is_some_and(|(_, _, _, contains_active)| *contains_active);
+        let open = self.sidebar_row_open(session);
+        let look = super::open_in_flow::look();
+        let boxed = open && !highlighted && look == super::open_in_flow::Look::Box;
         let stale = out_of_reach && !session.is_browser();
         // A coordinator's thread drawn here from another computer (`computerName`, threads.rs).
         let borrowed_thread = session.details.get("computerName").is_some();
@@ -351,7 +354,12 @@ impl GhostexGpuiApp {
         // bolds the coordinator's title. The phone's SessionRow.tsx does the same.
         let coordinator_title =
             machine_fold_child.is_none() && super::threads::is_coordinator(session);
-        let title_color = if visible || highlighted {
+        let title_color = if look == super::open_in_flow::Look::Names {
+            Some(super::open_in_flow::open_name(
+                appearance,
+                open || highlighted,
+            ))
+        } else if visible || highlighted || boxed {
             None
         } else if machine_fold_child.is_some() {
             Some(appearance.foreground.blend(appearance.muted.opacity(0.45)))
@@ -606,8 +614,14 @@ impl GhostexGpuiApp {
                 .when(selected, |row| row.child(super::decorations::multi_selected_outline(scale)))
                 // CDXC:Sidebar 2026-09-24 DECISION: User: the drop line between session cards is a straight line, not a top or bottom border that bends into the card's rounded corners; it is the same line project and collection rows use, drawn in the gap beside the card.
                 .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
-                .when(!highlighted && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
+                .when(!highlighted && !boxed && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
+                .when(boxed && question_fill.is_none(), |row| {
+                    let rest = super::open_in_flow::open_fill(appearance, false);
+                    let under = super::open_in_flow::open_fill(appearance, true);
+                    row.bg(rest).hover(move |row| row.bg(under)).text_color(chrome_color(0xd8d8d8, 0x292929)).child(super::open_in_flow::open_outline(appearance))
+                })
+                .when(open && look == super::open_in_flow::Look::Bar, |row| row.child(super::open_in_flow::open_bar(appearance, highlighted)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))
                 .children(super::threads::thread_tree_lines(session, card_height, anchor, appearance))
                 .children(self.render_native_session_decorations(session, appearance, cx))

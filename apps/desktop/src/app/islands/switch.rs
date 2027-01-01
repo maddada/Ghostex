@@ -664,6 +664,8 @@ impl GhostexGpuiApp {
                 app.run_asked_island_slot(window, cx)
             });
         }
+        let pointed_at = self.island_pointed_at();
+        stage.update(cx, |stage, cx| stage.point_at(pointed_at, cx));
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
