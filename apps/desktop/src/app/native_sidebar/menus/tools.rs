@@ -60,6 +60,43 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// The arrow before a page's filter field, back to the menu the page stands in.
+    pub(super) fn native_sidebar_menu_page_back(
+        &self,
+        panel_index: usize,
+        foreground: gpui::Hsla,
+        hover: gpui::Hsla,
+        scale: f32,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::AnyElement {
+        let label = menu_text("Back");
+        let button = h_flex()
+            .id(format!("native-menu-page-back-{panel_index}"))
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .flex_none()
+            .size(px(SIDEBAR_MENU_TOOL * scale))
+            .justify_center()
+            .rounded(px(6.0 * scale))
+            .hover(|button| button.bg(hover))
+            .child(
+                gpui::svg()
+                    .path(gpui_sidebar_command_icon_asset_path(Some("chevron-left")))
+                    .size(px(16.0 * scale))
+                    .text_color(foreground.opacity(0.8)),
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(menu) = app.native_sidebar.menu.as_mut()
+                    && let Some(panel) = menu.panels.get_mut(panel_index)
+                {
+                    panel.close_page();
+                }
+                cx.notify();
+            }));
+        button.into_any_element()
+    }
+
     /// Leaves only its row ticked. It shows on the row under the pointer or the keyboard, in room
     /// the row always keeps for it. `None` on a touch screen, where a press would find it unseen.
     pub(super) fn native_sidebar_menu_only_button(

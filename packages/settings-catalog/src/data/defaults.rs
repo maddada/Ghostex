@@ -1341,6 +1341,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("customViewTemplates", J::Arr(&[])),
     ("viewScopes", J::Obj(&[])),
     ("titlebarViewOrder", J::Arr(&[])),
+    ("builtInViewOrder", J::Arr(&[])),
     // CDXC:Titlebar 2026-05-11-00:22
     // The titlebar Open In menu is configurable: built-in editor targets can be
     // hidden and user-defined command targets can be appended without changing

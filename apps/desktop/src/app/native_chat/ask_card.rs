@@ -608,6 +608,8 @@ impl NativeChatView {
 
     /// An option row: radio or checkbox, label over its detail, a star and a keycap at the end, and
     /// the piece under a picked one.
+    ///
+    /// CDXC:SessionChat 2027-01-01 DECISION: User: "i don't like the bg for the options when not hovered here it looks bad ... should be transparent". An option at rest has only its line; hover and a pick fill it. The phone's `AskOption` (askCard.tsx) matches, with the press in place of the hover.
     pub(super) fn ask_option(
         &self,
         option: AskOption,
@@ -705,12 +707,8 @@ impl NativeChatView {
             })
             .bg(if picked && !moving {
                 piece
-            } else if picked {
-                gpui::transparent_black()
-            } else if p.light {
-                p.background
             } else {
-                p.card_row
+                gpui::transparent_black()
             })
             .when(!enabled && !picked, |row| row.opacity(0.5))
             .when(enabled, |row| {

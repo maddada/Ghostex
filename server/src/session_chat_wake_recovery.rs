@@ -37,7 +37,7 @@ use crate::session_chat_queue::{
 };
 use crate::session_chat_send_wake::{
     forget_held_wake_failures, STARTUP_SEND_WAKE_MAX_AGE_HOURS, WAKE_BLOCKED_PREFIX,
-    WAKE_RETRIES_EXHAUSTED_PREFIX, WAKE_STALE_RETIRE_PREFIX,
+    WAKE_REFUSED_PREFIX, WAKE_RETRIES_EXHAUSTED_PREFIX, WAKE_STALE_RETIRE_PREFIX,
 };
 use crate::storage::open_gxserver_database;
 
@@ -76,7 +76,13 @@ fn claim_auto_recovery_slot(prompt_id: &str) -> bool {
 /// Whether `reason` came from a failed wake attempt (exhausted retries or blocked wake), where
 /// bringing the session up later can resolve the failure.
 pub(crate) fn is_wake_failure_reason(reason: &str) -> bool {
-    reason.starts_with(WAKE_RETRIES_EXHAUSTED_PREFIX) || reason.starts_with(WAKE_BLOCKED_PREFIX)
+    [
+        WAKE_RETRIES_EXHAUSTED_PREFIX,
+        WAKE_BLOCKED_PREFIX,
+        WAKE_REFUSED_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| reason.starts_with(prefix))
 }
 
 /// Whether `reason` came from retiring a held startup send because it waited over 24 hours.

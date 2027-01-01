@@ -98,6 +98,51 @@ pub(crate) fn handle_publish_visual_page_http(
                 .collect()
         })
         .unwrap_or_default();
+    // `ghostex show` can say that a page's one question went out as a buttons card (one_question.rs).
+    let mut stays_page = String::new();
+    if params.get("oneQuestionCard").and_then(Value::as_bool) == Some(true) {
+        match super::one_question::publish(
+            state,
+            caller,
+            &title,
+            html,
+            session_ref,
+            source,
+            &replaces,
+        ) {
+            Ok(card) => {
+                if let Some(about) = text("about") {
+                    let _ = super::card_pages::note_made(state, caller, about, &card.id, &title);
+                }
+                if let Some(purpose) =
+                    text("purpose").and_then(crate::coordinators::LinkPurpose::parse)
+                {
+                    super::store::note_page_purpose(&state.paths.root_dir, &card.id, purpose);
+                }
+                crate::telemetry::feature_used("live_page", "one_question_card", Some("cli"));
+                crate::library::note_published(&card.id);
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(
+                        request_id,
+                        json!({
+                            "id": &card.id,
+                            "title": title,
+                            "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{}", card.id),
+                            "questionCard": {
+                                "tag": card.tag,
+                                "answers": card.answers,
+                                "coordinator": card.coordinator,
+                                "linked": card.linked,
+                            },
+                        }),
+                    ),
+                );
+            }
+            Err(why) => stays_page = why,
+        }
+    }
     let outcome = match publish_page_detailed(
         state,
         Some(caller),
@@ -167,6 +212,9 @@ pub(crate) fn handle_publish_visual_page_http(
         "title": title,
         "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}"),
     });
+    if !stays_page.is_empty() {
+        payload["staysPage"] = json!(stays_page);
+    }
     if outcome.forwarded_to_coordinator {
         payload["forwardedToCoordinator"] = json!(true);
         if let Some(coord_ref) = outcome.coordinator_ref {
@@ -1349,7 +1397,7 @@ pub(crate) fn published_page_summary(
     }
 }
 
-fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
+pub(super) fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
     let (Some(left), Some(right)) = (source, other) else {
         return false;
     };

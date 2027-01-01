@@ -970,20 +970,10 @@ impl GhostexGpuiApp {
         // This row already owns the submenu on screen, so a click on it is a request to shut it.
         let owns_open_child = child_open && panel.child_item == Some(item_index);
         if item["back"] == true {
-            if let Some(items) = panel.pages.pop() {
-                panel.replace_items(items);
-            }
+            panel.close_page();
         } else if let Some(children) = item["children"].as_array() {
             if item["presentation"] == "page" {
-                panel.pages.push(panel.items.clone());
-                panel.replace_items(
-                    std::iter::once(
-                        serde_json::json!({"label": "Back", "icon": "chevron-left", "back": true}),
-                    )
-                    .chain(std::iter::once(serde_json::json!({"separator": true})))
-                    .chain(children.clone())
-                    .collect(),
-                );
+                panel.open_page(children.clone());
                 truncate_panels(menu, panel_index + 1);
             } else if owns_open_child {
                 if toggle {
@@ -1483,14 +1473,27 @@ impl GhostexGpuiApp {
             .cloned();
         match key {
             "escape" => {
-                if let Some(command) = back {
+                // A project list goes back to the menu it opened from.
+                let project_list = (menu.panels.last_mut()).filter(|panel| panel.is_search_page());
+                if let Some(panel) = project_list {
+                    panel.close_page();
+                } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 } else {
                     app.close_native_sidebar_menu(window, cx);
                 }
             }
+            // In a typed text it is no way back.
+            "left"
+                if menu
+                    .panels
+                    .last()
+                    .is_some_and(|panel| panel.is_typed_into()) => {}
             "left" => {
-                if menu.panels.len() > 1 {
+                let page = menu.panels.last_mut();
+                if page.is_some_and(SidebarMenuPanel::close_page) {
+                    // Back to the menu the page stands in.
+                } else if menu.panels.len() > 1 {
                     let len = menu.panels.len() - 1;
                     truncate_panels(menu, len);
                     // The parent row keeps the keyboard cursor but no longer owns a panel,
@@ -1498,8 +1501,6 @@ impl GhostexGpuiApp {
                     if let Some(panel) = menu.panels.last_mut() {
                         panel.child_item = None;
                     }
-                } else if let Some(items) = menu.panels[0].pages.pop() {
-                    menu.panels[0].replace_items(items);
                 } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 }

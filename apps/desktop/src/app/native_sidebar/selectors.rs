@@ -561,6 +561,8 @@ impl GhostexGpuiApp {
                             row.child(
                                 div()
                                     .id("native-sidebar-more-spaces")
+                                    .group("native-more-spaces")
+                                    .relative()
                                     .on_prepaint(super::menus::record_menu_owner(&more_owner))
                                     .role(gpui::Role::Button)
                                     .aria_label("All Spaces")
@@ -570,8 +572,12 @@ impl GhostexGpuiApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(radius * scale))
-                                    .hover(|row| row.bg(appearance.hover))
+                                    .child(tab_fill(
+                                        "native-more-spaces",
+                                        appearance.hover,
+                                        false,
+                                        scale,
+                                    ))
                                     .child(titlebar_svg_icon(
                                         "titlebar/dots.svg",
                                         16.0 * scale,
@@ -836,7 +842,7 @@ impl GhostexGpuiApp {
         let space_owner = owner.clone();
         v_flex()
             .id(format!("native-sidebar-space-{id}"))
-            .group(dot_group)
+            .group(dot_group.clone())
             .on_prepaint(super::menus::record_menu_owner(&owner))
             .role(gpui::Role::Button)
             .aria_label(
@@ -852,22 +858,28 @@ impl GhostexGpuiApp {
             .min_w(px(named_width.unwrap_or(tile_min) * scale))
             .items_center()
             .justify_center()
-            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
             .cursor_pointer()
             // A hidden Space, drawn while Show Hidden is on (gx-core `SpaceView::hidden`).
             .when(space.hidden, |row| row.opacity(0.4))
             .when(self.native_sidebar.is_dragging("space", &id), |row| {
                 row.opacity(0.3)
             })
-            .when(holds_active_session && !space.selected, |row| {
-                row.bg(quiet_fill)
-            })
+            .child(
+                tab_fill(
+                    dot_group,
+                    super::usage::usage_card_fills(appearance.light).hover,
+                    named_width.is_some(),
+                    scale,
+                )
+                .when(holds_active_session && !space.selected, |fill| {
+                    fill.bg(quiet_fill)
+                })
+                .when(self.native_sidebar_space_drop_target(&id), |fill| {
+                    super::sections::section_drop_highlight(fill, scale)
+                }),
+            )
             .when(space.selected, |row| {
                 row.child(chosen_line(line_ink, scale))
-            })
-            .hover(|row| row.bg(super::usage::usage_card_fills(appearance.light).hover))
-            .when(self.native_sidebar_space_drop_target(&id), |row| {
-                super::sections::section_drop_highlight(row, scale)
             })
             .map(|row| {
                 if named_width.is_none() {

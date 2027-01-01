@@ -109,6 +109,8 @@ pub struct MenuItem {
     /// A project or group header's button that starts a session there (`startsSession`): with
     /// Always show new session on headers on, the header draws these at rest, not only on hover.
     pub starts_session: bool,
+    /// On a panel's first row: the panel has a filter field, with this placeholder.
+    pub search: Option<&'static str>,
 }
 
 impl MenuItem {
@@ -293,6 +295,12 @@ impl MenuItem {
             object.insert(
                 "menuStyle".to_string(),
                 Value::String("agentLauncher".to_string()),
+            );
+        }
+        if let Some(placeholder) = self.search {
+            object.insert(
+                "search".to_string(),
+                serde_json::json!({ "placeholder": placeholder, "startsFirst": true }),
             );
         }
         if let Some(split) = self.split {

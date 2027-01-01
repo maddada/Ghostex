@@ -9,7 +9,10 @@ use super::drafts::{
 };
 use super::model::{AutomationSessionOption, AutomationState};
 use super::view::NativeAutomateView;
-use crate::app::window::{EffortDrag, ModalPalette, ModalScrollFit, ModalSelect, ModalSelectKey};
+use crate::app::window::{
+    EffortDrag, ModalPalette, ModalProjectChoice, ModalProjectPicker, ModalScrollFit, ModalSelect,
+    ModalSelectKey,
+};
 use ghostex_gx_chat_core::menus::catalog::{AgentModelCatalog, CatalogAgent};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Subscription, WeakEntity, Window,
@@ -160,7 +163,9 @@ pub(crate) struct AutomationDialog {
     pub(crate) inputs: Vec<(DialogField, Entity<InputState>)>,
     /// The Prompt text area, which writes `draft.prompt`.
     pub(crate) prompt: Entity<TextareaState>,
+    /// Every select but the project's, which is `project_picker`.
     pub(crate) selects: Vec<ModalSelect>,
+    pub(crate) project_picker: ModalProjectPicker,
     pub(crate) effort_drag: Entity<EffortDrag>,
     pub(crate) saving: bool,
     pub(crate) error: Option<String>,
@@ -230,6 +235,11 @@ impl AutomationDialog {
                 .iter()
                 .map(|_| ModalSelect::new())
                 .collect(),
+            project_picker: ModalProjectPicker::new(
+                |dialog: &mut Self| &mut dialog.project_picker,
+                window,
+                cx,
+            ),
             effort_drag: EffortDrag::new(cx),
             saving: false,
             error: None,
@@ -621,6 +631,7 @@ impl AutomationDialog {
     }
 
     pub(crate) fn toggle_select(&mut self, kind: DialogSelect, cx: &mut Context<Self>) {
+        self.project_picker.select.close();
         let selected = self.selected_index(kind);
         for (index, select) in self.selects.iter_mut().enumerate() {
             if index == kind.index() {
@@ -634,11 +645,43 @@ impl AutomationDialog {
 
     pub(crate) fn close_select(&mut self, kind: DialogSelect, cx: &mut Context<Self>) {
         self.selects[kind.index()].close();
+        if kind == DialogSelect::Project {
+            self.project_picker.select.close();
+        }
+        cx.notify();
+    }
+
+    /// The projects as its picker lists them.
+    pub(crate) fn project_choices(&self) -> Vec<ModalProjectChoice> {
+        let projects = &self.state.projects;
+        let places: Vec<(&str, &str)> = (projects.iter())
+            .map(|project| (project.label.as_str(), project.path.as_str()))
+            .collect();
+        (projects
+            .iter()
+            .zip(ghostex_gx_core::same_name_notes(&places)))
+        .map(|(project, note)| ModalProjectChoice {
+            name: project.label.clone(),
+            note,
+        })
+        .collect()
+    }
+
+    pub(crate) fn toggle_project_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for select in &mut self.selects {
+            select.close();
+        }
+        let picked = self.selected_index(DialogSelect::Project);
+        self.project_picker.toggle(picked, window, cx);
+        if !self.project_picker.select.open {
+            self.focus_handle.focus(window, cx);
+        }
         cx.notify();
     }
 
     pub(crate) fn choose(&mut self, kind: DialogSelect, index: usize, cx: &mut Context<Self>) {
         self.selects[kind.index()].close();
+        self.project_picker.select.close();
         match kind {
             DialogSelect::Project => {
                 if let Some(project_id) = self
@@ -842,6 +885,20 @@ impl AutomationDialog {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        if self.project_picker.select.open {
+            let projects = self.project_choices();
+            match self.project_picker.handle_key(key, &projects, cx) {
+                ModalSelectKey::Choose(index) => self.choose(DialogSelect::Project, index, cx),
+                ModalSelectKey::Consumed => cx.notify(),
+                // It is typed into the filter.
+                ModalSelectKey::Ignored => return,
+            }
+            if !self.project_picker.select.open {
+                self.focus_handle.focus(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         for kind in DialogSelect::ALL {
             let count = self.items(kind).len();
             match self.selects[kind.index()].handle_key(key, count) {

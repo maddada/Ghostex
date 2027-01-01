@@ -11571,6 +11571,18 @@
       "agentWritable": false
     },
     {
+      "key": "builtInViewOrder",
+      "title": "builtInViewOrder",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "json",
+      "default": [],
+      "agentWritable": false
+    },
+    {
       "key": "customWorkspaceOpenTargets",
       "title": "customWorkspaceOpenTargets",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
