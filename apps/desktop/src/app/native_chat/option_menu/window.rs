@@ -530,9 +530,11 @@ impl ChatOptionMenu {
             });
         }
         self.stays = true;
-        crate::app::window::popup_dismissal::set_staying_list(
-            self.windows.first().map(|window| (*window).into()),
-        );
+        crate::app::window::popup_dismissal::set_staying_list(self.first_window());
+    }
+
+    pub(in crate::app::native_chat) fn first_window(&self) -> Option<gpui::AnyWindowHandle> {
+        self.windows.first().map(|window| (*window).into())
     }
 
     pub(in crate::app::native_chat) fn stays(&self) -> bool {

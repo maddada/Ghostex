@@ -951,6 +951,19 @@ impl NativeChatView {
         }
     }
 
+    /// Where that list stands while it stays open, in the space all windows share.
+    pub(super) fn staying_list_bounds(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let menu = self
+            .option_menu
+            .as_ref()
+            .filter(|menu| menu.read(cx).stays())?;
+        let list = menu.read(cx).first_window()?;
+        list.update(cx, |_, window, _| window.bounds()).ok()
+    }
+
     /// Escape in the chat closes that list, which has no keyboard while what it opened is read.
     pub(super) fn close_staying_list(&mut self, cx: &mut Context<Self>) -> bool {
         let stays = (self.option_menu.as_ref()).is_some_and(|menu| menu.read(cx).stays());
