@@ -6,6 +6,7 @@
 //! connect_watch.rs looks whether it works and settles the row.
 
 use ghostex_gx_chat_core::extras::connect_card::{GithubToClaude, CURRENT_LOGIN, NOT_NOW};
+use ghostex_gx_chat_core::menus::native_accounts::account_text;
 use serde_json::{json, Map, Value};
 
 use super::store::NeedsYouRecord;
@@ -39,6 +40,15 @@ pub(super) fn account_label(db: &rusqlite::Connection, account: &str) -> String 
         .to_string()
 }
 
+/// The row's text for `connection`, with the address masked while Hide emails is on: an app from
+/// before the card and notifications show it as it is.
+fn detail_of(db: &rusqlite::Connection, connection: &GithubToClaude) -> String {
+    connection.detail(&account_text(
+        crate::session_chat_notice::account_emails_hidden(),
+        &account_label(db, &connection.account),
+    ))
+}
+
 /// Why a to-do that carries a connection's command is refused, or `None` when its words are
 /// Ghostex's own. Its card shows none of the agent's words, so words of its own would be lost.
 pub(super) fn words_refusal(
@@ -48,8 +58,7 @@ pub(super) fn words_refusal(
     command: &str,
 ) -> Option<&'static str> {
     let connection = GithubToClaude::parse(command)?;
-    let own = title == GithubToClaude::TITLE
-        && detail == connection.detail(&account_label(db, &connection.account));
+    let own = title == GithubToClaude::TITLE && detail == detail_of(db, &connection);
     (!own).then_some(
         "Ask for a connection with `ghostex needs-you connect`. Ghostex writes the card itself.",
     )
@@ -78,10 +87,7 @@ pub(crate) fn ask(
         ("sessionId", json!(session_id)),
         ("op", json!("add")),
         ("title", json!(GithubToClaude::TITLE)),
-        (
-            "detail",
-            json!(connection.detail(&account_label(db, &connection.account))),
-        ),
+        ("detail", json!(detail_of(db, connection))),
         ("command", json!(command)),
     ] {
         params.insert(key.to_string(), value);

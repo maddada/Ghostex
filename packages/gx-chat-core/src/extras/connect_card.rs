@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use super::needs_you_command::{self, split_safe_words};
 use crate::action::UserAction;
 use crate::effect::Effect;
+use crate::menus::native_accounts::account_text;
 use crate::state::ChatState;
 use crate::wire::ChatRpcMethod;
 
@@ -295,7 +296,10 @@ fn github_card(
         .collect();
     json!({
         "why": connection.why(),
-        "account": live["account"],
+        "account": account_text(
+            state.core.hide_account_emails,
+            live["account"].as_str().unwrap_or_default(),
+        ),
         "steps": steps,
         "notNow": not_now,
         "answer": if phase == "unknown" { done } else { Value::Null },
