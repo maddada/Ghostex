@@ -26,7 +26,7 @@ type Spot = Option<usize>;
 
 struct LaneBuild {
     id: String,
-    /// Its first project's index in Classic's order.
+    /// Its first project's place in the sidebar.
     order: usize,
     projects: Vec<FlowLaneProject>,
     space: Option<FlowSpaceRef>,
@@ -45,7 +45,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
     let mut lane_of_key: HashMap<&str, (usize, usize)> = HashMap::new();
     // Each project's lane, by its index.
     let mut project_lanes: Vec<Spot> = Vec::with_capacity(input.projects.len());
-    for (order, project) in input.projects.iter().enumerate() {
+    for project in &input.projects {
         let Some(key) = project.key.as_deref() else {
             project_lanes.push(None);
             continue;
@@ -57,6 +57,9 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         if let Some((lane, at)) = lane_of_key.get(key) {
             let known = &mut lanes[*lane];
             known.listed |= !project.hidden;
+            if founder_of(&known.id) == Some(key) {
+                known.order = known.order.min(project.order);
+            }
             known.projects[*at].copies.push(copy);
             if known.space.is_none() {
                 known.space.clone_from(&project.space);
@@ -66,7 +69,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         }
         let id = document.lane_of_project(key);
         let lane = *lane_at.entry(id).or_insert_with_key(|id| {
-            lanes.push(LaneBuild::new(id, order));
+            lanes.push(LaneBuild::new(id, project.order));
             lanes.len() - 1
         });
         let build = &mut lanes[lane];
@@ -78,7 +81,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
             false => build.projects.len(),
         };
         if founder {
-            build.order = order;
+            build.order = project.order;
         }
         build.listed |= !project.hidden;
         if founder && project.space.is_some() || build.space.is_none() {
@@ -117,6 +120,12 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         }
     }
 
+    // Home is a Space here only for the GBots no other one has: no lane can be moved to it.
+    let mut known = input.spaces.clone();
+    let is_home = |space: &Option<FlowSpaceRef>| space.as_ref().is_some_and(FlowSpaceRef::is_home);
+    let has_home = lanes.iter().any(|lane| is_home(&lane.space));
+    known.extend(has_home.then(FlowSpaceRef::home));
+
     let picked: Vec<Option<&str>> = lanes
         .iter()
         .map(|lane| picked_for(document, lane))
@@ -142,14 +151,12 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
     let homes: Vec<Option<(String, Option<FlowSpaceRef>)>> = (0..lanes.len())
         .map(|at| {
             let home = &lanes[lanes[at].own.as_ref().and_then(|_| came_from(at))?];
-            let spaces = &input.spaces;
-            let space = space_of_lane(document, &home.id, home.space.as_ref(), spaces);
-            Some((home.id.clone(), space.map(|space| spaces[space].clone())))
+            let space = space_of_lane(document, &home.id, home.space.as_ref(), &known);
+            Some((home.id.clone(), space.map(|space| known[space].clone())))
         })
         .collect();
 
-    let mut spaces: Vec<FlowSpace> = input
-        .spaces
+    let mut spaces: Vec<FlowSpace> = known
         .iter()
         .map(|space| FlowSpace {
             space: space.clone(),
@@ -167,7 +174,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
                 .space
                 .as_ref()
                 .or(home_space.as_ref().and_then(Option::as_ref));
-            let space = space_of_lane(document, &build.id, own, &input.spaces);
+            let space = space_of_lane(document, &build.id, own, &known);
             let beside = document.beside(&build.id);
             let lane = build.finish(document, picked, false);
             match space {
@@ -176,7 +183,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
             }
             continue;
         }
-        let space = space_of_lane(document, &build.id, build.space.as_ref(), &input.spaces);
+        let space = space_of_lane(document, &build.id, build.space.as_ref(), &known);
         let place = document.get(PLACE, &build.id).and_then(Value::as_f64);
         let order = LaneOrder {
             place,
@@ -224,6 +231,9 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
     };
     for ((space, lanes), own) in spaces.iter_mut().zip(inside).zip(own_inside) {
         space.lanes = ordered(lanes, own);
+    }
+    if has_home {
+        spaces.rotate_right(1);
     }
     if !outside.is_empty() || !own_outside.is_empty() {
         spaces.push(FlowSpace {

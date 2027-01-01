@@ -94,9 +94,17 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // After the transcript's own rows: the messages just sent that the core has not drawn
-        // yet (send_watch.rs).
+        // yet (send_watch.rs), then the agent's status (status_row.rs).
         if index >= self.items.len() {
-            let row = self.sent_row(index, index - self.items.len(), window, cx);
+            let after = index - self.items.len();
+            let row = if after < self.sent_rows_listed {
+                self.sent_row(index, after, window, cx)
+            } else {
+                self.row_motion.start_row(index);
+                let row = self.status_row_content(index, cx);
+                self.row_motion.end_row();
+                row
+            };
             return self.glide.row(index, row);
         }
         let items = self.items.clone();
@@ -226,7 +234,24 @@ impl NativeChatView {
             },
             None => self.item_content(item, items.get(index + 1), main, &p, window, cx),
         };
-        let bottom = main.then(|| self.quiet_row_bottom(index, &p)).flatten();
+        let content = match main.then(|| self.quiet_day(index)).flatten() {
+            Some(day) => div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(p.row_gap() * s))
+                .child(super::quiet_view::day_heading(day, &p))
+                .child(content)
+                .into_any_element(),
+            None => content,
+        };
+        let bottom = main
+            .then(|| {
+                self.quiet_row_bottom(index, &p)
+                    .or_else(|| self.bubble_gap(items, index, &p))
+            })
+            .flatten();
         self.detail_rows.borrow_mut().end_row();
         self.row_find = None;
         self.row_label_find = None;
@@ -424,6 +449,10 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // What a thread caused is a bubble beside the thread's icon.
+        if message["delivered"]["card"].is_object() && !self.delivered_row {
+            return self.thread_bubble(message, p, window, cx);
+        }
         // Under Quiet View an answers card is its own shut line, opening onto the card
         // (quiet_view.rs).
         if !self.in_subagent
@@ -432,11 +461,13 @@ impl NativeChatView {
             let open = self.is_expanded(&card.key, card.open);
             let frame = self.disclosure_frame(&card.key, open, cx);
             let line = self.quiet_answers_line(&card, open, p, cx);
-            if !open && frame.is_none() {
+            let unsend = self.answers_unsend_line(message, p, cx);
+            if !open && frame.is_none() && unsend.is_none() {
                 return line;
             }
+            let shown = open || frame.is_some();
             // Opens and shuts with the chat's fold motion (disclosure_motion.rs).
-            let card_row = self.message_row_drawn(message, p, window, cx);
+            let card_row = shown.then(|| self.message_row_drawn(message, p, window, cx));
             let gap = 4.0 * p.scale;
             return div()
                 .flex()
@@ -445,7 +476,10 @@ impl NativeChatView {
                 .min_w_0()
                 .gap(px(gap))
                 .child(line)
-                .child(self.disclosure_body_motion(&card.key, frame, gap, card_row))
+                .children(
+                    card_row.map(|row| self.disclosure_body_motion(&card.key, frame, gap, row)),
+                )
+                .children(unsend)
                 .into_any_element();
         }
         if !self.in_subagent
@@ -597,7 +631,11 @@ impl NativeChatView {
             }
             // The user's own words besides the answers follow as their ordinary message.
             if message["pageAnswers"]["withText"] != true {
-                return row.into_any_element();
+                // Under Quiet View's line the caller draws it.
+                let unsend = (!under_quiet_answers)
+                    .then(|| self.answers_unsend_line(message, p, cx))
+                    .flatten();
+                return row.children(unsend).into_any_element();
             }
         }
         if message["shellCommand"] == true {

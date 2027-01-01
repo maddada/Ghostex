@@ -13,7 +13,9 @@ use serde_json::{json, Map, Value};
 use super::durable::{self, Step};
 use super::ledger::{self, Lineage, Move, Place, State};
 use super::parcel::{self, Parcel};
-use super::{afterwards, internal, now_ms, refuse, workers, Key, Result, Shown};
+use super::{
+    afterwards, crew, crew_leaving, internal, now_ms, refuse, workers, Key, Result, Shown,
+};
 use crate::coordinators;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::computer::{self, Still};
@@ -23,7 +25,7 @@ use crate::joined_chat::{open_asks, switch};
 use crate::server::AppState;
 
 /// How long a packed coordinator waits for a word of the app that carries it.
-const HOLD_MS: i64 = 5 * 60 * 1000;
+pub(super) const HOLD_MS: i64 = 5 * 60 * 1000;
 /// How long the copy that lost waits for a send that is under way.
 const DOOR_WAITS: Duration = Duration::from_secs(20);
 /// How often this computer looks whether that time is up.
@@ -58,17 +60,21 @@ pub(super) fn not_movable(db: &Connection, session: &Value, key: &Key) -> Result
         ));
     }
     not_upgraded(db, key)?;
+    if let Some(reason) = crew::waits_for_them(db, key)? {
+        return Err(refuse(reason));
+    }
     if crate::server::compaction_holds(key) {
         return Err(refuse(
             "This coordinator is compacting. Try again in a moment.",
         ));
     }
+    computer::not_going_back(key)?;
     if crate::presentation::effective_lifecycle_state(session) == "stopped" {
         return Err(refuse("This coordinator is closed. Open it again first."));
     }
     match switch::keeps_its_agent(db, session) {
         Some(reason) => Err(refuse(reason)),
-        None => Ok(()),
+        None => crate::accounts::apart::leaving::refuse(db, session),
     }
 }
 
@@ -82,6 +88,24 @@ fn not_upgraded(db: &Connection, key: &Key) -> Result<()> {
     }
 }
 
+/// An earlier move of the chat whose app went silent still holds its sends, which a new one would
+/// wait for.
+pub(super) async fn end_earlier(state: &Arc<AppState>, key: &Key) -> Result<()> {
+    let (worker, wanted) = (state.clone(), key.clone());
+    let earlier =
+        switch::blocking(move || ledger::open_move(&*switch::open(&worker)?, &wanted)).await?;
+    if let Some(earlier) = earlier.filter(|earlier| earlier.is_over(now_ms())) {
+        end(state, &earlier.id).await?;
+    }
+    Ok(())
+}
+
+/// Keeps the chat of that move standing still until the move is over.
+pub(super) fn hold_still(state: &Arc<AppState>, move_id: &str, still: Still) {
+    held().insert(move_id.to_string(), still);
+    tokio::spawn(watch(state.clone(), move_id.to_string()));
+}
+
 /// Step 1. Stops the coordinator and answers everything it is made of.
 pub(super) async fn pack(
     state: &Arc<AppState>,
@@ -89,14 +113,7 @@ pub(super) async fn pack(
     names: (String, String),
     may_stop: bool,
 ) -> Result<Value> {
-    // An earlier move of it whose app went silent still holds its sends, which the next line
-    // would wait for.
-    let (worker, wanted) = (state.clone(), key.clone());
-    let earlier =
-        switch::blocking(move || ledger::open_move(&*switch::open(&worker)?, &wanted)).await?;
-    if let Some(earlier) = earlier.filter(|earlier| earlier.is_over(now_ms())) {
-        end(state, &earlier.id).await?;
-    }
+    end_earlier(state, &key).await?;
     let quiet = computer::quiet(&key).await?;
     computer::settled(&key, &quiet).await;
     let (worker, wanted) = (state.clone(), key.clone());
@@ -129,8 +146,7 @@ pub(super) async fn pack(
             return Err(error);
         }
     };
-    held().insert(found.id.clone(), still);
-    tokio::spawn(watch(state.clone(), found.id.clone()));
+    hold_still(state, &found.id, still);
     match wrap(state, &found, names, before).await {
         Ok(parcel) => Ok(json!({ "moveId": found.id, "pack": parcel })),
         Err(error) => {
@@ -254,7 +270,10 @@ fn leaving(db: &Connection, move_id: &str) -> Result<Move> {
     let row = ledger::known(db, move_id)?;
     match row.side.as_str() {
         "old" => Ok(row),
-        _ => Err(refuse("The coordinator doesn't leave this computer.")),
+        _ => Err(refuse(format!(
+            "The {} doesn't leave this computer.",
+            row.called()
+        ))),
     }
 }
 
@@ -387,6 +406,13 @@ pub(super) fn let_go(
     // Before the looks, which take a moment.
     ledger::may_release(&row, now_ms())?;
     let packed = parcel_of(state, move_id)?;
+    let load: Option<crew_leaving::Load> = match row.is_worker() {
+        true => Some(packed.open()?),
+        false => None,
+    };
+    if let Some(load) = &load {
+        crew_leaving::code_is_unchanged(load)?;
+    }
     let (_, session) = parcel::row(db, &state.metadata.server_id, &row.key)?;
     if !stopped(&crate::zmx::provider_zmx_session_name(&session)?) {
         return Err(refuse("Its agent still runs. Try again in a moment."));
@@ -398,9 +424,18 @@ pub(super) fn let_go(
         }
         let now = now_ms();
         ledger::may_release(&row, now)?;
-        // By an upgrade that ran already while this was being packed.
-        not_upgraded(step, &row.key)?;
-        let seal = parcel::seal(state, step, &row.key, Some(&packed.queued))?;
+        let queued = Some(packed.queued.as_slice());
+        let seal = match &load {
+            Some(load) => {
+                crew_leaving::remember_what_leaves(step, load)?;
+                crew_leaving::seal(state, step, &row.key, queued, &load.places)?
+            }
+            None => {
+                // By an upgrade that ran already while this was being packed.
+                not_upgraded(step, &row.key)?;
+                parcel::seal(state, step, &row.key, queued)?
+            }
+        };
         let secret = ledger::release(step, &row, to, seal_there, &seal, now)?;
         mark(step, state, &row.key, &row.id, Some(to))?;
         Ok(secret)
@@ -440,6 +475,8 @@ pub(super) struct Late {
     images: Vec<String>,
     /// The user paused it.
     paused: bool,
+    /// What the user was writing when a tapped answer took its place in the chat box.
+    comes_back: bool,
     /// Nobody knows whether its agent took it (joined_chat/handed_over.rs).
     unsure: bool,
     /// It isn't sent: it is what the box held before this, when it holds something else now.
@@ -468,8 +505,9 @@ impl Late {
         }
         json!({
             "id": self.id, "text": text, "images": images, "unsure": self.unsure,
-            // A computer that doesn't know the mark doesn't send it by itself either.
-            "paused": self.paused || self.unsure,
+            // A computer that doesn't know `comesBack` or `unsure` still keeps it paused.
+            "paused": self.paused || self.comes_back || self.unsure,
+            "comesBack": self.comes_back,
             "typed": self.instead_of.is_some(), "insteadOf": self.instead_of.flatten(),
         })
     }
@@ -500,6 +538,7 @@ pub(super) fn waiting(
             text: prompt.text,
             images: prompt.image_paths,
             paused: prompt.paused,
+            comes_back: prompt.comes_back,
             instead_of: None,
         })
         .collect();
@@ -511,6 +550,7 @@ pub(super) fn waiting(
             text,
             images: Vec::new(),
             paused: false,
+            comes_back: false,
             unsure: false,
             instead_of: Some(typed_before),
         });
@@ -541,7 +581,7 @@ fn all_carried(state: &AppState, db: &Connection, row: &Move, mail: &[String]) -
     }
     Err(DomainStateError {
         code: MAIL_WAITS_CODE,
-        message: "New messages for the coordinator came meanwhile.".to_string(),
+        message: format!("New messages for the {} came meanwhile.", row.called()),
     })
 }
 
@@ -637,7 +677,10 @@ pub(super) fn leave(
     let ids =
         |place: &Place| [&place.server_id, &place.project_id, &place.session_id].map(String::clone);
     if row.state != State::Released || ids(there) != ids(&row.other) {
-        return Err(refuse("The coordinator isn't open there for this move."));
+        return Err(refuse(format!(
+            "The {} isn't open there for this move.",
+            row.called()
+        )));
     }
     if row.counts != *counts {
         return Err(internal("something of it didn't arrive"));
@@ -720,7 +763,7 @@ pub(super) async fn take_back(
     })
     .await?;
     let Some(row) = row else {
-        return Err(refuse("The coordinator isn't waiting for that computer."));
+        return Err(refuse("Nothing waits for that computer in this move."));
     };
     go_on(state, &row, true).await;
     Ok(json!({ "here": true }))

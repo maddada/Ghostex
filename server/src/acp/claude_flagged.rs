@@ -408,8 +408,15 @@ fn note(
         ClaudeFlag::None => None,
         ClaudeFlag::OutsideFolders => Some(super::CLAUDE_OUTSIDE_FOLDER_NOTE.to_string()),
         ClaudeFlag::AskRule => Some(match rule {
-            Some(rule) => format!("Claude asked because {}.", ask_rule_words(rule, "this")),
-            None => "Claude asked because one of your Claude ask rules matches this.".to_string(),
+            Some(rule) => format!(
+                "Claude asked because {}.{}",
+                ask_rule_words(rule, "this"),
+                super::CLAUDE_OWN_RULE_NOTE_END
+            ),
+            None => format!(
+                "One of your own Claude rules asks before this.{}",
+                super::CLAUDE_OWN_RULE_NOTE_END
+            ),
         }),
         ClaudeFlag::PersonOnly => {
             Some("Claude asked because this needs your own answer.".to_string())

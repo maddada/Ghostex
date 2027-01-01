@@ -230,6 +230,15 @@ fn note_terminal_approval(
     over_approvals::note_typed(&target.project_id, &target.session_id);
 }
 
+/// Refuses another agent for `thread` while its account keeps its chats apart.
+fn may_switch_agent(state: &AppState, thread: &(String, String)) -> Result<(), DomainStateError> {
+    let db = crate::joined_chat::switch::open(state)?;
+    let session = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(&thread.0, &thread.1)?
+        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+    crate::accounts::apart::leaving::refuse(&db, &session)
+}
+
 /*
 CDXC:Coordinators 2026-11-05 DECISION:
 User: answer a thread's approval card from its coordinator's chat, "and u pick whatever i picked here". The coordinator's chat sends the thread's own answer (the one the thread's card would send) for the thread's session, plus `relayedFrom` naming the coordinator and the card. It is applied only while that card is still the thread's (coordinators/relay.rs `begin_relayed_answer`), then through every guard the thread's own card has; an applied one writes the thread's "Approved from <coordinator>" line. Only a person's click sends one: the CLI refuses `relayedFrom` (ghostex_cli/rpc.rs).
@@ -365,11 +374,39 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // thread, here or on its computer, and then the same thread goes on with that agent below
     // (joined_chat/switch.rs). One on another computer, or whose new agent did not start, is
     // carried on in a new thread by the coordinator instead.
-    let switch_agent = relayed
-        .as_ref()
-        .and_then(|_| body.pointer("/params"))
+    let switch_agent = body
+        .pointer("/params")
         .filter(|params| params["kind"] == "switchAgent")
         .map(|params| params["agentId"].as_str().unwrap_or("claude").to_string());
+    // The same pick on the thread's own card (accounts/next_model.rs `Offer`).
+    if let (None, Some(agent_id)) = (&relayed, &switch_agent) {
+        return switch_on_own_card(state, caller, endpoint_path, request_id, body, agent_id).await;
+    }
+    // The thread's own computer looks at its account before the wait is stopped: a coordinator can
+    // answer a card without the button, and the card can be from before the account was kept apart.
+    // How it waits now, for a switch that doesn't come about: Stop ends the wait.
+    let mut waiting = crate::accounts::next_model::Waiting::default();
+    let asks_to_switch = switch_agent.is_some()
+        || peer_relayed && body.pointer("/params/switchesAgent") == Some(&json!(true));
+    if let Some(relayed) = relayed
+        .as_ref()
+        .filter(|relayed| asks_to_switch && relayed.server_id.is_none())
+    {
+        let (worker_state, relayed) = (state.clone(), relayed.clone());
+        let may = tokio::task::spawn_blocking(move || {
+            let may = may_switch_agent(&worker_state, &relayed.thread);
+            if may.is_err() {
+                crate::coordinators::settle_answer(&worker_state, &relayed, false);
+            }
+            may.map(|()| crate::accounts::next_model::waiting(&worker_state, &relayed.thread))
+        })
+        .await
+        .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
+        match may {
+            Ok(now) => waiting = now,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        }
+    }
     let rerouted = relayed.as_ref().map(|relayed| {
         let mut body = body.clone();
         if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
@@ -378,6 +415,9 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             if switch_agent.is_some() {
                 params.insert("kind".into(), json!("stopRecovery"));
                 params.remove("agentId");
+                if relayed.server_id.is_some() {
+                    params.insert("switchesAgent".into(), json!(true));
+                }
             }
             relayed.name_clicked_approval(params);
         }
@@ -496,15 +536,19 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             let agent_id = agent_id.to_string();
             // The new agent takes a moment to come up; the click is answered before that.
             tokio::spawn(async move {
-                let switched = here
-                    && crate::joined_chat::switch::carry_on_with(
+                let switched = if here {
+                    crate::accounts::next_model::switch_from_card(
                         &state,
                         &relayed_thread,
                         &agent_id,
+                        waiting,
                     )
-                    .await;
-                let message = if switched {
-                    crate::coordinators::switched_agent_message(&thread_ref, &title, &agent_id)
+                    .await
+                } else {
+                    None
+                };
+                let message = if let Some(label) = &switched {
+                    crate::coordinators::switched_agent_message(&thread_ref, &title, label)
                 } else if is_coordinator {
                     crate::coordinators::switch_agent_message(&thread_ref, &title, &agent_id)
                 } else {
@@ -547,6 +591,51 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
         {
             crate::coordinators::question_answered(state, &params).await;
         }
+    }
+    response
+}
+
+/// Switch to <model> on a limited thread's own card: its wait ends like Stop, then the same thread
+/// goes on with that agent, which takes a moment to come up.
+async fn switch_on_own_card(
+    state: &AppState,
+    caller: Option<&crate::security::Principal>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+    agent_id: &str,
+) -> RoutedResponse {
+    let mut stop = body.clone();
+    let mut thread = (String::new(), String::new());
+    if let Some(params) = stop.get_mut("params").and_then(Value::as_object_mut) {
+        let id = |key: &str| {
+            let value = params.get(key).and_then(Value::as_str);
+            value.unwrap_or_default().to_string()
+        };
+        thread = (id("projectId"), id("sessionId"));
+        params.insert("kind".into(), json!("stopRecovery"));
+        params.remove("agentId");
+    }
+    let (worker, key, wanted) = (state.clone(), thread.clone(), agent_id.to_string());
+    let may = tokio::task::spawn_blocking(move || {
+        may_switch_agent(&worker, &key)?;
+        crate::accounts::next_model::offers(&worker, &key, &wanted)?;
+        Ok(crate::accounts::next_model::waiting(&worker, &key))
+    })
+    .await
+    .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
+    let waiting = match may {
+        Ok(waiting) => waiting,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let response =
+        answer_session_chat_prompt(state, caller, endpoint_path, request_id, &stop, false).await;
+    if response.response.status().is_success() {
+        let (state, agent_id) = (std::sync::Arc::new(state.clone()), agent_id.to_string());
+        tokio::spawn(async move {
+            crate::accounts::next_model::switch_from_card(&state, &thread, &agent_id, waiting)
+                .await;
+        });
     }
     response
 }
@@ -712,6 +801,7 @@ async fn answer_session_chat_prompt(
                 request.insert("operation".to_string(), json!(kind));
             }
         }
+        crate::accounts::named_by::mark_call(caller, peer_user_click, &mut request);
         let state = state.clone();
         let result = tokio::task::spawn_blocking(move || {
             crate::accounts::endpoint::dispatch(&state, &request)
@@ -1232,7 +1322,10 @@ async fn answer_session_chat_prompt(
     // A notice action (Install OpenCode 2, Restart) is answered by gxserver, not by the OpenCode
     // conversation, which may not exist yet (session_chat_agent_restart.rs).
     if session_chat_agent_for_session(&target.session).as_deref() == Some("opencode")
-        && kind != "restartAgent"
+        && !matches!(
+            kind,
+            "restartAgent" | "asyncQuestion" | "dismissAsyncQuestion"
+        )
         && !crate::acp::session_is_acp(&target.session)
         && crate::acp::channel::live(&target.project_id, &target.session_id, "approve").is_none()
     {
@@ -1283,13 +1376,18 @@ async fn answer_session_chat_prompt(
                 },
             );
         };
-        if session_chat_agent_for_session(&target.session).as_deref() != Some("codex") {
+        // CDXC:SessionChat 2026-12-31 WHY:
+        // Skip only takes the card away, so it never depends on the agent: an old question of Codex's in a chat another agent has now, or one Codex's terminal can't close, stayed for good (GitHub #3598). Codex goes on without an answer either way.
+        let skip = kind == "dismissAsyncQuestion";
+        let codex_has_chat =
+            session_chat_agent_for_session(&target.session).as_deref() == Some("codex");
+        if !codex_has_chat && !skip {
             return domain_error_response(
                 endpoint_path,
                 request_id,
                 DomainStateError {
-                    code: "invalidParams",
-                    message: "Only Codex supports asynchronous questions.".into(),
+                    code: "conflict",
+                    message: "Codex asked this earlier and doesn't have this chat any more, so your answer was not sent.".into(),
                 },
             );
         }
@@ -1319,7 +1417,7 @@ async fn answer_session_chat_prompt(
         } else {
             None
         };
-        if crate::acp::session_is_acp(&target.session) {
+        if !codex_has_chat || crate::acp::session_is_acp(&target.session) {
             if let Some(text) = answer_text {
                 if let Err(error) = crate::acp::channel::steer(&state.paths, &target, &text).await {
                     return domain_error_response(endpoint_path, request_id, error);
@@ -1354,6 +1452,7 @@ async fn answer_session_chat_prompt(
         .await;
         let answer = match answer {
             Ok(Ok(answer)) => answer,
+            _ if skip => None,
             result => {
                 return domain_error_response(
                     endpoint_path,
@@ -1368,16 +1467,45 @@ async fn answer_session_chat_prompt(
                 );
             }
         };
+        // A skipped card is gone at once; closing the question in Codex's own list too is an extra.
+        if skip {
+            if let Err(error) = crate::session_chat_async_questions::dismiss(
+                state,
+                &target.project_id,
+                &target.session_id,
+                question_id,
+            ) {
+                return domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message: error.to_string(),
+                    },
+                );
+            }
+        }
         if let Some(answer) = answer {
-            if let Err(error) = execute_session_chat_send(
+            let driven = execute_session_chat_send(
                 &target.project_id,
                 &target.session_id,
                 &target.zmx_name,
                 "asyncQuestion",
                 vec![SessionChatSendStep::DriveCodexAsyncQuestion(answer)],
             )
-            .await
-            {
+            .await;
+            if let Err(error) = driven {
+                if skip {
+                    eprintln!(
+                        "[gxserver] a skipped question stays in Codex's own list: {}",
+                        error.message
+                    );
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::OK,
+                        rpc_success(request_id, json!({ "queued": false })),
+                    );
+                }
                 return domain_error_response(
                     endpoint_path,
                     request_id,
@@ -1441,8 +1569,10 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_agent_sign_in::ACTION_OPEN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
+                    | crate::accounts::removed_account::ACTION_USE_OWN_LOGIN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT
                     | crate::no_project::ACTION_MOVE
                     | crate::no_project::ACTION_STAY
             )

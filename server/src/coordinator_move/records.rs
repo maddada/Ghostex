@@ -33,7 +33,7 @@ struct Table {
 
 const OWNER: [&str; 2] = ["coordinatorProjectId", "coordinatorSessionId"];
 
-const TABLES: [Table; 7] = [
+const TABLES: [Table; 8] = [
     Table {
         name: "coordinators",
         owner: ["projectId", "sessionId"],
@@ -76,6 +76,12 @@ const TABLES: [Table; 7] = [
         left: &[],
         clocks: &[],
     },
+    Table {
+        name: "session_inbox_deliveries",
+        owner: ["projectId", "sessionId"],
+        left: &[],
+        clocks: &[],
+    },
 ];
 
 /// Tables that name a coordinator and don't go along as they are.
@@ -105,7 +111,7 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 11] = [
+const OWN: [Own; 13] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
@@ -116,12 +122,27 @@ const OWN: [Own; 11] = [
     own("coordinatorItemOutcome/v1/", '/'),
     own("coordinatorMemoryNextId/v1/", '/'),
     own("coordinatorStandingRules/v1/", '/'),
+    own("coordinatorStepLines/pending/v1/", '/'),
+    own("coordinatorStepLines/shown/v1/", '/'),
     own("coordinatorWorkNumberFloor:", ':'),
     own("heldDoneCards:", ':'),
     own("coordinatorDigest:", ':'),
     own("coordinatorUnlinkedPages:", ':'),
     own("coordinatorLeftOverPoints:", ':'),
 ];
+
+/// Notes about which alert is still to come. A Ghostex that doesn't know one doesn't alert by it
+/// either, so these are no reason to refuse a coordinator as [`newer`] does: they go in a field of
+/// their own, and what isn't known there is left out. They come and go by themselves, so they are
+/// no change ([`Records::seal`]).
+const ALERTS: [Own; 2] = [
+    // That it still owes the user "all done" (coordinators/workers_run.rs): its workers stay its
+    // own, whether they follow or not.
+    own("coordinatorAllDoneOwed/", '/'),
+    // Which stuck workers the user was told of (coordinators/stuck_told.rs).
+    own(STUCK_TOLD, '/'),
+];
+const STUCK_TOLD: &str = "coordinatorStuckTold/";
 
 impl Own {
     fn key(&self, chat: &Key) -> String {
@@ -139,7 +160,7 @@ impl Own {
 
 /// Metadata rows of its own that stay behind.
 #[cfg(test)]
-const OWN_LEFT: [(&str, &str); 3] = [
+const OWN_LEFT: [(&str, &str); 4] = [
     (
         "coordinatorDrift:",
         "how far its conversation here went from its guide; the agent there starts a new one",
@@ -151,6 +172,10 @@ const OWN_LEFT: [(&str, &str); 3] = [
     (
         "coordinatorPendingMainImport/v1/",
         "its card asks to take over a coordinator of this computer, so it stays too and ends here",
+    ),
+    (
+        "coordinatorHugePrompt:",
+        "that its last message here looked like a huge job, for the receipt of the next worker it starts; it counts for half an hour, and the agent there starts a new conversation",
     ),
 ];
 
@@ -174,6 +199,9 @@ pub(super) struct Records {
     pub(super) rows: BTreeMap<String, Vec<Map<String, Value>>>,
     /// The metadata rows of its own, by [`Own::name`].
     own: BTreeMap<String, String>,
+    /// [`ALERTS`], by [`Own::name`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    alerts: BTreeMap<String, String>,
     /// Its entries in the shared ones, by `key/field`.
     shared: BTreeMap<String, Value>,
 }
@@ -230,6 +258,100 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
     names.collect::<rusqlite::Result<_>>().map_err(internal)
 }
 
+/// The workers in a [`STUCK_TOLD`] row, each `[server, project, session]`. None in one of another
+/// shape, which a pack could hold.
+fn stuck_told(row: &mut Value) -> impl Iterator<Item = &mut Value> {
+    row.get_mut("workers")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+}
+
+/// A worker of the coordinator `coordinator` has another address: what it keeps about that worker
+/// names it as before. `from` is its server, project and session there; it is in the chat `to` here.
+pub(super) fn name_worker(
+    db: &Connection,
+    coordinator: &Key,
+    from: &(String, String, String),
+    to: &Key,
+) -> Result<()> {
+    let mut statement = db
+        .prepare(
+            "SELECT itemNumber, threadsJson FROM coordinator_work_items \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
+        )
+        .map_err(internal)?;
+    let items = statement
+        .query_map(params![coordinator.0, coordinator.1], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(internal)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(internal)?;
+    for (number, text) in items {
+        let mut threads: Value = serde_json::from_str(&text).map_err(internal)?;
+        let mut found = false;
+        for thread in threads.as_array_mut().into_iter().flatten() {
+            let its = thread["serverId"] == from.0
+                && thread["projectId"] == from.1
+                && thread["sessionId"] == from.2;
+            if its {
+                found = true;
+                thread["serverId"] = json!("");
+                thread["projectId"] = json!(to.0);
+                thread["sessionId"] = json!(to.1);
+            }
+        }
+        if found {
+            db.execute(
+                "UPDATE coordinator_work_items SET threadsJson = ?4 WHERE coordinatorProjectId = ?1 \
+                 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
+                params![coordinator.0, coordinator.1, number, threads.to_string()],
+            )
+            .map_err(internal)?;
+        }
+    }
+    for (table, whose, here) in [
+        ("coordinator_board_items", "thread", "''"),
+        ("coordinator_coming_pages", "builder", "NULL"),
+    ] {
+        db.execute(
+            &format!(
+                "UPDATE {table} SET {whose}ServerId = {here}, {whose}ProjectId = ?6, \
+                 {whose}SessionId = ?7 WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+                 AND {whose}ServerId = ?3 AND {whose}ProjectId = ?4 AND {whose}SessionId = ?5"
+            ),
+            params![coordinator.0, coordinator.1, from.0, from.1, from.2, to.0, to.1],
+        )
+        .map_err(internal)?;
+    }
+    let told_key = own(STUCK_TOLD, '/').key(coordinator);
+    if let Some(told) = metadata(db, &told_key)? {
+        // Only about an alert: one that can't be read keeps no worker from following.
+        if let Ok(mut all) = serde_json::from_str::<Value>(&told) {
+            for worker in stuck_told(&mut all) {
+                if *worker == json!(from) {
+                    *worker = json!(["", to.0, to.1]);
+                }
+            }
+            write_metadata(db, &told_key, &all.to_string())?;
+        }
+    }
+    // What it sent to the Inbox: who sent it is written once (inbox_deliveries.rs `put`).
+    db.execute(
+        "UPDATE session_inbox_deliveries SET threadRef = ?4 \
+         WHERE projectId = ?1 AND sessionId = ?2 AND threadRef = ?3",
+        params![
+            coordinator.0,
+            coordinator.1,
+            format!("{}:{}:{}", from.0, from.1, from.2),
+            format!("{}:{}", to.0, to.1),
+        ],
+    )
+    .map_err(internal)?;
+    Ok(())
+}
+
 impl Records {
     /// Everything of the coordinator in the chat `key`. The caller holds a transaction, so it is
     /// all of one moment.
@@ -259,9 +381,14 @@ impl Records {
                 records.rows.insert(table.name.to_string(), rows);
             }
         }
-        for own in &OWN {
-            if let Some(value) = metadata(db, &own.key(key))? {
-                records.own.insert(own.name(), value);
+        for (list, kept) in [
+            (&OWN[..], &mut records.own),
+            (&ALERTS[..], &mut records.alerts),
+        ] {
+            for own in list {
+                if let Some(value) = metadata(db, &own.key(key))? {
+                    kept.insert(own.name(), value);
+                }
             }
         }
         let entry = format!("{}:{}", key.0, key.1);
@@ -338,12 +465,14 @@ impl Records {
                 return Err(newer(name));
             }
         }
-        for own in &OWN {
-            match self.own.get(&own.name()) {
-                Some(value) => write_metadata(db, &own.key(key), value)?,
-                None => {
-                    db.execute("DELETE FROM metadata WHERE key = ?1", [own.key(key)])
-                        .map_err(internal)?;
+        for (list, kept) in [(&OWN[..], &self.own), (&ALERTS[..], &self.alerts)] {
+            for own in list {
+                match kept.get(&own.name()) {
+                    Some(value) => write_metadata(db, &own.key(key), value)?,
+                    None => {
+                        db.execute("DELETE FROM metadata WHERE key = ?1", [own.key(key)])
+                            .map_err(internal)?;
+                    }
                 }
             }
         }
@@ -452,6 +581,34 @@ impl Records {
                 };
                 row.insert(server.to_string(), now);
             }
+        }
+        if let Some(told) = self.alerts.get_mut(&own(STUCK_TOLD, '/').name()) {
+            if let Ok(mut all) = serde_json::from_str::<Value>(told) {
+                for worker in stuck_told(&mut all) {
+                    let server = named(worker[0].as_str().unwrap_or_default());
+                    if let Some(its) = worker.get_mut(0) {
+                        *its = json!(server);
+                    }
+                }
+                *told = all.to_string();
+            }
+        }
+        // `<project>:<session>` for a thread here, with its computer before it for any other.
+        let sent = self.rows.get_mut("session_inbox_deliveries");
+        for row in sent.into_iter().flatten() {
+            let Some(Value::String(reference)) = row.get_mut("threadRef") else {
+                continue;
+            };
+            let parts: Vec<&str> = reference.split(':').collect();
+            let (server, thread) = match parts[..] {
+                [project, session] => ("", format!("{project}:{session}")),
+                [server, project, session] => (server, format!("{project}:{session}")),
+                _ => continue,
+            };
+            *reference = match named(server) {
+                server if server.is_empty() => thread,
+                server => format!("{server}:{thread}"),
+            };
         }
     }
 
@@ -609,6 +766,7 @@ impl Records {
                 row.retain(|name, _| !table.clocks.contains(&name.as_str()));
             }
         }
+        kept.alerts.clear();
         sha2::Digest::update(seal, json!(kept).to_string().as_bytes());
     }
 }
@@ -627,6 +785,8 @@ fn unreadable(what: &str) -> crate::domain::DomainStateError {
     ))
 }
 
+/// The app knows this answer, and the one in parcel.rs, by its first words, and names this computer
+/// instead (`lacks_an_update` in apps/desktop/src/app/gx_store/coordinator_carry.rs).
 fn newer(what: &str) -> crate::domain::DomainStateError {
     refuse(format!(
         "Update Ghostex on this computer first: it doesn't know \"{what}\"."

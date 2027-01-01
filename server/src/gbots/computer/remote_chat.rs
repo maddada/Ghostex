@@ -238,7 +238,7 @@ pub(crate) fn start_on_computer(
     if let Some(effort) = &bot.effort {
         create["agentEffort"] = json!(effort);
     }
-    let created = link::call(&peer, "/api/createAgentSession", create)?;
+    let created = link::call_at_users_level(&peer, "/api/createAgentSession", create)?;
     let session = created.get("session").cloned().unwrap_or(Value::Null);
     let (project_id, session_id) = (text(&session, "projectId"), text(&session, "sessionId"));
     if session_id.is_empty() {

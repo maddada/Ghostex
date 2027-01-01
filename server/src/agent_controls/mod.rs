@@ -336,6 +336,10 @@ async fn list_changes(
             (limit as usize).clamp(1, changes::KEEP as usize)
         });
     let rows = changes::list(&*open_db(state)?, since, limit)?;
+    // Whether each can still be undone reads what it changed, which can take a while.
+    if params.get("countOnly") == Some(&Value::Bool(true)) {
+        return Ok(json!({ "count": rows.len() }));
+    }
     let mut shown = Vec::with_capacity(rows.len());
     // Newest first: only the newest change of a thing can still be undone, so an older one of the
     // same thing is not read again.
@@ -581,7 +585,10 @@ async fn write_approved(state: &Arc<AppState>, target: &Target, value: &Value) -
 
 fn asking_action(target: &Target) -> SensitiveAction {
     match target {
-        Target::ThreadModel { .. } | Target::LowUsage {} => SensitiveAction::ChangeThreadModels,
+        Target::ThreadModel { .. }
+        | Target::CaseModels { .. }
+        | Target::CarryOn {}
+        | Target::LowUsage {} => SensitiveAction::ChangeThreadModels,
         _ => SensitiveAction::TurnOnFeature,
     }
 }

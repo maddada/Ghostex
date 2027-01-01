@@ -120,6 +120,7 @@ pub mod agent_prompt_search_http;
 pub(crate) mod agentbox_http;
 mod app_state;
 mod autopilot_answers;
+mod autopilot_ask;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
 mod autopilot_command_prose;
@@ -157,6 +158,7 @@ mod coordinator_copy;
 mod coordinator_held_cards;
 mod coordinator_open_http;
 mod coordinator_remote_note;
+pub(crate) use coordinator_remote_note::unsent_words_of;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod machine_settings;
@@ -186,6 +188,7 @@ mod http_dispatch;
 pub mod http_endpoints;
 pub mod http_infra;
 mod lead_runtime;
+mod left_workers_refresh;
 mod link_compression;
 pub(crate) mod machine_integrations_http;
 #[cfg(target_os = "macos")]
@@ -202,6 +205,7 @@ pub mod presentation_delta;
 mod previous_session_restore_http;
 mod session_keep_open;
 mod session_made;
+pub(crate) use session_made::{began as chat_began, own_work, Asked as AskedWork, OwnWork};
 pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 pub(crate) mod held_answers;
@@ -220,6 +224,7 @@ mod port_takeover_linux;
 mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
+mod session_delete_http;
 mod session_idle_compaction_sweep;
 mod session_links_auto_watch;
 mod session_links_sync;
@@ -303,9 +308,12 @@ pub(crate) use project_picker::{
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
     note_recent_location, registered_project_paths, visible_project_paths,
 };
+pub(crate) use route_http::broadcast_workspaces;
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
-pub(crate) use session_remove::remove_session_row;
+pub(crate) use session_remove::{
+    note_made_there, note_started, remove_session_row, remove_unstarted_terminal,
+};
 pub(crate) use session_repair_gate::{
     all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
     repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,

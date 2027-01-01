@@ -86,9 +86,6 @@ pub(super) enum ComposerLineCommand {
     Outdent,
 }
 
-/// One indent of the chat box.
-const INDENT: &str = "  ";
-
 /// The terminal editing chords the composer answers itself, as the command
 /// `composer_terminal_edit` takes: Ctrl+U, Ctrl+Y and Ctrl+K, which is Ctrl+Shift+K on Windows and
 /// Linux because plain Ctrl+K opens the search there (CDXC:SessionChat 2026-12-25 DECISION on
@@ -162,6 +159,7 @@ fn line_edit(
     text: &str,
     selection: std::ops::Range<usize>,
     command: ComposerLineCommand,
+    one_indent: &str,
 ) -> Option<LineEdit> {
     let (sel_start, sel_end) = (selection.start, selection.end);
     let (start, end) = selected_lines(text, sel_start, sel_end);
@@ -227,8 +225,8 @@ fn line_edit(
                 ) =>
         {
             Some(LineEdit {
-                replace: Some((sel_start..sel_start, INDENT.to_owned())),
-                select: shifted(INDENT.len() as isize),
+                replace: Some((sel_start..sel_start, one_indent.to_owned())),
+                select: shifted(one_indent.len() as isize),
             })
         }
         ComposerLineCommand::Indent | ComposerLineCommand::Outdent => {
@@ -242,12 +240,12 @@ fn line_edit(
                 // The selection's ends move with the text they stand in.
                 if command == ComposerLineCommand::Indent {
                     if !line.is_empty() {
-                        changed.push_str(INDENT);
+                        changed.push_str(one_indent);
                         for (end, was) in
                             [(&mut select.start, sel_start), (&mut select.end, sel_end)]
                         {
                             if was >= at {
-                                *end += INDENT.len();
+                                *end += one_indent.len();
                             }
                         }
                     }
@@ -258,7 +256,7 @@ fn line_edit(
                     } else {
                         line.len() - line.trim_start_matches(' ').len()
                     };
-                    let removed = indent.min(INDENT.len());
+                    let removed = indent.min(one_indent.len());
                     for (end, was) in [(&mut select.start, sel_start), (&mut select.end, sel_end)] {
                         *end -= was.saturating_sub(at).min(removed);
                     }
@@ -293,7 +291,7 @@ fn clipboard_range(
     let Some(LineEdit {
         replace: Some((removed, _)),
         ..
-    }) = line_edit(text, selection, ComposerLineCommand::Delete)
+    }) = line_edit(text, selection, ComposerLineCommand::Delete, "")
     else {
         return None;
     };
@@ -428,6 +426,7 @@ impl NativeChatView {
             .or_else(|| {
                 self.search_input
                     .iter()
+                    .chain(self.inbox_search_input())
                     .chain(self.files_links_input.iter())
                     .chain(self.boost_filter.iter())
                     .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
@@ -462,7 +461,7 @@ impl NativeChatView {
         {
             return false;
         }
-        let Some(edit) = line_edit(&text, selection, command) else {
+        let Some(edit) = line_edit(&text, selection, command, super::keyboard::tab_indent()) else {
             return false;
         };
         input.update(cx, |input, cx| {
@@ -724,6 +723,7 @@ impl NativeChatView {
             .chain(self.form_inputs.values().map(|entry| &entry.input))
             .map(|input| input.focus_handle(cx))
             .chain(self.search_input.iter().map(|input| input.focus_handle(cx)))
+            .chain(self.inbox_search_input().map(|input| input.focus_handle(cx)))
             .chain(
                 self.files_links_input
                     .iter()

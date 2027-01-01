@@ -18,7 +18,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
     let (icon, tooltip, command) = match action {
         "approve" => (
             "titlebar/check.svg",
-            "Tell the agent to go ahead with this, such as merging it. You have a few seconds to undo.",
+            "Tell the agent to merge this. You have a few seconds to undo.",
             row["review"]["approve"]["command"].clone(),
         ),
         "reply" => (
@@ -108,7 +108,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
         ),
         "dismissWhy" => (
             "titlebar/x.svg",
-            "Dismiss this and write why. The next agent that comes across the same thing reads it.",
+            "Discard this and write why. The next agent that comes across the same thing reads it.",
             write(&row["dismissWhy"]),
         ),
         "copyCommand" => (
@@ -677,10 +677,12 @@ impl NativeChatView {
         age: &str,
         hover: &gpui::SharedString,
         row: &Value,
+        ends_row: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let out = if ends_row { dock_trail_out() } else { 0.0 };
         let pinned = self.dock_row_menu_open(key);
         // It keeps its place beside the buttons while the row's Choices are open too.
         let shown = pinned || self.row_menu_open(key);
@@ -694,7 +696,7 @@ impl NativeChatView {
         div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(dock_trail_button() * s))
+            .min_w(px((dock_trail_button() - out) * s))
             .h(px(PROSE_LINE_HEIGHT * s))
             .flex()
             .items_center()
@@ -712,7 +714,7 @@ impl NativeChatView {
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .absolute()
-                    .right_0()
+                    .right(px(-out * s))
                     .top(px((PROSE_LINE_HEIGHT - dock_trail_button()) / 2.0 * s))
                     .size(px(dock_trail_button() * s))
                     .flex()

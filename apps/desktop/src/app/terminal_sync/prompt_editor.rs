@@ -279,8 +279,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !gpui_prompt_editor_backend_setting_is_monaco()
-            || gpui_resolved_ghostex_editor_executable().is_some()
+        if !gpui_prompt_editor_is_expected() || gpui_resolved_ghostex_editor_executable().is_some()
         {
             return;
         }
@@ -622,6 +621,9 @@ impl GhostexGpuiApp {
         }
         let open_value = gpui_terminal_markdown_image_reference_path(trimmed).unwrap_or(trimmed);
         if gpui_terminal_link_is_web_url(open_value) {
+            if crate::app::slack_links::open_clicked(open_value, None, cx) {
+                return;
+            }
             if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app() {
                 let machine_id = self
                     .remote_project_for_terminal_target(target)

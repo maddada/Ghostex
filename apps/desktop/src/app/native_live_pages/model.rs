@@ -61,6 +61,8 @@ pub(super) struct ProjectChoice {
     /// Its id on each computer that has it (`""` is this one).
     pub(super) ids: Vec<(String, String)>,
     pub(super) count: u64,
+    /// The end of its folder, when another one has its name.
+    pub(super) note: Option<String>,
 }
 
 /// What is asked for.
@@ -374,7 +376,7 @@ impl LivePagesPage {
                 // Only another set of pages puts the reader back at the top.
                 let before = std::mem::take(&mut page.pages);
                 page.computers = computers;
-                page.gather();
+                page.gather(cx);
                 if page.pages != before || page.lines.is_empty() {
                     let same_start = page.pages.first() == before.first() && !before.is_empty();
                     page.lay_out(same_start);
@@ -437,7 +439,7 @@ impl LivePagesPage {
             let _ = this.update(cx, |page, cx| {
                 if page.question == question_now {
                     page.asking_more = false;
-                    page.gather();
+                    page.gather(cx);
                     page.lay_out(true);
                     cx.notify();
                 }
@@ -448,7 +450,7 @@ impl LivePagesPage {
 
     /// The computers' pages in one order. A computer that has more only answers for what comes
     /// before its last page here, so nothing slides in above what the reader has seen.
-    fn gather(&mut self) {
+    fn gather(&mut self, cx: &gpui::App) {
         let mut pages: Vec<Page> = (self.computers.iter())
             .flat_map(|computer| computer.pages.iter().cloned())
             .collect();
@@ -464,6 +466,23 @@ impl LivePagesPage {
         // The list of projects stays whole while one of them is picked.
         if self.asked.project.is_none() {
             self.projects = project_choices(&self.computers);
+            if let Some(app) = self.app.upgrade() {
+                use ghostex_gx_core::MachineId;
+                let named: Vec<(MachineId, String, String)> = (self.projects.iter())
+                    .filter_map(|project| {
+                        let (computer, id) = project.ids.first()?;
+                        let machine = match computer.as_str() {
+                            "" => MachineId::Local,
+                            other => MachineId::Remote(other.into()),
+                        };
+                        Some((machine, id.clone(), project.name.clone()))
+                    })
+                    .collect();
+                let notes = app.read(cx).gx_store_same_name_notes(&named);
+                for (project, note) in self.projects.iter_mut().zip(notes) {
+                    project.note = note;
+                }
+            }
         }
     }
 
@@ -642,6 +661,7 @@ fn project_choices(computers: &[Computer]) -> Vec<ProjectChoice> {
                     name: name.clone(),
                     ids: vec![(computer.id.clone(), id.clone())],
                     count: *count,
+                    note: None,
                 }),
             }
         }

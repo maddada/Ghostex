@@ -70,6 +70,7 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) accounts: Vec<Value>,
     pub(crate) limits_order: Option<Vec<String>>,
     pub(crate) retrying: BTreeSet<String>,
+    pub(crate) retry_errors: std::collections::BTreeMap<String, String>,
     pub(crate) resets: limits_resets::ResetState,
     pub(crate) limits_fit: std::rc::Rc<std::cell::Cell<limits::LimitsFit>>,
     pub(crate) reading_status_hovered: bool,
@@ -450,6 +451,7 @@ impl UsageWindowRoot {
                 Vec::new()
             }),
             retrying: BTreeSet::new(),
+            retry_errors: std::collections::BTreeMap::new(),
             resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
             reading_status_hovered: std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST").is_ok(),

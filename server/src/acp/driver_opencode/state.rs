@@ -224,6 +224,10 @@ pub(super) struct OpenCodeState {
     pub(super) writable_roots: Vec<PathBuf>,
     pub(super) current_model: Option<String>,
     pub(super) current_effort: Option<String>,
+    /// How many models were picked here, and the newest reply there was at the last pick
+    /// (`note_model_pick`).
+    pub(super) model_picks: u64,
+    pub(super) picked_after: Option<Option<String>>,
     pub(super) available_models: Value,
     pub(super) model_catalog: Option<Value>,
     pub(super) model_variants: HashMap<String, Vec<String>>,
@@ -254,7 +258,49 @@ pub(super) struct OpenCodeState {
     pub(super) developer_instructions: Option<String>,
 }
 
+/// The id of the newest reply in `messages`.
+fn newest_reply(messages: &[Value]) -> Option<String> {
+    let reply = messages.iter().rev().find(|m| m["type"] == "assistant")?;
+    reply["id"].as_str().map(str::to_string)
+}
+
 impl OpenCodeState {
+    /// A pick OpenCode took: what ran before it says nothing about the model any more.
+    pub(super) fn note_model_pick(&mut self, model: String, effort: Option<String>) {
+        self.current_model = Some(model);
+        self.current_effort = effort;
+        self.model_picks += 1;
+        self.picked_after = Some(newest_reply(&self.messages));
+        // What the session named before is over, also when its next read fails.
+        if let Some(info) = self.session_info.as_object_mut() {
+            info.remove("model");
+        }
+        self.update_window_for_current_model();
+    }
+
+    /// The model as OpenCode's answers say it, read while `picks_before` picks had been made.
+    ///
+    /// CDXC:AgentProviders 2027-01-01 FIX:
+    /// GitHub #3633: a picked model jumped back to the one before. Where the session names no model, the last reply's was taken, which is the old one until the next reply, and after a usage limit there is none. An answer read before the pick undid it too.
+    pub(super) fn follow_reported_model(&mut self, picks_before: u64) {
+        if self.model_picks != picks_before {
+            return;
+        }
+        let named = extract_model_from_info_or_messages(&self.session_info, &[]);
+        let (model, effort) = if named.0.is_some() {
+            named
+        } else if self.picked_after == Some(newest_reply(&self.messages)) {
+            return;
+        } else {
+            extract_model_from_info_or_messages(&Value::Null, &self.messages)
+        };
+        if let Some(model) = model {
+            self.current_model = Some(model);
+            self.current_effort = effort;
+            self.update_window_for_current_model();
+        }
+    }
+
     /// The level Ghostex's session rules enforce, `None` while OpenCode's own config decides.
     pub(super) fn enforced_level(&self) -> Option<AcpApprovalLevel> {
         (!self.cli_default).then_some(self.approval_level)
@@ -296,6 +342,8 @@ impl OpenCodeState {
             current_model: initial_model,
             current_effort: initial_effort
                 .filter(|e| !ghostex_gx_chat_core::menus::catalog::is_placeholder_effort_value(e)),
+            model_picks: 0,
+            picked_after: None,
             available_models: Value::Array(Vec::new()),
             model_catalog: None,
             model_variants: HashMap::new(),

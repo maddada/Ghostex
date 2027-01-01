@@ -51,6 +51,9 @@ pub fn document_with(
             let mut decorated = decorate_notice(raw, notice, state.session.agent.as_deref());
             if let Some(object) = decorated.as_object_mut() {
                 crate::questions::trust_card::decorate(object);
+                if state.core.screenshot_mode {
+                    crate::questions::removed_account::unname(object);
+                }
                 crate::questions::account_wait::decorate(
                     object,
                     state.core.hide_account_emails,
@@ -159,6 +162,7 @@ pub fn document_with(
             ),
             _ => String::new(),
         },
+        approval_why: crate::questions::approval_why::project(state),
         approval_reason: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { reason, .. }) => reason
                 .as_deref()

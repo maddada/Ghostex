@@ -230,10 +230,7 @@ fn millis(value: Option<&str>) -> Option<i64> {
 }
 
 fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 fn supports_login_expired(provider: Provider) -> bool {
@@ -242,10 +239,7 @@ fn supports_login_expired(provider: Provider) -> bool {
 
 /// BLOCKING (`history_facts`).
 fn transcript_login(session: &Value, provider: Provider) -> Option<TranscriptLogin> {
-    let agent_id = match provider {
-        Provider::Claude => "claude",
-        Provider::Codex => "codex",
-    };
+    let agent_id = provider.id();
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some(agent_id))?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         agent,
@@ -613,7 +607,7 @@ fn replacement(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && a.auto_switchable()
+                && a.takes_chats()
                 && a.id != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
                 // Nobody reads what is left on it.
@@ -645,6 +639,7 @@ fn unanswered_own_login_error(session: &Value, provider: Provider) -> Option<i64
     let status = match provider {
         Provider::Claude => crate::session_chat_own_login::claude_signed_in_status(),
         Provider::Codex => crate::session_chat_own_login::codex_signed_in_status(),
+        Provider::Grok => return None,
     };
     let signed_in = match status {
         crate::session_chat_own_login::OwnLoginStatus::Unknown => return None,
@@ -703,9 +698,55 @@ pub(crate) fn recover(
         || launch::session_uses_own_login(provider, old)
         || old["lifecycleState"].as_str() != Some("running")
         || disabled::switch_in_progress(old)
-        || !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
-            .is_some_and(|notice| notice.sign_in_error())
     {
+        return Ok(false);
+    }
+    let notice = crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid);
+    // A running chat bound to a removed account stays untouched while healthy, but once its live
+    // agent reports an actual login/start failure (`account_removed_blocking`) persist the hold so
+    // waiting messages stay held across a gxserver restart until the user clicks.
+    if notice
+        .as_ref()
+        .is_some_and(|notice| notice.account_removed_blocking())
+    {
+        if old
+            .pointer("/runtimeSettings/accountRecoverySuppressed")
+            .and_then(Value::as_bool)
+            != Some(true)
+            && old
+                .pointer("/runtimeSettings/accountRecovery/status")
+                .and_then(Value::as_str)
+                != Some("needsAttention")
+        {
+            let _gate = state.accounts.mutation_gate();
+            if let Some(session) = repo.get_session(pid, sid)? {
+                let registry = store::read(db)?;
+                if super::removed_account::of_session(&registry, project, &session).is_some()
+                    && session["lifecycleState"].as_str() == Some("running")
+                    && !disabled::switch_in_progress(&session)
+                    && session
+                        .pointer("/runtimeSettings/accountRecoverySuppressed")
+                        .and_then(Value::as_bool)
+                        != Some(true)
+                    && session
+                        .pointer("/runtimeSettings/accountRecovery/status")
+                        .and_then(Value::as_str)
+                        != Some("needsAttention")
+                {
+                    let attention = json!({
+                        "status": "needsAttention",
+                        "trigger": "loginExpired",
+                        "attempt": 0,
+                        "reason": "Account removed",
+                        "updatedAt": Utc::now().to_rfc3339(),
+                    });
+                    super::recovery::save(state, repo, &session, attention)?;
+                }
+            }
+        }
+        return Ok(true);
+    }
+    if !notice.is_some_and(|notice| notice.sign_in_error()) {
         return Ok(false);
     }
     let _gate = state.accounts.mutation_gate();
@@ -1160,6 +1201,7 @@ fn hold_proven_ready(
         let signed_in = match provider {
             Provider::Claude => crate::session_chat_own_login::claude_signed_in_since(),
             Provider::Codex => crate::session_chat_own_login::codex_signed_in_since(),
+            Provider::Grok => None,
         };
         !has_account_id
             && crate::session_chat_own_login::runs_default_provider_login_in(

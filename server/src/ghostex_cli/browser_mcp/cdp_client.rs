@@ -11,6 +11,9 @@ use super::*;
 // CDP client (GhostexCdpClient over tungstenite instead of SimpleWebSocket)
 // ---------------------------------------------------------------------------
 
+/// Screenshots of large pages arrive as one base64 frame; match the relay's 128 MiB limit.
+const CDP_MESSAGE_MAX_BYTES: usize = 128 * 1024 * 1024;
+
 pub(super) struct CdpClient {
     socket: tungstenite::WebSocket<TcpStream>,
     next_id: u64,
@@ -55,8 +58,12 @@ impl CdpClient {
                 .map_err(|error| CliError::Other(error.to_string()))?;
             request.headers_mut().insert("authorization", value);
         }
-        let (socket, _response) = tungstenite::client::client(request, stream)
-            .map_err(|error| CliError::Other(error.to_string()))?;
+        let config = tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(CDP_MESSAGE_MAX_BYTES))
+            .max_frame_size(Some(CDP_MESSAGE_MAX_BYTES));
+        let (socket, _response) =
+            tungstenite::client::client_with_config(request, stream, Some(config))
+                .map_err(|error| CliError::Other(error.to_string()))?;
         Ok(CdpClient {
             socket,
             next_id: 1,

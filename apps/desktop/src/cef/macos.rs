@@ -59,6 +59,11 @@ unsafe extern "C" {
         total_us: u64,
     );
     fn GhostexGpuiCEFSetNativeViewVisible(native_view: *mut c_void, visible: bool);
+    fn GhostexGpuiCEFSetNativeViewAwakeOutOfSight(
+        native_view: *mut c_void,
+        awake: bool,
+        distance: c_double,
+    );
     fn GhostexGpuiCEFSetNativeViewMotionHidden(
         native_view: *mut c_void,
         hidden: bool,
@@ -404,6 +409,19 @@ pub(super) fn log_resize_diagnostic(
 pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
     unsafe {
         GhostexGpuiCEFSetNativeViewVisible(native_view, visible);
+    }
+}
+
+/// Shows a hidden page's view `distance` GPUI logical pixels left of its place, where the window
+/// clips it, or hides it and puts it back (cef/shell/agent_page_wake.rs).
+pub(super) fn set_native_view_awake_out_of_sight(
+    native_view: *mut c_void,
+    awake: bool,
+    distance: f64,
+) {
+    let distance = distance * f64::from(crate::app::app_zoom::app_zoom());
+    unsafe {
+        GhostexGpuiCEFSetNativeViewAwakeOutOfSight(native_view, awake, distance as c_double);
     }
 }
 

@@ -30,6 +30,7 @@
 //! it here with [`install_table`]. Until then, and for any line the file lacks, the words stay in
 //! English. The readable sources stay in `locales/<code>.json` (English to translation) for the
 //! translators; tooling/i18n/build-language-files.mjs turns them into the published files.
+pub mod clock;
 mod sent;
 
 use std::collections::HashMap;

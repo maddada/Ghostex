@@ -92,7 +92,6 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "remote" => "titlebar/devices.svg",
         "remoteScreen" => "titlebar/device-desktop.svg",
         "hermes" | "hermesWeb" => "agent-icons/hermes-agent.svg",
-        "gbots" => "titlebar/ghost.svg",
         // Autopilot's mark everywhere else (Settings, the chat's pill).
         "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",
@@ -107,6 +106,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "storage" => "titlebar/database.svg",
         "mediaGen" => "titlebar/photo.svg",
         "achievements" => "titlebar/trophy.svg",
+        "library" => "titlebar/folders.svg",
         "livePages" => "titlebar/file-type-html.svg",
         "docs" => "titlebar/book.svg",
         _ => "titlebar/dots.svg",
@@ -283,6 +283,8 @@ pub(crate) struct SidebarRailState {
     /// The icons tucked away behind the arrow, open or closed (fold.rs).
     pub(super) fold: super::fold::RailFold,
     items: RefCell<HashMap<String, RailBounds>>,
+    /// The buttons Tab reaches.
+    focus_handles: RefCell<HashMap<&'static str, gpui::FocusHandle>>,
     /// Which half of the rail has the pointer (`Some(true)`: the top), for the hidden sidebar's
     /// reveal (`sidebar_rail_reveal_hover` in host.rs). None off the rail.
     #[cfg(not(ghostex_web))]
@@ -322,6 +324,23 @@ impl SidebarRailState {
     #[cfg(not(ghostex_web))]
     pub(crate) fn pinned_open(&self) -> bool {
         self.fold.pinned
+    }
+
+    pub(super) fn focus_handle(&self, key: &'static str, cx: &gpui::App) -> gpui::FocusHandle {
+        self.focus_handles
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// The rail button that has the keyboard.
+    pub(super) fn focused(&self, window: &gpui::Window) -> Option<gpui::FocusHandle> {
+        let handles = self.focus_handles.borrow();
+        handles
+            .values()
+            .find(|focus| focus.is_focused(window))
+            .cloned()
     }
 
     /// Where item `key`'s button was last painted.

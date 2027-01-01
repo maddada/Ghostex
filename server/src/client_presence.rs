@@ -485,6 +485,9 @@ pub(crate) fn handle_report_client_activity_http(
             .and_then(|p| p.get("userPresent"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        if user_present && !sessions.is_empty() {
+            crate::server::news_was_seen(state, &sessions);
+        }
         let viewed_count = state.client_presence.update_viewed_sessions(
             holder_id,
             window_focused,

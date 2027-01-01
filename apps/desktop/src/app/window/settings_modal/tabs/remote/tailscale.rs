@@ -14,8 +14,9 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     RoomSide, RowSpec, card_inset, reset_key, room_for, settings_icon, toggle_field_with,
+    waiting_words,
 };
-use super::easy_connect::{hidden_qr, pending_qr, qr_block, qr_meta};
+use super::easy_connect::{coming_qr, hidden_qr, pending_qr, qr_block, qr_meta};
 use super::model::{AccessStatus, read_remote_access_status_result};
 use super::style::*;
 use super::{PathCard, RemoteTab};
@@ -50,16 +51,20 @@ pub(crate) fn tailscale_checklist(access: Option<&AccessStatus>) -> [TailscaleCh
     let running_detail = match tailscale {
         None => "Checking…".to_string(),
         Some(status) if status.running => format!(
-            "Signed in as {}{}",
-            status
+            "{}{}",
+            match status
                 .account
                 .clone()
                 .map(crate::app::screenshot_mode::masked_string)
-                .unwrap_or_else(|| "your account".to_string()),
+            {
+                Some(account) =>
+                    ghostex_i18n::tr_args("Signed in as {account}", &[("account", &account)]),
+                None => ghostex_i18n::tr("Signed in as your account").to_string(),
+            },
             if status.magic_dns_name.is_some() {
-                " · MagicDNS on"
+                format!(" · {}", ghostex_i18n::tr("MagicDNS on"))
             } else {
-                ""
+                String::new()
             }
         ),
         Some(status) if status.installed => {
@@ -195,7 +200,7 @@ fn step(
                         .text_size(px(14.0))
                         .line_height(px(19.6))
                         .text_color(hsla(t.foreground))
-                        .child(title),
+                        .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
                 .child(line)
                 .children(children),
@@ -243,7 +248,16 @@ fn tailscale_steps(
         let on = line(SSH_IS_ON.to_string());
         room_for(RoomSide::Start, Some(state), vec![on]).into_any_element()
     };
+    // What it says now comes with this computer's answers; the steps themselves are always the same.
+    let coming = access.is_none();
+    let running_line = if coming {
+        let likely = line("Signed in as your account".to_string());
+        waiting_words(&t.p, likely, 220.0, 18.57).into_any_element()
+    } else {
+        line(running_check.detail)
+    };
     let qr_left = match &code {
+        None if coming || tab.pairing.is_none() => coming_qr(t, cx),
         Some(_) => hidden_qr(
             tab,
             t,
@@ -264,21 +278,11 @@ fn tailscale_steps(
     };
     let mut meta = qr_meta(t)
         .child(
-            div()
-                .w_full()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(rich_text(
-                    t.foreground,
-                    &[
-                        ("Open the app → ", Emph::Plain),
-                        ("Connect your computer", Emph::Em),
-                        (" → ", Emph::Plain),
-                        ("Scan code", Emph::Em),
-                        (", then click the QR.", Emph::Plain),
-                    ],
-                )),
+            // It wraps: in most languages it is longer than one line.
+            div().w_full().child(rich_text(
+                ghostex_i18n::tr("Open the app → {connect} → {scan}, then click the QR."),
+                &[("connect", "Connect your computer"), ("scan", "Scan code")],
+            )),
         )
         .child(div().flex().child(compact_button(
             &t.p,
@@ -307,7 +311,11 @@ fn tailscale_steps(
             values = values.child(manual_value_row(
                 tab,
                 t,
-                if has_host { "or IP" } else { "IP" },
+                if has_host {
+                    ghostex_i18n::tr("or IP")
+                } else {
+                    "IP"
+                },
                 ip,
                 cx,
             ));
@@ -339,7 +347,7 @@ fn tailscale_steps(
             1,
             running_check.done,
             running_check.title,
-            line(running_check.detail),
+            running_line,
             None,
         ),
         step(t, 2, ssh_check.done, ssh_check.title, ssh_line, None),
@@ -392,7 +400,11 @@ fn manual_value_row(
         .items_center()
         .justify_between()
         .gap(px(10.0))
-        .child(div().flex_shrink_0().child(label))
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
+        )
         .child(
             h_flex()
                 .min_w_0()
@@ -412,7 +424,12 @@ fn manual_value_row(
                         "remote-copy-{}",
                         label.to_lowercase().replace(' ', "-")
                     )),
-                    format!("Copy {}", label.to_lowercase()),
+                    ghostex_i18n::tr(match label {
+                        "Host" => "Copy host",
+                        "Username" => "Copy username",
+                        _ => "Copy IP",
+                    })
+                    .to_string(),
                     value,
                     t.foreground,
                     cx,

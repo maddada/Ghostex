@@ -33,6 +33,7 @@ fn approved_by(by: &Principal, understands: &[&str]) -> ApprovalRequest {
         &Principal::Peer {
             server_id: "S_ASKING".to_string(),
             name: "m7-arch".to_string(),
+            user_acted: None,
         },
         ApprovalRequester {
             kind: "peer".to_string(),
@@ -79,6 +80,7 @@ fn a_terminal_an_agent_or_another_computer_never_does() {
         Principal::Peer {
             server_id: "S1".to_string(),
             name: "m7-arch".to_string(),
+            user_acted: None,
         },
         Principal::Guest {
             share_id: "share".to_string(),

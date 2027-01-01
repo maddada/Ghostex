@@ -84,7 +84,7 @@ fn pick<'a>(
                 .last_used_accounts
                 .get(&provider)
                 .and_then(|id| registered(id))
-                .filter(|account| account.disabled.is_none())
+                .filter(|account| account.disabled.is_none() && !account.keep_apart)
             {
                 return Some(account);
             }
@@ -112,7 +112,8 @@ fn pick<'a>(
     registry
         .accounts
         .iter()
-        .filter(|a| a.provider == provider && a.auto_switchable())
+        // One kept apart takes new chats in its own workspace (`pick_from_pool`) or by hand.
+        .filter(|a| a.provider == provider && a.takes_chats())
         .map(|a| (a, usage(a)))
         .min_by(|(a, left), (b, right)| {
             let by_usage = match (left, right) {
@@ -313,7 +314,7 @@ pub(crate) fn quick_launch_accounts(
     registry: &Registry,
     snapshot: &Snapshot,
 ) -> BTreeMap<Provider, String> {
-    [Provider::Claude, Provider::Codex]
+    Provider::ALL
         .into_iter()
         .filter_map(|provider| {
             if let Some(hub) = super::hub::launch::default_hub(registry, provider) {
@@ -417,6 +418,7 @@ mod tests {
             signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
+            keep_apart: false,
         };
         (saved, found)
     }
@@ -536,5 +538,58 @@ mod tests {
         // Full when last seen: a chat at its limit isn't sent there.
         token_found.usage = week(100.);
         assert_eq!(picked(&[&token], &[&token_found]).1, None);
+    }
+
+    /// A one-year-token account whose limit answer said full, or whose wrong low reading was
+    /// thrown away (no reading left), never takes a new chat while another account has room.
+    #[test]
+    fn new_chats_skip_a_token_account_that_is_full_or_has_no_trusted_reading() {
+        let now = at("2026-11-18T00:21:02Z");
+        let (full, mut full_found) = account(
+            "1",
+            vec![window("sevenDay", 100., "2026-11-21T08:00:00Z", None)],
+        );
+        full_found.long_token = true;
+        let (other, other_found) = account(
+            "5",
+            vec![window("sevenDay", 16., "2026-11-22T13:00:00Z", None)],
+        );
+        let mut registry = Registry {
+            accounts: vec![full.clone(), other.clone()],
+            ..Registry::default()
+        };
+        let snapshot = |one: &DiscoveredAccount| Snapshot {
+            accounts: vec![one.clone(), other_found.clone()],
+            errors: BTreeMap::new(),
+            fetched_at: None,
+        };
+        for rule in [
+            NewSessionAccount::Auto,
+            NewSessionAccount::SoonestReset,
+            NewSessionAccount::MostRemaining,
+            NewSessionAccount::MostUsed,
+        ] {
+            registry
+                .new_session_accounts
+                .insert(Provider::Claude, rule.clone());
+            let picked = pick(&registry, &snapshot(&full_found), Provider::Claude, "", now);
+            assert_eq!(picked.map(|a| &a.id), Some(&other.id), "full, {rule:?}");
+        }
+        // The wrong reading was dropped: the account says it can't read its usage.
+        full_found.usage.clear();
+        full_found.usage_updated_at = None;
+        full_found.usage_error = Some("A long-lasting token can't read its own usage.".into());
+        for rule in [
+            NewSessionAccount::Auto,
+            NewSessionAccount::SoonestReset,
+            NewSessionAccount::MostRemaining,
+            NewSessionAccount::MostUsed,
+        ] {
+            registry
+                .new_session_accounts
+                .insert(Provider::Claude, rule.clone());
+            let picked = pick(&registry, &snapshot(&full_found), Provider::Claude, "", now);
+            assert_eq!(picked.map(|a| &a.id), Some(&other.id), "unknown, {rule:?}");
+        }
     }
 }

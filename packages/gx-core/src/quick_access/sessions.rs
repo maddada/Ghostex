@@ -135,15 +135,14 @@ impl SessionsTabState {
             .find(|session| session["historyId"].as_str() == Some(history_id))
     }
 
-    pub(crate) fn remove_closed(&mut self, history_id: &str) {
-        if let Some(sessions) = &mut self.remote_sessions {
-            sessions.retain(|session| session["historyId"].as_str() != Some(history_id));
-        }
-    }
-
     /// A closed row was restored: it and the older copies it stood for leave the list.
     pub(crate) fn mark_restored(&mut self, session: &Value) {
         self.restored_keys.insert(dedupe_key(session));
+    }
+
+    /// It is a closed one again.
+    pub(crate) fn unmark_restored(&mut self, session: &Value) {
+        self.restored_keys.remove(&dedupe_key(session));
     }
 
     /// CDXC:RemoteMachines 2026-11-21 DECISION:
@@ -621,6 +620,30 @@ pub(crate) fn project_options(
     options
 }
 
+/// Says under two projects of one name which folder each is, where the sidebar knows it.
+pub(crate) fn note_same_named_projects(options: &mut [QuickAccessOption], data: &QuickAccessData) {
+    let path = |value: &str| {
+        let id = value.strip_prefix("project:").unwrap_or(value);
+        (data.groups.iter())
+            .find(|group| {
+                !id.is_empty()
+                    && (group.editor_project_id.as_deref() == Some(id)
+                        || group_project_id(group).as_deref() == Some(id))
+            })
+            .and_then(|group| group.project_path.as_deref())
+            .unwrap_or_default()
+    };
+    let places: Vec<(&str, &str)> = (options.iter())
+        .map(|option| (option.label.as_str(), path(&option.value)))
+        .collect();
+    let notes = crate::sidebar_menu::same_name_notes(&places);
+    for (option, note) in options.iter_mut().zip(notes) {
+        if let Some(note) = note {
+            option.detail = note;
+        }
+    }
+}
+
 fn closed_project_label(session: &Value) -> String {
     let name = js_trim(session["projectName"].as_str().unwrap_or(""));
     if !name.is_empty() {
@@ -882,6 +905,7 @@ pub(crate) fn project_select(
             project.project_id == state.project_id,
         )
     }));
+    note_same_named_projects(&mut options, data);
     QuickAccessSelect {
         label,
         count: None,

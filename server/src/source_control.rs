@@ -605,7 +605,12 @@ async fn run_probe_up_to(
         .spawn()
         .map_err(|_| format!("`{executable}` was not found on the server PATH."))?;
     let pid = child.id();
-    let output = match timeout(Duration::from_millis(timeout_ms), child.wait_with_output()).await {
+    let output = match timeout(
+        Duration::from_millis(timeout_ms),
+        crate::platform::child_output::wait_with_output(child),
+    )
+    .await
+    {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => return Err(format!("`{executable}` failed to run: {error}")),
         Err(_) => {

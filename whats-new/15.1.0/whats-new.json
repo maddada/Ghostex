@@ -1,0 +1,31 @@
+{
+  "pictures": [
+    {
+      "file": "1-media-gen.webp",
+      "title": "Media Gen shows your pictures first",
+      "text": "Newest on top. The box where you say what to make stays at the bottom."
+    },
+    {
+      "file": "2-download.webp",
+      "title": "Download any file from a chat",
+      "text": "Films, documents and archives have a card now: click it to open the file, or download it."
+    },
+    {
+      "file": "3-suggestions.webp",
+      "title": "P0 to P3 have their own colors",
+      "text": "How high a suggestion is stands in the same place in every row."
+    },
+    {
+      "file": "4-downgrade.webp",
+      "title": "Go back when an update doesn't work for you",
+      "text": "Say what is broken, then pick one of the versions before; your chats and projects stay."
+    }
+  ],
+  "summary": [
+    "**The work between two replies is one line, in every chat.** You see what the agent answered; click the line to see what it did.",
+    "**Take a message back.** Every message waits 5 seconds before the agent gets it. You can change or switch that off in Settings > Chat > Unsend.",
+    "**Delete a chat, with Undo.** Right-click it, choose Delete and click it once more. For 10 seconds, Undo brings the chat back.",
+    "**An approval says why it came, and you can stop them right there.** Stop asking… turns on Skip permissions for this chat, or for all chats on that computer. It is on the phone too.",
+    "**Coordinators answer every message you type, and you can move one to another computer.** Its chat, goal, notes and open work go along."
+  ]
+}

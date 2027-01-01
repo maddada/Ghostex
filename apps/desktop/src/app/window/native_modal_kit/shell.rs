@@ -60,6 +60,19 @@ impl ModalFit {
         }
     }
 
+    /// [`Self::fixed`] for a page of more than a header and one block: with only those gaps counted
+    /// it would start to scroll too late, its last block already on the buttons.
+    pub(crate) fn fixed_any_blocks() -> Self {
+        Self {
+            any_blocks: true,
+            ..Self::fixed()
+        }
+    }
+
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.fixed
+    }
+
     /// Whether the content no longer fits and scrolls as a whole.
     pub(crate) fn scrolls(&self) -> bool {
         self.scrolls.get()
@@ -101,15 +114,7 @@ impl ModalFit {
             };
             let mut needed = (content + extra_height + more_gaps).round();
             let current = f32::from(window.viewport_size().height).round();
-            // gpui can resize a window but not move it, and the resize keeps the top edge, so the
-            // tallest a fitted window may grow is the room below its top.
-            let limit = window.display(cx).and_then(|display| {
-                let visible = display.visible_bounds();
-                let visible_bottom = f32::from(visible.origin.y + visible.size.height);
-                let top = f32::from(window.bounds().origin.y);
-                let limit = (visible_bottom - top - MODAL_SCROLL_FIT_SCREEN_MARGIN).round();
-                (limit > 0.0).then_some(limit)
-            });
+            let limit = modal_height_limit(window, cx);
             let room = if fixed {
                 current
             } else {
@@ -146,6 +151,16 @@ impl ModalFit {
             });
         }
     }
+}
+
+/// gpui can resize a window but not move it, and the resize keeps the top edge, so the tallest a
+/// fitted window may grow is the room below its top.
+pub(crate) fn modal_height_limit(window: &Window, cx: &App) -> Option<f32> {
+    let visible = window.display(cx)?.visible_bounds();
+    let visible_bottom = f32::from(visible.origin.y + visible.size.height);
+    let top = f32::from(window.bounds().origin.y);
+    let limit = (visible_bottom - top - MODAL_SCROLL_FIT_SCREEN_MARGIN).round();
+    (limit > 0.0).then_some(limit)
 }
 
 /// The header and body column of [`modal_shell`] and [`modal_shell_inset`]. While the content
@@ -505,7 +520,7 @@ pub(crate) struct ModalCornerCloseFade {
     /// The opacity the current fade started from.
     from: f32,
     /// When the current fade started; `None` when it was set at once.
-    since: Option<std::time::Instant>,
+    since: Option<web_time::Instant>,
 }
 
 impl ModalCornerCloseFade {
@@ -513,13 +528,13 @@ impl ModalCornerCloseFade {
         if shown == self.shown {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.from = self.opacity_at(now);
         self.shown = shown;
         self.since = (!reduce_motion).then_some(now);
     }
 
-    fn progress(&self, now: std::time::Instant) -> Option<f32> {
+    fn progress(&self, now: web_time::Instant) -> Option<f32> {
         let since = self.since?;
         let duration = if self.shown {
             MODAL_CORNER_CLOSE_FADE_IN
@@ -530,7 +545,7 @@ impl ModalCornerCloseFade {
         (t < 1.0).then_some(t)
     }
 
-    fn opacity_at(&self, now: std::time::Instant) -> f32 {
+    fn opacity_at(&self, now: web_time::Instant) -> f32 {
         let target = if self.shown { 1.0 } else { 0.0 };
         let Some(t) = self.progress(now) else {
             return target;
@@ -545,7 +560,7 @@ impl ModalCornerCloseFade {
 
     /// The X's opacity for this frame, asking for the next one while it fades.
     pub(crate) fn opacity(&self, window: &mut Window) -> f32 {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if self.progress(now).is_some() {
             window.request_animation_frame();
         }

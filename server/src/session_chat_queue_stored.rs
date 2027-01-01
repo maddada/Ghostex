@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use ghostex_gx_protocol::SecretLine;
+use ghostex_gx_protocol::{InboxDelivery, SecretLine};
 use rusqlite::{params, Connection};
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
 };
 
 const TABLE: FollowedTable = FollowedTable::ChatQueues;
-/// The nine tables are followed as one row (`FollowedTable::ChatQueues`).
+/// The ten tables are followed as one row (`FollowedTable::ChatQueues`).
 const ROW: i64 = 0;
 /// Chats kept; past this the one asked about longest ago goes.
 const KEPT_CHATS: usize = 1_024;
@@ -42,6 +42,9 @@ pub(crate) struct StoredQueue {
     pub(crate) model_selection: Option<PendingModelSelection>,
     pub(crate) agent_restarted_at: Vec<i64>,
     pub(crate) secret_lines: Vec<SecretLine>,
+    pub(crate) inbox_deliveries: Arc<Vec<InboxDelivery>>,
+    /// Moves with `inbox_deliveries`, so a poll compares a number and not the list.
+    pub(crate) inbox_deliveries_digest: u64,
     /// Without a GBot's words for its card.
     pub(crate) first_message: Option<FirstMessage>,
 }
@@ -165,7 +168,7 @@ fn read_from_database(
         .prepare_cached(
             r#"
             SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-              imagePaths, version, paused, compactReason, suggestions
+              imagePaths, version, paused, compactReason, suggestions, comesBack
             FROM session_chat_queued_prompts
             WHERE projectId = ?1 AND sessionId = ?2
             ORDER BY position, createdAt, promptId
@@ -192,6 +195,8 @@ fn read_from_database(
                     image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                     version: u64::try_from(version).ok(),
                     paused: row.get(9)?,
+                    comes_back: row.get(12)?,
+                    send_request_id: None,
                     compact_reason: row.get(10)?,
                     suggestions: Vec::new(),
                     suggestion_edited: false,
@@ -202,6 +207,10 @@ fn read_from_database(
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(sql_error)?;
+    let inbox_deliveries = part(
+        crate::inbox_deliveries::read_stored(db, project_id, session_id),
+        &mut whole,
+    );
     let stored = StoredQueue {
         version,
         prompts,
@@ -215,6 +224,8 @@ fn read_from_database(
             crate::secret_requests::read_stored_secret_lines(db, project_id, session_id),
             &mut whole,
         ),
+        inbox_deliveries_digest: crate::inbox_deliveries::digest(&inbox_deliveries),
+        inbox_deliveries: Arc::new(inbox_deliveries),
         first_message: part(
             crate::session_chat_first_message::read_stored(db, project_id, session_id),
             &mut whole,

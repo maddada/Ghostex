@@ -217,12 +217,25 @@ impl SidebarUiStore {
                 changed(SidebarPersistSet::collapse())
             }
             SidebarUiIntent::ToggleCoordinatorCollapsed { sidebar_session_id } => {
+                // Folded and unfolded, it lists the first ten again (CDXC:Coordinators 2026-12-31 in
+                // sidebar_view/worker_order.rs).
+                let listed_all = self
+                    .state
+                    .collapse
+                    .expanded_coordinator_older_threads
+                    .remove(&sidebar_session_id);
                 toggle(
                     &mut self.state.collapse.expanded_coordinators,
                     sidebar_session_id,
                 );
-                // Never stored: coordinators start folded on every launch.
-                outcome(true, SidebarPersistSet::default())
+                // The fold is never stored: coordinators start folded on every launch.
+                outcome(
+                    true,
+                    match listed_all {
+                        true => SidebarPersistSet::collapse(),
+                        false => SidebarPersistSet::default(),
+                    },
+                )
             }
             SidebarUiIntent::ToggleCoordinatorOlderThreads { sidebar_session_id } => {
                 toggle(

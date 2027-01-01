@@ -18,7 +18,8 @@ thread_local! {
     static SETTLE_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-fn scroll_in_flight() -> bool {
+/// The list was scrolled by the wheel or by fingers a moment ago.
+pub(super) fn scroll_in_flight() -> bool {
     LAST_WHEEL
         .get()
         .is_some_and(|at| at.elapsed() < SCROLL_SETTLE)
@@ -49,8 +50,6 @@ impl SessionHoverProbes {
         let probes = rows
             .map(|(index, bounds)| {
                 let session_id = sessions[index].session_id.clone();
-                // Where a toast about this row sits beside it (window/toast/placement.rs).
-                crate::app::window::toast::note_sidebar_row(window, &session_id, bounds);
                 (
                     session_id,
                     window.insert_hitbox(bounds, HitboxBehavior::Normal),

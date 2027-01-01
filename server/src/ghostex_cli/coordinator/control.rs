@@ -13,9 +13,15 @@ const ENDPOINT: &str = "/api/coordinatorControlPanel";
 fn request(row: &Value, op: &str, parsed: &ParsedArgs) -> Value {
     json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer"),"light":parsed.flags.truthy("light"),"releaseInstall":parsed.flags.truthy("installRelease")})
 }
-pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
-    let (row, flags) = target_coordinator(parsed)?;
+pub(super) fn panel(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let op = parsed.rest.first().map(String::as_str).unwrap_or("show");
+    if op != "resolve" {
+        crate::ghostex_cli::computers::refuse_other_computer(
+            raw_args,
+            &format!("ghostex coordinator panel {op}"),
+        )?;
+    }
+    let (row, flags) = target_coordinator(parsed)?;
     if !matches!(
         op,
         "show" | "set" | "undo" | "changes" | "resolve" | "propose"
@@ -353,6 +359,10 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
 pub(super) struct Launch {
     pub parsed: ParsedArgs,
     pub pick: Value,
+    /// The caller named the agent or the model, so the case's own list doesn't count.
+    pub named: bool,
+    /// The caller named the model itself (`parsed` has the case's filled in).
+    pub named_model: bool,
     request: Value,
 }
 impl Launch {
@@ -386,6 +396,10 @@ impl Launch {
             }
         }
         Ok(Self {
+            named: ["agent", "model"]
+                .iter()
+                .any(|name| flag_text(&parsed.flags, name).is_some()),
+            named_model: flag_text(&parsed.flags, "model").is_some(),
             pick,
             parsed: out,
             request: body,
@@ -439,7 +453,7 @@ impl Launch {
         // Each RPC has a fresh requestId. Compare only the decision the server returned.
         let latest = call_gxserver_rpc(ENDPOINT, &self.request, flags)?;
         if [
-            "revision", "rule", "agent", "model", "effort", "computer", "local",
+            "revision", "rule", "agent", "model", "effort", "then", "computer", "local",
         ]
         .iter()
         .any(|key| latest[*key] != self.pick[*key])

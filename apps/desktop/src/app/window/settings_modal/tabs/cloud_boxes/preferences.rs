@@ -3,11 +3,13 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, Off, RowSpec, reset_key, select_field, settings_button,
-    settings_section,
+    settings_section, skeleton,
 };
 use super::super::super::palette::SettingsPalette;
+use super::cloud_state::AGENTBOX_STATUS;
 use super::model::{StatusSummary, location_options, provider_rows};
-use super::{CloudBoxesTab, info_row};
+use super::rows::words_to_come;
+use super::{CloudBoxesTab, info_row, info_row_of, info_title};
 use gpui::{AnyElement, Context, IntoElement, SharedString, Window};
 use serde_json::Value;
 
@@ -93,6 +95,13 @@ impl CloudBoxesTab {
             },
             cx,
         );
+        let row_id = format!("sign-in-{agent}");
+        if self.to_come(AGENTBOX_STATUS, cx) {
+            let title = info_title(p, &row_id, title.to_string(), tooltip.to_string());
+            let state = Some(words_to_come(p, "Not signed in"));
+            let controls = vec![skeleton(p, button).into_any_element()];
+            return info_row_of(p, &row_id, Some(dot), ICON_KEY, title, state, controls);
+        }
         let state = match signed_in {
             Some(true) => Some("Signed in".to_string()),
             Some(false) => Some("Not signed in".to_string()),
@@ -100,7 +109,7 @@ impl CloudBoxesTab {
         };
         info_row(
             p,
-            &format!("sign-in-{agent}"),
+            &row_id,
             Some(dot),
             ICON_KEY,
             title.to_string(),

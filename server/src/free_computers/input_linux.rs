@@ -194,15 +194,20 @@ fn find_source() -> Source {
     if is_wsl() {
         return Source::Unknown;
     }
+    let wayland_session = has_non_empty_env("WAYLAND_DISPLAY")
+        || std::env::var("XDG_SESSION_TYPE").ok().as_deref() == Some("wayland")
+        || graphical_session_kind() == Some(SessionKind::Wayland);
     if let Some(connection) = compositor() {
         if let Some(seat) = watch_compositor(connection) {
             return Source::Compositor(seat);
         }
-        return zbus::blocking::connection::Builder::session()
-            .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
-            .ok()
-            .filter(|bus| mutter_idle_ms(bus).is_some())
-            .map_or(Source::Unknown, Source::Mutter);
+        return connect_mutter().map_or(Source::Unknown, Source::Mutter);
+    }
+    // Under Wayland, XWayland's XScreenSaver sees only X11 windows and would falsely report
+    // "away" while the user works in native Wayland apps; try Mutter, else report Unknown
+    // ("notSure") so agents and auto-updates do not interrupt the user.
+    if wayland_session {
+        return connect_mutter().map_or(Source::Unknown, Source::Mutter);
     }
     if std::env::var_os("DISPLAY").is_some() {
         if let Ok((connection, screen)) = x11rb::connect(None) {
@@ -219,11 +224,26 @@ fn find_source() -> Source {
     Source::Ssh
 }
 
+fn connect_mutter() -> Option<zbus::blocking::Connection> {
+    zbus::blocking::connection::Builder::session()
+        .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
+        .ok()
+        .filter(|bus| mutter_idle_ms(bus).is_some())
+}
+
+fn has_non_empty_env(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
 /// The desktop's compositor: the one named in gxserver's environment, else (gxserver started by
-/// systemd or over SSH) the first socket in the user's runtime folder.
+/// systemd, over SSH, or kept alive across a compositor restart) the first live socket in the
+/// user's runtime folder.
 fn compositor() -> Option<Connection> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return Connection::connect_to_env().ok();
+    if let Some(connection) = has_non_empty_env("WAYLAND_DISPLAY")
+        .then(|| Connection::connect_to_env().ok())
+        .flatten()
+    {
+        return Some(connection);
     }
     if !graphical_session() {
         return None;
@@ -246,10 +266,21 @@ fn compositor() -> Option<Connection> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionKind {
+    Wayland,
+    X11,
+}
+
 /// Whether logind has a desktop session of this user, from the state files `loginctl` reads.
 fn graphical_session() -> bool {
+    graphical_session_kind().is_some()
+}
+
+fn graphical_session_kind() -> Option<SessionKind> {
     let uid = format!("UID={}", unsafe { libc::getuid() });
-    std::fs::read_dir("/run/systemd/sessions")
+    let mut found_x11 = false;
+    for text in std::fs::read_dir("/run/systemd/sessions")
         .into_iter()
         .flatten()
         .flatten()
@@ -257,10 +288,19 @@ fn graphical_session() -> bool {
         // until that login session ends.
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-        .any(|text| {
-            let has = |line: &str| text.lines().any(|l| l == line);
-            has(&uid) && has("CLASS=user") && (has("TYPE=wayland") || has("TYPE=x11"))
-        })
+    {
+        let has = |line: &str| text.lines().any(|l| l == line);
+        if !(has(&uid) && has("CLASS=user")) {
+            continue;
+        }
+        if has("TYPE=wayland") {
+            return Some(SessionKind::Wayland);
+        }
+        if has("TYPE=x11") {
+            found_x11 = true;
+        }
+    }
+    found_x11.then_some(SessionKind::X11)
 }
 
 fn mutter_idle_ms(bus: &zbus::blocking::Connection) -> Option<u64> {

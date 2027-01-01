@@ -110,6 +110,7 @@ pub(super) fn supervise(
         .retain(|key, _| open_keys.contains(key));
     memory.stalls.retain(|key, _| open_keys.contains(key));
     memory.idle_waits.retain(|key, _| open_keys.contains(key));
+    memory.long_tasks.retain(|key, _| open_keys.contains(key));
     memory
         .activity_read_at
         .retain(|key, _| open_keys.contains(key));
@@ -134,6 +135,9 @@ pub(super) fn supervise(
         now,
         &now_iso,
     );
+    memory
+        .compactions
+        .hold_for_the_user(coordinator_keys, sessions, now);
     let mut live: HashMap<SessionKey, coordinators::ThreadLive> = HashMap::new();
     let mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>> =
         std::collections::BTreeMap::new();
@@ -171,6 +175,9 @@ pub(super) fn supervise(
     let mut coordinator_alive: HashMap<SessionKey, bool> = HashMap::new();
     let mut projects: HashMap<String, Option<Value>> = HashMap::new();
     let mut names: Option<HashMap<String, String>> = None;
+    // What the workers told their coordinators, and which of them know how (worker_words.rs).
+    let mut words = coordinators::words_now(db, now);
+    let mut told: Option<HashSet<SessionKey>> = None;
     for mut thread in open {
         let coordinator_key = thread.coordinator_key();
         let alive = *coordinator_alive
@@ -416,21 +423,44 @@ pub(super) fn supervise(
         if !matches!(state_now, ThreadState::Finished | ThreadState::Sleeping) {
             memory.idle_waits.remove(&key);
         }
+        let resting = !turn_open
+            && matches!(state_now, ThreadState::Finished | ThreadState::Sleeping)
+            && crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &key);
         let report = match state_now {
             ThreadState::Working => {
                 memory.not_working_since.remove(&key);
+                forget_opencode_wait(&key);
                 if offline {
                     memory.held_coordinators.insert(coordinator_key.clone());
                 }
                 if !thread.observed_working {
                     let _ = set_thread_observed_working(db, &thread.project_id, &thread.session_id);
                 }
-                memory
+                let stalled = memory
                     .stalls
                     .entry(key.clone())
                     .or_insert_with(|| coordinators::StallWatch::resumed(&session, now))
                     .observe(&session, now)
-                    .map(|due| ReportKind::Stalled { due })
+                    .map(|due| ReportKind::Stalled { due });
+                let too_much = memory
+                    .long_tasks
+                    .entry(key.clone())
+                    .or_insert_with(|| coordinators::LongTaskWatch::new(now))
+                    .observe(now, || {
+                        if !coordinators::is_coordinator_v2(db, &coordinator_key) {
+                            return None;
+                        }
+                        let files = coordinators::files_changed(&key, &session);
+                        coordinators::parts_left(
+                            db,
+                            &coordinator_key,
+                            "",
+                            &key,
+                            &thread.task,
+                            files,
+                        )
+                    });
+                stalled.or(too_much.map(|due| ReportKind::LongTask { due }))
             }
             ThreadState::Waiting => {
                 memory.not_working_since.remove(&key);
@@ -493,57 +523,94 @@ pub(super) fn supervise(
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);
-                (now - since >= FINISH_STABILITY_MS).then_some(ReportKind::Finished {
+                // Ghostex is still trying to get past a refused request: one report once that
+                // worked or it stopped (accounts/refused_request.rs).
+                (now - since >= FINISH_STABILITY_MS
+                    && !crate::accounts::refused_request::recovery_pending(&session))
+                .then_some(ReportKind::Finished {
                     cut_off: state_now == ThreadState::Sleeping && turn_open,
                 })
             }
             ThreadState::Finished | ThreadState::Sleeping => {
-                idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
-                    let (max_age_reached, idle_flush_due) = {
-                        let held = memory.held_reports.get(&key)?;
-                        // An answer to Ghostex's own reminder that said nothing new waits for the
-                        // thread's next report (`reminder_answer_has_nothing_new`).
-                        if held.is_empty()
-                            || memory
-                                .turns
-                                .get(&key)
-                                .is_some_and(|turn| turn.answered_reminder)
-                        {
-                            return None;
-                        }
-                        let job_runs = memory.idle_waits.get(&key).is_some_and(|watch| {
-                            watch.reason() == Some(coordinators::IdleWaitReason::JobRunning)
-                        });
-                        let oldest_held_at =
-                            held.first().map(|item| item.held_at_ms).unwrap_or(now);
-                        let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
-                        let max_age_reached =
-                            now - oldest_held_at >= coordinators::held_report_max_age_ms();
-                        let idle_flush_due = !job_runs
+                let without_a_word = words
+                    .overdue
+                    .get(&key)
+                    .copied()
+                    .filter(|_| {
+                        // A chat Ghostex is compacting or retrying can't answer, and one whose
+                        // cloud subworkers work has nothing to say yet.
+                        !resting
+                            && !crate::accounts::refused_request::recovery_pending(&session)
+                            && !crate::owner_asks::waits_for_user(&session)
+                            && !coordinators::task_wait::active(&session)
                             && crate::presentation::session_background_work_detected_at(&session)
                                 .is_none()
-                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
-                        (max_age_reached, idle_flush_due)
-                    };
-                    if !(max_age_reached || idle_flush_due) {
-                        return None;
-                    }
-                    // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 hold-polling-turns`):
-                    // On v2 coordinators, intermediate polling/in-between turns already update the
-                    // passive digest when held and must not flush into a coordinator wake-up after
-                    // 10/30 minutes while CI, TestFlight, or builds are still running. Prune stale
-                    // held entries quietly; genuine stalls/unfinished waits still wake via
-                    // `idle_wait_report` round 2+. v1 coordinators keep `HeldIdleFlush` unchanged.
-                    if coordinators::is_coordinator_v2(db, &coordinator_key) {
-                        memory.held_reports.remove(&key);
-                        memory.held_reports_version = memory.held_reports_version.saturating_add(1);
-                        let snapshot = memory.held_reports.clone();
-                        let version = memory.held_reports_version;
-                        coordinators::save_held_reports_versioned(&state.paths, &snapshot, version);
-                        return None;
-                    }
-                    Some(ReportKind::HeldIdleFlush)
-                })
+                    })
+                    .map(|overdue| ReportKind::WithoutAWord { overdue });
+                if without_a_word.is_some() {
+                    without_a_word
+                } else {
+                    idle_wait_report(
+                        db, memory, &thread, &session, turn_open, resting, &mut told, now,
+                    )
+                    .or_else(|| {
+                        if resting {
+                            return None;
+                        }
+                        let (max_age_reached, idle_flush_due) = {
+                            let held = memory.held_reports.get(&key)?;
+                            // An answer to Ghostex's own reminder that said nothing new waits for the
+                            // thread's next report (`reminder_answer_has_nothing_new`).
+                            if held.is_empty()
+                                || memory
+                                    .turns
+                                    .get(&key)
+                                    .is_some_and(|turn| turn.answered_reminder)
+                            {
+                                return None;
+                            }
+                            let job_runs = memory.idle_waits.get(&key).is_some_and(|watch| {
+                                watch.reason() == Some(coordinators::IdleWaitReason::JobRunning)
+                            });
+                            let oldest_held_at =
+                                held.first().map(|item| item.held_at_ms).unwrap_or(now);
+                            let last_held_at =
+                                held.last().map(|item| item.held_at_ms).unwrap_or(now);
+                            let max_age_reached =
+                                now - oldest_held_at >= coordinators::held_report_max_age_ms();
+                            let idle_flush_due = !job_runs
+                                && crate::presentation::session_background_work_detected_at(
+                                    &session,
+                                )
+                                .is_none()
+                                && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                            (max_age_reached, idle_flush_due)
+                        };
+                        if !(max_age_reached || idle_flush_due) {
+                            return None;
+                        }
+                        // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 hold-polling-turns`):
+                        // On v2 coordinators, intermediate polling/in-between turns already update the
+                        // passive digest when held and must not flush into a coordinator wake-up after
+                        // 10/30 minutes while CI, TestFlight, or builds are still running. Prune stale
+                        // held entries quietly; genuine stalls/unfinished waits still wake via
+                        // `idle_wait_report` round 2+. v1 coordinators keep `HeldIdleFlush` unchanged.
+                        if coordinators::is_coordinator_v2(db, &coordinator_key) {
+                            memory.held_reports.remove(&key);
+                            memory.held_reports_version =
+                                memory.held_reports_version.saturating_add(1);
+                            let snapshot = memory.held_reports.clone();
+                            let version = memory.held_reports_version;
+                            coordinators::save_held_reports_versioned(
+                                &state.paths,
+                                &snapshot,
+                                version,
+                            );
+                            return None;
+                        }
+                        Some(ReportKind::HeldIdleFlush)
+                    })
+                }
             }
             _ => None,
         };
@@ -552,6 +619,10 @@ pub(super) fn supervise(
             key.clone(),
             coordinators::ThreadLive {
                 working: state_now == ThreadState::Working,
+                on_cloud: resting,
+                waits_for: matches!(state_now, ThreadState::Finished | ThreadState::Sleeping)
+                    .then(|| words.waits.remove(&key))
+                    .flatten(),
                 activity: (state_now == ThreadState::Working)
                     .then(|| {
                         turn.and_then(|turn| turn.last_words.clone().or(turn.started_by.clone()))
@@ -662,7 +733,10 @@ pub(super) fn supervise(
 
 /// Whether a pending report is urgent (Needs you, question, approval, or Blocked) and must bypass
 /// the coordinator compaction queue so the coordinator handles it without waiting.
-fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnReading>) -> bool {
+pub(super) fn is_urgent_report(
+    report: &PendingReport,
+    turns: &HashMap<SessionKey, TurnReading>,
+) -> bool {
     match &report.kind {
         ReportKind::Waiting { .. } => true,
         ReportKind::Finished { cut_off: false } => finished_report_reply_text(report, turns)
@@ -696,6 +770,26 @@ fn collect_deliveries(
                 .into_iter()
                 .partition(|report| is_urgent_report(report, &memory.turns));
             for report in &queueable {
+                // An OpenCode file still behind the turn's end holds an interim line, not a reply,
+                // and what this tick read of it may be older than the read that was waited for.
+                if let (ReportKind::Finished { cut_off }, Some(session)) =
+                    (&report.kind, report.session.as_ref())
+                {
+                    if opencode_conversation(session).is_some() {
+                        let reported_ms = report
+                            .thread
+                            .reported_at
+                            .as_deref()
+                            .and_then(parse_iso_ms_opt)
+                            .or_else(|| parse_iso_ms_opt(&report.thread.created_at));
+                        if opencode_file(session, &report.thread.key(), reported_ms, *cut_off)
+                            != OpenCodeFile::Current
+                        {
+                            continue;
+                        }
+                        memory.turns.remove(&report.thread.key());
+                    }
+                }
                 if let Some(reply_text) = finished_report_reply_text(report, &memory.turns) {
                     let trimmed = reply_text.trim();
                     if !trimmed.is_empty() {
@@ -780,8 +874,9 @@ fn collect_deliveries(
         for target in rerouted_coords {
             crate::server::request_report_retry(&target);
         }
-        let batch_post_compaction = !holding
-            && (!thread_seqs.is_empty() || !filtered_notes.is_empty())
+        // After a failed round each update goes alone, so one that keeps failing holds back no other (GitHub #554).
+        let batch_updates = !holding
+            && !memory.retry.contains_key(&coordinator)
             && coordinators::is_coordinator_v2(db, &coordinator);
         let mut items: Vec<DeliveryItem> = filtered_notes
             .into_iter()
@@ -814,7 +909,7 @@ fn collect_deliveries(
             items,
             back_line,
             limit_resume_threads,
-            batch_post_compaction,
+            batch_updates,
         });
     }
     deliveries

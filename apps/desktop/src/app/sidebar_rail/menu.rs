@@ -547,7 +547,6 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if op == Some("extensions") {
             self.dismiss_native_sidebar_menu(cx);
-            self.sidebar_rail_picked(cx);
             let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
             let some_off =
                 !ghostex_gx_core::sidebar_rail_off::rail_off_keys(settings.object()).is_empty();
@@ -565,7 +564,6 @@ impl GhostexGpuiApp {
             if let Some(panel) = command.get("key").and_then(Value::as_str) {
                 let panel = panel.to_string();
                 self.dismiss_native_sidebar_menu(cx);
-                self.sidebar_rail_picked(cx);
                 self.defer_in_main_window(cx, move |app, window, cx| {
                     app.open_rail_menu_panel(&panel, window, cx);
                 });
@@ -590,7 +588,6 @@ impl GhostexGpuiApp {
         match op {
             Some("run") => {
                 self.dismiss_native_sidebar_menu(cx);
-                self.sidebar_rail_picked(cx);
                 self.defer_in_main_window(cx, move |app, window, cx| {
                     if let Some(item) = rail_item(&key) {
                         app.run_sidebar_rail_item(item.key, None, window, cx);

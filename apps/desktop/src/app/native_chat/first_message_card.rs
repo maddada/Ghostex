@@ -22,6 +22,21 @@ use serde_json::json;
 /// A message longer than this many characters gets Show all even on two lines (they wrap).
 const LONG_TEXT_CHARS: usize = 140;
 
+/// Settings > Extensions > Beta > Coordinator control panel (`coordinatorControlPanelEnabled`);
+/// a missing key reads as its default, off.
+///
+/// CDXC:Coordinators 2026-12-30 DECISION:
+/// User: "hide the button that shows the ui to work on the coordinator in the ui under experimental (keep eveyrthing running the same just hide the ability to edit this please cuz i don't think we really need it for 99% of people and it's very rough ui still".
+/// Off by default; while off, every UI button that opens the Coordinator Control panel editor (composer pills strip, maximized chat menu, Bots mode details panel, and phone composer) is hidden while all coordinator runtime behavior, saved overrides, and CLI commands keep running identically.
+/// SEE-ALSO: packages/settings-catalog/src/data/official_extensions.rs (`coordinatorControlPanel`), apps/mobile/app/src/coordinators/controlPanelSwitch.ts.
+pub(super) fn control_panel_ui_enabled() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("coordinatorControlPanelEnabled")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
 impl NativeChatView {
     pub(super) fn render_first_message_card(
         &mut self,
@@ -246,9 +261,10 @@ impl NativeChatView {
         )
     }
 
-    /// None for ordinary chats, otherwise whether to edit the unsent draft.
+    /// None for ordinary chats or while Coordinator control panel is off in Settings > Extensions >
+    /// Beta, otherwise whether to edit the unsent draft.
     pub(super) fn control_panel_target(&self) -> Option<bool> {
-        if self.collab_guest() {
+        if self.collab_guest() || !control_panel_ui_enabled() {
             return None;
         }
         if self.snapshot["firstMessageCard"].is_object() {

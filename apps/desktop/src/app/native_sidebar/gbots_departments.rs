@@ -193,7 +193,7 @@ impl GhostexGpuiApp {
             json!({ "op": "departmentRemove", "department": department_id }),
             "Department not removed",
             move |app, _, cx| {
-                app.dispatch_gpui_app_modal_toast(
+                app.dispatch_gpui_sidebar_toast(
                     "success",
                     &format!("{name} removed"),
                     "Its GBots stay, in no department.",

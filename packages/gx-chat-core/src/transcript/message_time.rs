@@ -89,6 +89,38 @@ pub(crate) fn clock_label(epoch_ms: i64, context: &ChatContext) -> String {
     )
 }
 
+/// The heading of a day in a chat that has them: "Today", "Yesterday", "Monday, 28 December", with
+/// the year once it differs.
+pub(crate) fn day_heading(at: Civil, context: &ChatContext) -> String {
+    const DAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let today = civil(context.now_millis(), context.utc_offset_minutes);
+    match today.local_day - at.local_day {
+        ..=0 => return "Today".to_string(),
+        1 => return "Yesterday".to_string(),
+        _ => {}
+    }
+    // 1970-01-01 was a Thursday.
+    let weekday = DAYS[(at.local_day + 4).rem_euclid(7) as usize];
+    let month = MONTHS[(at.month - 1) as usize];
+    let date = match context.clock_format.date_order {
+        DateOrder::DayMonth => format!("{} {month}", at.day),
+        DateOrder::MonthDay | DateOrder::YearMonthDay => format!("{month} {}", at.day),
+    };
+    if at.year == today.year {
+        format!("{weekday}, {date}")
+    } else {
+        format!("{weekday}, {date} {}", at.year)
+    }
+}
+
 fn ordinal_suffix(day: u32) -> &'static str {
     if (11..=13).contains(&(day % 100)) {
         return "th";
@@ -266,6 +298,7 @@ mod clock_format_tests {
             hour24: true,
             date_order: DateOrder::MonthDay,
             date_separator: '/',
+            ..ClockFormat::default()
         };
         let context = ChatContext::at(now as f64).with_clock_format(format);
         let time = message_time(Some(at), &context);

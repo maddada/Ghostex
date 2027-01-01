@@ -102,6 +102,7 @@ impl GhostexGpuiApp {
             self.gx_store
                 .diagnostics
                 .space_switch_ran("keep", self.gx_store.space_switch);
+            self.islands_end_walk(cx);
             return;
         }
         // Ghostex Flow goes to a lane that is open and opens no chat of its own accord.

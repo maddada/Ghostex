@@ -1,43 +1,19 @@
 //! The board's sizes: its columns, cards and chips, worked out before drawing.
 
 use super::*;
+use ghostex_gx_chat_core::extras::work_panel;
 
-/// The column's width, docked or floating, unscaled.
+/// The column's width (unscaled): floating, and docked until its edge is dragged (width.rs).
 pub(crate) const BOARD_WIDTH: f32 = 380.0;
-/// The chat keeps at least this much (unscaled) beside a docked board; narrower, the board floats.
-const CHAT_MIN_WIDTH: f32 = 620.0;
-
-/// A pane `pane` wide (scaled) has room for a panel docked beside the chat: the Work panel's rule,
-/// which Session details follows too (session_details/mod.rs). One panel holds the spot at a time,
-/// so the other's width never counts.
-pub(in crate::app::native_chat) fn side_panel_fits(pane: f32, scale: f32) -> bool {
-    pane >= (BOARD_WIDTH + CHAT_MIN_WIDTH) * scale
-}
 /// The pill's menu-toggle key and its pill-menu id (chat_pills.rs).
 pub(in crate::app::native_chat) const BOARD_TRIGGER: &str = "chat-pill-board";
 pub(in crate::app::native_chat) const BOARD_MENU: &str =
     ghostex_gx_chat_core::extras::coordinator_board::BOARD_PILL;
-/// The columns overlay's menu-toggle key and pill-menu id.
-pub(in crate::app::native_chat) const BOARD_COLUMNS_TRIGGER: &str = "chat-board-columns";
-pub(in crate::app::native_chat) const BOARD_COLUMNS_MENU: &str = "boardColumns";
-/// The setting that says which view the pill opens, and its two values.
-pub(super) const VIEW_SETTING: &str = "coordinatorBoardView";
-pub(super) const LIST_VIEW: &str = "list";
-pub(in crate::app::native_chat) const COLUMNS_VIEW: &str = "columns";
-/// A collapsed column's strip in the columns view, unscaled.
-pub(super) const STRIP_WIDTH: f32 = 36.0;
-/// The overlay's distance from the chat's edges, and a column's least width, unscaled.
-pub(super) const OVERLAY_MARGIN: f32 = 16.0;
-pub(super) const COLUMN_MIN_WIDTH: f32 = 240.0;
-/// The setting that lists the columns collapsed to their strip (group ids, comma-separated).
-pub(super) const COLLAPSED_SETTING: &str = "coordinatorBoardCollapsedColumns";
-
-/// Where a header is drawn: the docked column, the floating card, or the columns overlay.
+/// Where a header is drawn: the docked column or the floating card.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum BoardPlace {
     Docked,
     Floating,
-    Columns,
 }
 
 /// Fixed heights (unscaled), so the floating card knows its size before it opens. Every card has
@@ -47,6 +23,8 @@ pub(super) const GROUP_HEIGHT: f32 = 34.0;
 pub(super) const CARD_HEIGHT: f32 = 72.0;
 pub(super) const CARD_GAP: f32 = 8.0;
 pub(super) const MORE_HEIGHT: f32 = 28.0;
+/// How far the groups in the fold at the end stand in from its line.
+pub(super) const FOLD_INDENT: f32 = 12.0;
 /// The panel's padding under its list, which its height counts too.
 const LIST_BOTTOM: f32 = 16.0;
 /// The chat's body text size (render.rs), which the board's titles use; its chips one step down.
@@ -246,10 +224,16 @@ pub(super) fn board_groups_empty(board: &Value) -> bool {
     board["groups"].as_array().is_none_or(Vec::is_empty)
 }
 
+/// The same for the docked panel, whose Inbox lists some of the groups.
+pub(super) fn docked_groups_empty(board: &Value) -> bool {
+    (board["groups"].as_array().into_iter().flatten()).all(|group| group["inInbox"] == true)
+}
+
 /// The board's content height (unscaled): its header, each group's line, an open group's rows
 /// and its "N more" line.
 pub(super) fn board_height_with<'a, F, G>(
     board: &'a Value,
+    agent_fold_open: bool,
     mut enrich_dock: F,
     mut group_rows: G,
 ) -> f32
@@ -268,8 +252,15 @@ where
         0.0
     };
     let mut height = header + 8.0 + LIST_BOTTOM + super::work_topic::topic_height(board);
+    let folds = board["agentFold"].is_object();
+    if folds {
+        height += GROUP_HEIGHT;
+    }
     for group in board["groups"].as_array().into_iter().flatten() {
         let id = text(group, "id");
+        if folds && !agent_fold_open && work_panel::in_agent_fold(&id) {
+            continue;
+        }
         let (rows, more_label) = group_rows(&id, group);
         height += GROUP_HEIGHT;
         for row in rows {
@@ -291,10 +282,12 @@ where
 }
 
 /// Measures the card it sits in and scrolls `scroll`'s list until the whole card is in view (just
-/// below the list's top when it has to move), a few tries at most.
-pub(super) fn scroll_into_view(
+/// below the list's top when it has to move), a few tries at most. `header` is what covers the
+/// list's top (unscaled): a heading that sticks there.
+pub(in crate::app::native_chat) fn scroll_into_view(
     scroll: ScrollHandle,
     tries: std::rc::Rc<std::cell::Cell<u8>>,
+    header: f32,
     s: f32,
 ) -> impl IntoElement {
     gpui::canvas(
@@ -308,13 +301,14 @@ pub(super) fn scroll_into_view(
                 window.refresh();
                 return;
             }
-            if card.top() >= list.top() && card.bottom() <= list.bottom() {
+            let top = list.top() + px(header * s);
+            if card.top() >= top && card.bottom() <= list.bottom() {
                 tries.set(0);
                 return;
             }
             let offset = scroll.offset();
             let max = scroll.max_offset();
-            let y = (offset.y - (card.top() - list.top() - px(8.0 * s))).clamp(-max.y, px(0.0));
+            let y = (offset.y - (card.top() - top - px(8.0 * s))).clamp(-max.y, px(0.0));
             if (y - offset.y).abs() < px(1.0) {
                 tries.set(0);
                 return;

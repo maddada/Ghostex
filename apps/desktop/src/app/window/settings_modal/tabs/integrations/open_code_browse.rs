@@ -107,6 +107,7 @@ impl IntegrationsTab {
                 cx,
             ));
         }
+        let controls = controls_to_come(p, self.coming, controls);
         let link = div()
             .id("integrations-browse-repository")
             .flex_shrink_0()
@@ -125,12 +126,16 @@ impl IntegrationsTab {
             }))
             .child(BROWSE_REPOSITORY_LABEL)
             .into_any_element();
+        let checking = checking || self.coming;
         let state = if checking {
-            ""
-        } else if installed {
-            "Set up on this computer. "
+            String::new()
         } else {
-            "Not set up on this computer. "
+            let state = if installed {
+                "Set up on this computer."
+            } else {
+                "Not set up on this computer."
+            };
+            format!("{} ", ghostex_i18n::tr(state))
         };
         let row = integration_row(
             p,
@@ -147,7 +152,10 @@ impl IntegrationsTab {
                 link: Some(link),
                 label: "OpenCode Browse".to_string(),
                 description: format!(
-                    "{state}Lets agents use your real, signed-in Chrome (or Edge, Brave, Arc and other Chromium browsers) in background tabs of their own, with the logins you already have. The Browser use Boost sends website tasks to it. Set up opens a terminal with Browse's installer typed in: it asks which agents to add it to, then opens its Chrome extension to pair. Free and open source from the makers of OpenCode."
+                    "{state}{}",
+                    ghostex_i18n::tr(
+                        "Lets agents use your real, signed-in Chrome (or Edge, Brave, Arc and other Chromium browsers) in background tabs of their own, with the logins you already have. The Browser use Boost sends website tasks to it. Set up opens a terminal with Browse's installer typed in: it asks which agents to add it to, then opens its Chrome extension to pair. Free and open source from the makers of OpenCode."
+                    )
                 ),
                 badge: None,
                 pill: None,

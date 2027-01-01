@@ -47,7 +47,8 @@ impl GhostexGpuiApp {
     The transcript context menu is explicit: its embedded row bypasses that
     ordinary-click preference, while its external row uses the OS browser
     (CDXC:Browser 2026-12-28 DECISION in app/open_link_outside.rs: also for a
-    link of another computer).
+    link of another computer). An ordinary click on a Slack link goes to the
+    Slack app first (app/slack_links.rs).
     */
     pub(crate) fn open_session_chat_link(
         &mut self,
@@ -58,6 +59,13 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !external && !force_embedded {
+            let chat = source_session_id
+                .and_then(|session_id| self.native_chat_view_for_shell_session(session_id));
+            if crate::app::slack_links::open_clicked(url, chat, cx) {
+                return;
+            }
+        }
         let remote_project = source_session_id.and_then(|session_id| {
             self.remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
                 session_id,

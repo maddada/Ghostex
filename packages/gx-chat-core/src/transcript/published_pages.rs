@@ -25,13 +25,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource};
+use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, CustomMessage};
 use serde_json::json;
 
 use crate::state::{ChatRow, ChatState};
 
 /// The `id` prefix of a synthetic direct worker-published Live page row.
 pub const PUBLISHED_PAGE_ID_PREFIX: &str = "published-page:";
+
+/// The row's `customMessage.customType`, which says who sent the page.
+const PUBLISHED_PAGE_CUSTOM_TYPE: &str = "ghostex-published-page";
 
 /// The `id` prefix of an answered worker page's row, placed when it was answered.
 const ANSWERED_ROW_PREFIX: &str = "published-page:answered:";
@@ -41,14 +44,25 @@ const ANSWERED_ROW_PREFIX: &str = "published-page:answered:";
 /// keeps asking where it asked.
 const ASKED_ROW_PREFIX: &str = "published-page:asked:";
 
+/// The `id` prefix of the hidden row of a page that still waits for the user. It asks from where it
+/// was published, but only the Inbox shows it (CDXC:Coordinators 2027-01-01 in
+/// `inbox_deliveries.rs`).
+const WAITING_ROW_PREFIX: &str = "published-page:waiting:";
+
+/// Whether the row `id` is a page the chat doesn't draw yet, so nothing can jump to it.
+pub(crate) fn waits_in_the_inbox(id: &str) -> bool {
+    id.starts_with(WAITING_ROW_PREFIX)
+}
+
 /// The page an answered worker page's row draws.
 pub(crate) fn answered_row_page_id(message: &ChatMessage) -> Option<&str> {
     message.id.strip_prefix(ANSWERED_ROW_PREFIX)
 }
 
-/// Whether `message` only holds an answered page's publish place and is never drawn.
+/// Whether `message` only holds an answered or waiting page's publish place and is never drawn.
 pub(crate) fn is_asked_place(message: &ChatMessage) -> bool {
-    message.role == ChatRole::Assistant && message.id.starts_with(ASKED_ROW_PREFIX)
+    message.role == ChatRole::Assistant
+        && (message.id.starts_with(ASKED_ROW_PREFIX) || waits_in_the_inbox(&message.id))
 }
 
 /// The row that draws what `message_id` asks: the answered row for a hidden publish place, so
@@ -74,7 +88,11 @@ pub struct PublishedPageMark {
     pub source: Option<String>,
     pub tags: Vec<String>,
     pub awaits_seen: bool,
+    /// The user has not dealt with it yet.
+    pub waits: bool,
     pub thread_title: String,
+    /// The thread's `<project>:<session>`.
+    pub thread_ref: String,
     pub at_ms: i64,
 }
 
@@ -84,7 +102,10 @@ pub struct AnsweredPageMark {
     pub id: String,
     pub title: String,
     pub url: String,
+    pub tags: Vec<String>,
     pub thread_title: String,
+    /// The thread's `<project>:<session>`.
+    pub thread_ref: String,
     /// When the user answered it (`ResourceEntry::settled_at_ms`).
     pub answered_at_ms: i64,
 }
@@ -130,6 +151,11 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         .iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
+    // Marked Seen or dismissed in the Inbox, which its record doesn't say.
+    let dealt_with: HashSet<String> = crate::questions::later::removed_ids(state)
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
     let mut candidates: Vec<(usize, PublishedPageMark)> = Vec::new();
     let mut seen_ids: HashMap<String, usize> = HashMap::new();
     for &idx in indices {
@@ -165,7 +191,9 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
                 entry.tags.clone()
             },
             awaits_seen,
+            waits: entry.status == "waiting" && !dealt_with.contains(&lower_id),
             thread_title: from_thread.title.trim().to_string(),
+            thread_ref: thread_ref(from_thread),
             at_ms: entry.at_ms.unwrap_or(0),
         };
         if let Some(&slot) = seen_ids.get(&lower_id) {
@@ -239,7 +267,9 @@ pub fn answered_page_marks(state: &ChatState) -> Vec<AnsweredPageMark> {
             id: entry.id.clone(),
             title: if title.is_empty() { "Live page" } else { title }.to_string(),
             url: url.to_string(),
+            tags: entry.tags.clone(),
             thread_title: thread.title.trim().to_string(),
+            thread_ref: thread_ref(thread),
             answered_at_ms,
         });
     }
@@ -388,7 +418,7 @@ pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKe
 fn answered_page_row(mark: &AnsweredPageMark) -> ChatRow {
     page_row(
         format!("{ANSWERED_ROW_PREFIX}{}", mark.id),
-        &mark.thread_title,
+        (&mark.thread_title, &mark.thread_ref),
         json!({ "title": mark.title, "url": mark.url, "open": "popup" }),
         mark.answered_at_ms,
     )
@@ -410,25 +440,42 @@ fn published_page_row(mark: &PublishedPageMark, effective_at: i64, moved: bool) 
     }
     let prefix = if moved {
         ASKED_ROW_PREFIX
+    } else if mark.waits {
+        WAITING_ROW_PREFIX
     } else {
         PUBLISHED_PAGE_ID_PREFIX
     };
     page_row(
         format!("{prefix}{}", mark.id),
-        &mark.thread_title,
+        (&mark.thread_title, &mark.thread_ref),
         page.into(),
         effective_at,
     )
 }
 
-fn page_row(id: String, thread_title: &str, page: serde_json::Value, at: i64) -> ChatRow {
+fn thread_ref(thread: &crate::questions::resource_index::ThreadRef) -> String {
+    format!("{}:{}", thread.project_id, thread.session_id)
+}
+
+/// The thread a published page's row came from: its title and `<project>:<session>`.
+pub(crate) fn page_sender(message: &ChatMessage) -> Option<(String, String)> {
+    if !is_published_page_row(message) {
+        return None;
+    }
+    let details = message.custom_message.as_ref()?.details.as_ref()?;
+    let field = |key: &str| details[key].as_str().unwrap_or_default().to_string();
+    Some((field("thread"), field("threadRef")))
+}
+
+/// The row of a thread's page. The line over it names the thread (`inbox_deliveries::delivered`).
+fn page_row(
+    id: String,
+    (thread, thread_ref): (&str, &str),
+    page: serde_json::Value,
+    at: i64,
+) -> ChatRow {
     let payload = serde_json::to_string(&json!({ "page": page })).unwrap_or_default();
-    let header = if thread_title.is_empty() {
-        String::new()
-    } else {
-        format!("From **{}**:\n\n", thread_title.replace('*', ""))
-    };
-    let text = format!("{header}```visual\n{payload}\n```");
+    let text = format!("```visual\n{payload}\n```");
     Arc::new(ChatMessage {
         id,
         role: ChatRole::Assistant,
@@ -443,7 +490,10 @@ fn page_row(id: String, thread_title: &str, page: serde_json::Value, at: i64) ->
         startup_delivery: None,
         api_error: None,
         mention_paths: None,
-        custom_message: None,
+        custom_message: Some(CustomMessage {
+            custom_type: PUBLISHED_PAGE_CUSTOM_TYPE.to_string(),
+            details: Some(json!({ "thread": thread, "threadRef": thread_ref })),
+        }),
         message_number: None,
         message_ref: None,
         held_notes: None,

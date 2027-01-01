@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 
 use super::records::SessionKey;
 use super::relay::{local_key, show_card, RelayKey};
+use super::state::TurnAfterCard;
 use crate::server::AppState;
 
 static CARD_CHANGED: Notify = Notify::const_new();
@@ -47,7 +48,10 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
     let news = {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         stored_session(state, thread).is_some_and(|session| {
-            show_card(&thread_key, super::peer_thread_card(&session).as_ref())
+            let (card, turn) = super::remote_relay::card_and_turn(&session);
+            // With its reason, as the pass lists it.
+            let card = card.map(|card| super::relay::with_why(&state.paths, &session, card));
+            show_card(&thread_key, card.as_ref(), turn)
         })
     };
     // Not while the others wait: sending can wait for a pass that holds the panels.
@@ -57,14 +61,33 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
     news
 }
 
-/// The same for a thread on another computer, by what that computer just answered about it, or by
-/// `None` once it is known to wait on nothing.
-pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, read: Option<Value>) {
+/// A session's row changed: after a thread's card has ended the lists follow its turn, which can end
+/// or begin again before a pass reads the row.
+pub(crate) fn follow_turn(state: &AppState, project_id: &str, session_id: &str) {
+    let thread = (project_id.to_string(), session_id.to_string());
+    if super::relay::is_ahead_of_pass(&local_key(&thread)) {
+        show_session(state, &thread);
+    }
+}
+
+/// [`show_session`] for a thread on another computer, by what that computer just answered about it,
+/// or by `None` once it is known to wait on nothing (`works`: because its agent works).
+pub(crate) fn remote_thread_read_arrived(
+    state: &AppState,
+    thread: &RelayKey,
+    read: Option<Value>,
+    works: bool,
+) {
     let card = (read.as_ref()).and_then(|read| read.get("card").filter(|card| card.is_object()));
     let card = card.cloned();
+    let said = (read.as_ref()).map_or(TurnAfterCard::Unknown, TurnAfterCard::of_read);
+    let turn = match said {
+        TurnAfterCard::Unknown if works => TurnAfterCard::Works,
+        said => said,
+    };
     // First: a pass that starts after this must not find the old card in the last read.
     super::note_remote_thread_read(thread, read);
-    if show_card(thread, card.as_ref()) {
+    if show_card(thread, card.as_ref(), turn) {
         send_lists(state, thread);
     }
 }

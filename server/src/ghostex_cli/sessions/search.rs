@@ -18,6 +18,7 @@ pub fn sessions_search_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage());
         return Ok(());
     }
+    crate::ghostex_cli::computers::refuse_other_computer(args, "ghostex sessions search")?;
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let text = parsed.rest.join(" ");

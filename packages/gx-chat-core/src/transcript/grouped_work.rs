@@ -10,7 +10,7 @@
 //!
 //! CDXC:SessionChat 2026-11-07 WHY: the line is timed from its first turn's opener to the latest end of its turns, a wake-up counting only its reply (`presentation::turn_times`), the way a prompt's own label runs on through its OMP wake-ups (`turn_worked_label`, 2026-11-03). Adding up each turn's own span dropped the wait between a reply and its wake-up that the label counts on purpose, so the same reply read "1m 16s" in Default and "16s" in Reduced; adding up the labels would count the wake-ups twice. So the line never reads shorter than any of its turns.
 //!
-//! CDXC:SessionChat 2026-11-07 SEE-ALSO: apps/desktop/src/app/native_chat/ (desktop and web) and apps/mobile/app/src/chat/ (phone) draw `grouped-work`; `extras/transcript_search.rs` reads its fold for Find; `transcript/rows.rs` (`without_worked_time`) relabels the newest one "Previous turn".
+//! CDXC:SessionChat 2026-11-07 SEE-ALSO: apps/desktop/src/app/native_chat/ (desktop and web) and apps/mobile/app/src/chat/ (phone) draw `grouped-work`; `extras/transcript_search.rs` reads its fold for Find.
 
 use serde_json::Value;
 
@@ -155,6 +155,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
         turns.push(GroupedTurn {
             work_start: turn_start,
             unread: tally.unread,
+            worked_on: tally.worked_on,
             label: turn_label,
             id: turn_id,
             deferred,
@@ -228,6 +229,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
             started_ms: started,
             ended_ms: ended,
             extends_to_ms: ended,
+            worked_on: false,
             unread: false,
             tool_calls,
             sent_calls,
@@ -604,16 +606,5 @@ fn work_button(time: Option<&str>, tools: usize, files: usize) -> String {
         "Worked".to_string()
     } else {
         parts.join(" \u{b7} ")
-    }
-}
-
-/// `button` without its leading time, for the newest reply while the working card shows that time
-/// (`rows::without_worked_time`): "5 tools · 2 files", or `heading` ("Previous turn", "Worked" in a
-/// one-turn chat) when only the time was there.
-pub(crate) fn without_time(button: &str, time: &str, heading: &str) -> String {
-    match button.strip_prefix(time) {
-        Some("") => heading.to_string(),
-        Some(rest) => rest.strip_prefix(" \u{b7} ").unwrap_or(rest).to_string(),
-        None => button.to_string(),
     }
 }

@@ -7,8 +7,8 @@ paths:
 
 # Database changes stay safe to go back from
 
-Ghostex lets people go back to the version they had before an update (Settings > Updates > Go
-back, and the message after a new version crashes twice in its first day; `apps/desktop/src/go_back/`).
+Ghostex lets people go back to the version they had before an update (Settings > Updates >
+Downgrade, and the message after a new version crashes twice in its first day; `apps/desktop/src/go_back/`).
 Going back runs the **older** gxserver on the database the **newer** one already migrated. The
 older gxserver skips migrations it doesn't know (`server/src/storage/setup.rs` only applies the
 ones missing from `schema_migrations`), so going back works as long as the older version can still

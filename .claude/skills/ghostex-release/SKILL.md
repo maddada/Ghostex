@@ -34,7 +34,9 @@ marked **(unverified)** were inferred and not confirmed from that evidence.
    Android + iOS TestFlight) between `<!-- ghostex-downloads:start/end -->`
    markers, then the CHANGELOG section. Later stages amend the release and
    regenerate that block from the live assets. A failed platform does not hold
-   back the others.
+   back the others. GitHub's **Latest** mark comes last: the stage that completes
+   the desktop (macOS, Windows and Linux, both architectures) sets it. Until then
+   `releases/latest` stays on the previous version.
 4. The macOS stage pushes `chore: release X.Y.Z` (author `github-actions[bot]`,
    changes `appcast.xml` only) to `main`. Releases do not touch Homebrew:
    Homebrew's autobump bot (BrewTestBot) opens the official
@@ -300,6 +302,13 @@ House style, from 10.7.0 through 10.9.1:
   an item for it ("Linux gets everything from 10.7.0 in this release").
 - Don't show the section to the user first: write it, commit it, and release.
 
+A release with something new to show also gets `whats-new/X.Y.Z/` (pictures, one
+sentence for each, up to five lines of summary), which the What's New window shows
+after the update. `whats-new/README.md` has the format and the picture rules. It
+has to be in before the tag: each build carries the words, and the app fetches the
+pictures from the tag. A release with only fixes needs none; the window then shows
+its changelog.
+
 Before the prepare commit, make sure generated files are current and the
 typecheck passes. Run it after the section is in `CHANGELOG.md`, never
 before: its format check (oxfmt) wants a blank line after each `###` heading,
@@ -322,10 +331,10 @@ is line endings, it is a Windows artifact: restore that file and say so in the
 report (unverified whether Windows output is byte-identical to macOS output).
 
 Then set `"version": "X.Y.Z"` in `package.json`, and commit and push only
-these two files. This commit is the release point:
+these two files (and `whats-new/X.Y.Z/`, when there is one). This commit is the release point:
 
 ```bash
-git add package.json CHANGELOG.md
+git add package.json CHANGELOG.md whats-new
 git commit -m "chore: prepare X.Y.Z" -m "Co-Authored-By: <the attribution line from your instructions>"
 git pull --rebase && git push origin main
 git rev-parse HEAD        # record: the release point
@@ -410,6 +419,47 @@ concurrency group, so it never queues behind a real release. Example:
 the `release-linux-cef-component-arm64` artifact through
 `GHOSTEX_ON_DEMAND_BASE_URL` (`<base>/<downloadTag>/<asset>`), because the CEF
 asset is not on the components repository until a real run publishes it.
+
+`--hold-publish` is for a release somebody has to look at before anybody gets it. The run builds,
+signs and notarizes everything as usual and uploads the app's on-demand components, then every
+publish stage is skipped: no tag, no release, no Sparkle entry on main, no store, no AUR. Each
+platform's artifact is there as soon as its own build ends, so the Mac can be looked at while Windows
+still builds. When the looks are good and the whole run is green (publishing doesn't check `gates` and
+`linux_check` again), publish exactly those files, one stage after the other:
+
+```sh
+bun run release:actions:publish -- X.Y.Z --source-run-id <run> --stage android
+```
+
+Then `macos`, `linux`, `linux-arm64`, `windows-x64` and `windows-arm64`. Android goes first because it
+creates the release with the tag on exactly the commit the files were built from; `macos` as the first
+stage would put the tag on its own Sparkle commit. The macos stage moves main, so pull before the next
+stage. Use the script, not the form on GitHub, whose defaults are a prerelease without Sparkle. Nothing
+else goes onto main from the start of the held run until the last stage is done. The artifacts expire,
+so don't leave a held run lying. The phone's update that ends a normal run is skipped too; send it with
+the OTA-only release. A `--build-only` run can never be published.
+
+While one platform is still missing (15.1.0: Windows followed hours after the others):
+
+- **The download page has to work.** Right after the first stage, open all eight links of
+  `https://ghostex.dev/download/<platform>` (`windows-x64`, `windows-arm64`, `macos-arm64`,
+  `linux-appimage-x64`, `linux-appimage-arm64`, `linux-deb-x64`, `linux-rpm-x64`, `linux-tar-x64`)
+  and follow each to its file. A missing file falls back to `LAST_COMPLETE_VERSION` in
+  `src/routes/download/$platform.tsx` of `maddada/maddada-com`; raise it once a release is complete.
+- **Linux isn't offered the version yet,** because it asks `releases/latest`, which is marked only once
+  every desktop platform is out. macOS and Windows are, as soon as their own stage is through. If a
+  platform is given up for this version, mark it by hand with
+  `gh release edit vX.Y.Z --repo maddada/Ghostex --latest`, but never without Windows x64: Linux reads
+  the version from `releases.win-x64-stable.json`. Don't add that file by hand: Windows reads it too.
+  Mark it by hand as well when `release-amend-existing.yml` added the last missing platform: only the
+  publish stages set the mark.
+- **The README's Android link needs the APK on the Latest release.** The mark doesn't wait for Android,
+  so if the desktop is complete first, that link is dead until the Android stage is through.
+- **Look at the mark once after the second stage:** `gh api repos/maddada/Ghostex/releases/latest --jq .tag_name`
+  must still name the previous version.
+- **The publish command stops at the second stage** when `build/release-gpui/source-run-<run>/release-plan.json`
+  is still there from the first. Delete that one file before each stage. A `--dry-run` of every stage
+  before the first real one finds such things.
 
 The tag is created at the dispatched commit, which is HEAD at dispatch and not
 necessarily the prepare commit (v10.9.0 is at 9f8d3bb6e, two commits after
@@ -634,7 +684,7 @@ while any other exit `0` means only that a job changed state.
 - **AUR (`ghostex-bin`)**: automatic (user decision Q2160, 10 Nov 2026). The
   Linux x64 stage's publish job pushes the package as a co-maintainer a minute
   or two after it uploads the Linux assets (stable releases only, and only
-  when this release is the latest). It never fails or holds the release: the
+  when no newer release is out). It never fails or holds the release: the
   AUR steps continue on error and stop after 5 minutes. Don't push the AUR by
   hand during a release. After the release, check it:
   - `curl -s "https://aur.archlinux.org/rpc/v5/info?arg[]=ghostex-bin" | jq -r '.results[0].Version'`

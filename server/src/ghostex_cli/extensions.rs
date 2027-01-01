@@ -9,21 +9,26 @@ use crate::ghostex_cli::{
 };
 
 pub fn extensions_command(args: &[String]) -> CliResult<()> {
-    match args.first().map(String::as_str) {
+    let sub = args.first().map(String::as_str);
+    if let Some(sub) = sub {
+        if !matches!(sub, "builtin" | "built-in" | "help" | "-h" | "--help")
+            && !super::args::asks_for_help(&args[1..])
+        {
+            super::computers::refuse_other_computer(
+                &args[1..],
+                &format!("ghostex extensions {sub}"),
+            )?;
+        }
+    }
+    match sub {
         Some("list") => list_command(&args[1..]),
         Some("catalog") => catalog_command(&args[1..]),
         Some("install") => install_command(&args[1..]),
         Some("install-local") => install_local_command(&args[1..]),
         Some("uninstall") => uninstall_command(&args[1..]),
         Some("state") => state_command(&args[1..]),
-        Some("panel") => {
-            super::computers::refuse_other_computer(&args[1..], "ghostex extensions panel")?;
-            crate::ghostex_cli::extension_panel::panel_command(&args[1..])
-        }
-        Some("message") => {
-            super::computers::refuse_other_computer(&args[1..], "ghostex extensions message")?;
-            crate::ghostex_cli::extension_panel::message_command(&args[1..])
-        }
+        Some("panel") => crate::ghostex_cli::extension_panel::panel_command(&args[1..]),
+        Some("message") => crate::ghostex_cli::extension_panel::message_command(&args[1..]),
         Some("open") => open_command(&args[1..]),
         Some("dev") => dev_command(&args[1..]),
         Some("logs") => logs_command(&args[1..]),

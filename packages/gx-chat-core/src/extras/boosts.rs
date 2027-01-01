@@ -65,7 +65,7 @@
 //! CDXC:Boosts 2026-12-26 DECISION:
 //! User: "let's please modify the triage boost to do things per topic by default to make it easier to go thro those triages". One Live page per topic, about 4 to 10 cards each, most urgent first; one page when there are about 8 items or fewer or the user asks for one. Supersedes Q24's one page with Requests and Messages sections (the two Boosts stay merged).
 //! CDXC:Boosts 2026-12-30 DECISION:
-//! User: "I don't even need them to be workers. I think they can just be regular subagents from Claude Code, for example, or from Codex ... we should tell it to use medium effort. On a good model, something like Opus Medium ... we need to run a bunch of them to save on context for each one." Triage spreads its reading over the agent's built-in subagents, many small ones at medium effort; the main agent keeps the topics, recommendations and pages. The prompt says the user asks for that model and effort, because agents' own tools allow choosing them only on the user's word.
+//! User: "I don't even need them to be workers. I think they can just be regular subagents from Claude Code, for example, or from Codex ... we should tell it to use medium effort. On a good model, something like Opus Medium ... we need to run a bunch of them to save on context for each one." Triage spreads its reading over the agent's built-in subagents, many small ones at medium effort; the main agent keeps the topics, recommendations and pages. The prompt says the user asks for that model and effort, because agents' own tools allow choosing them only on the user's word. The main agent looks up the people: in a try with four subagents doing it, GitHub's search limit ran out and one reported a contributor's 11 merged pull requests as not merged; in the next, one missed our reply because it was on the linked pull request.
 //! CDXC:Boosts 2026-12-12 DECISION:
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
@@ -73,6 +73,8 @@
 //! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." The second one is parked: "let's keep this fully for later. i dont want agents on remote machine for now ... let's just do the boost for method #1".
 //! On their long prompts: "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes.. please give me another live page with this toned down". So a cloud box Boost says what the user wants and what the agent can't know (the box, the commands, where their help is), never how to test, build, compare or report; what protects the user is in the command.
 //! Where the coordinator lives: "coordinator on local always on machine (warn user about this when using the boost maybe and tell him to make sure he moves the coordinator to an always on machine, this can be text inside the boost and ends up as item in the inbox of the coordinator" and "tell the user to make sure to use coordinator running on local machine". So the prompt asks a coordinator for that one reminder.
+//! CDXC:Boosts 2026-12-30 DECISION:
+//! User, on how Claude cloud subworkers are turned on: "thing should be configured by talking to the main coordinator tho. not by going in ui at all!!! i want a boost that does this basically for claude cloud for now, later for codex". So `claude-cloud` is a Boost, the lasting switch is one the coordinator sets itself, and no settings page or panel row offers it. Codex's cloud comes later (codex-cli 0.180.0 has no command that starts a cloud task).
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
@@ -106,7 +108,7 @@ pub struct Boost {
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
-    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `ship`, `docs`,
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `claude-cloud`, `ship`, `docs`,
     /// `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
@@ -124,7 +126,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 26] = [
+pub const BOOSTS: [Boost; 27] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -134,7 +136,7 @@ pub const BOOSTS: [Boost; 26] = [
         // the Live page of options to pick from, so the two don't read as the same Boost.
         description: "The answer comes back as a page you open: mockups, explainers, small tools.",
         preview: "page",
-        prompt: "Answer with a Live page: one self-contained HTML page you publish with `ghostex show`, then paste the block it prints into your reply. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Answer with a Live page: a short list of ready-made parts you publish with `ghostex show page.json`, then paste the block it prints into your reply. If you haven't in this conversation, run `ghostex visual parts` first; for what no part covers, `ghostex visual guide pages`.",
     },
     Boost {
         id: "chart",
@@ -146,7 +148,7 @@ pub const BOOSTS: [Boost; 26] = [
         // CDXC:Boosts 2026-11-20 DECISION: User: Chart it asks for "a Live page with charts (built
         // with ghostex show / the visual guide's chart section), NOT charts drawn inline in the chat
         // message".
-        prompt: "Show the numbers in your answer on a Live page: charts, stat tiles and tables on one self-contained HTML page you publish with `ghostex show`, each chart with one plain sentence on what it shows, then paste the block it prints into your reply. Don't draw the charts in a ```visual block in the chat. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it (charts take its --chart-1 to --chart-6 colours).",
+        prompt: "Show the numbers in your answer on a Live page: the `graph`, `numbers` and `table` parts (`ghostex visual parts`), published with `ghostex show page.json`, each chart with one plain sentence on what it shows, then paste the block it prints into your reply. Don't draw the charts in a ```visual block in the chat. If you haven't in this conversation, run `ghostex visual parts graph numbers table` first; a chart no part draws goes in a `canvas`, in the --chart-1 to --chart-6 colours of `ghostex visual guide pages`.",
     },
     // CDXC:Boosts 2026-11-27 DECISION:
     // User, on the page comparing Live page and Side by side ("Merge"): "i want side by side to be
@@ -162,7 +164,7 @@ pub const BOOSTS: [Boost; 26] = [
         category: "show",
         description: "A Live page of real options drawn side by side, picked with clicks.",
         preview: "compare",
-        prompt: "Answer with a Live page: one self-contained HTML page you publish with `ghostex show`, then paste the block it prints into your reply. On it, lay out the real options side by side, each drawn as it would really look or work, with its trade-offs and your recommended pick. Ask as many questions as the decision needs, one per kind of choice, each right under its options, so I can choose with clicks. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Answer with a Live page: a short list of ready-made parts you publish with `ghostex show page.json`, then paste the block it prints into your reply. On it, lay out the real options side by side, each drawn as it would really look or work, with its trade-offs and your recommended pick. Ask as many questions as the decision needs, one per kind of choice, each right under its options, so I can choose with clicks. If you haven't in this conversation, run `ghostex visual parts options try canvas` first.",
     },
     Boost {
         id: "map",
@@ -171,7 +173,7 @@ pub const BOOSTS: [Boost; 26] = [
         category: "show",
         description: "How the parts connect, drawn as a diagram on a Live page.",
         preview: "map",
-        prompt: "Explain it as a map on a Live page: a diagram of the parts and how they connect (a Mermaid diagram works), with a short plain note on each part and on what flows between them. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Explain it as a map on a Live page: a diagram of what there is and how it connects (the `flow` part, or your own drawing in a `canvas`), with a short plain note on each part and on what flows between them. If you haven't in this conversation, run `ghostex visual parts` first.",
     },
     Boost {
         id: "form",
@@ -242,11 +244,11 @@ For each source that needs a connection, add one Ping with `ghostex needs-you ad
 
 Check open requests. Read messages since that source's last-read time; without one, start with recent open items and state the window. Save the upper bound of each message search (Unix seconds) with `ghostex visual boosts triage-sources mark-read <app> <unix-seconds>` only after all pages are out, and not after a narrowed, partial, or failed read.
 
-With more than about 5 items, spread the reading over the subagents built into you (such as Claude Code's or Codex's own), not Ghostex workers or other sessions. Give each about 3 or 4 related items so its context stays small, run up to 8 at once, on a good model at medium effort (Opus at medium for Claude): I ask for that model and effort here. Each one reads its items in full with their attachments, looks up who posted them, and checks the code, possible fixes and duplicates. It returns short facts and links for each card, and never posts, changes, asks me or marks anything as read. You pick the topics, check the facts a recommendation rests on, and write and publish the pages yourself. Without built-in subagents, read everything yourself.
+With more than about 5 items, spread the reading over the subagents built into you (such as Claude Code's or Codex's own), not Ghostex workers or other sessions. Give each about 3 or 4 related items so its context stays small, run up to 8 at once, on a good model at medium effort (Opus at medium for Claude): I ask for that model and effort here. Each one reads its items in full, with their attachments and the comments on linked pull requests, and checks the code, possible fixes and duplicates. It returns short facts and links for each card, and never posts, changes, asks me or marks anything as read. GitHub allows only 30 searches a minute for all of you together: give them the titles of the open and recently closed issues and pull requests to look for duplicates in, and look up who posted yourself, everyone in one `gh api graphql` request with a `search(...) { issueCount }` per person and count. You pick the topics, check the facts a recommendation rests on (who owes a reply, whether a fix is out, anything called a guess), and write and publish the pages yourself. Without built-in subagents, read everything yourself.
 
 Make one Live page per topic, titled "Triage: <topic>", with about 4 to 10 cards, one per item. Pick topics from what you find (new in the latest release, an app area, outside pull requests, replies owed); requests and messages about the same thing go together. One or two items join the nearest topic, and no item is on two pages. Make one page for about 8 items or fewer, or when I ask for one. Each page stands alone with its own Send; publish each when ready, most urgent first. End the last page with one compact list of items that are settled or wait on someone else.
 
-Open every card with who posted it: avatar, name and @login linked, relation to the project (owner, member, contributor, first-time, bot), their past issues here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and `gh api "search/issues?q=repo:<owner>/<repo>+type:issue+author:<login>"` their past issues. For a message: the sender's avatar, name, handle and send time. Then a link, one plain sentence on what they hit, short bullets on what it asks for and a visual where it helps. Keep that, your recommendation and choices I can click in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show open mentions, DMs, promises and unanswered asks, most urgent first, with a suggested reply and a note box. If you haven't yet, run `ghostex visual guide pages` first and follow it."#,
+Open every card with who posted it: avatar, name and @login linked, relation to the project (owner, member, contributor, first-time, bot), their past issues here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and a search for `repo:<owner>/<repo> type:issue author:<login>` their past issues. For a message: the sender's avatar, name, handle and send time. Then a link, one plain sentence on what they hit, short bullets on what it asks for and a visual where it helps. Keep that, your recommendation and choices I can click in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show open mentions, DMs, promises and unanswered asks, most urgent first, with a suggested reply and a note box. If you haven't yet, run `ghostex visual parts item person reply details closing question` first and make the pages of these parts."#,
     },
     Boost {
         id: "image-gen",
@@ -337,6 +339,15 @@ Open every card with who posted it: avatar, name and @login linked, relation to 
         description: "The agent stays here; builds and tests run on your cloud box.",
         preview: "cloud",
         prompt: "Work on this computer and do the heavy part, yours and your threads', on my cloud box. `ghostex cloud run -- <command>` runs a command there on this project's files as they are now, `ghostex cloud look` uses an app there and brings back pictures, and `ghostex cloud guide` has the rest. If you are a coordinator, remind me once in my Inbox to run you on a computer of my own that stays on.",
+    },
+    Boost {
+        id: "claude-cloud",
+        label: "Claude cloud subworkers",
+        icon: "titlebar/cloud.svg",
+        category: "work",
+        description: "A local agent gives parts of the work to Claude's cloud and checks them here.",
+        preview: "claude-cloud",
+        prompt: "Use Claude cloud subworkers for this: a local agent gives the parts that need only the code on GitHub to Claude sessions in Claude's cloud, then checks them and does the rest here. If you are a coordinator, start the thread with `ghostex coordinator start-thread ... --cloud-subworkers`; if I ask for it from now on, also run `ghostex coordinator panel set cloud-subworkers on`. Otherwise do it yourself: read `ghostex claude-cloud guide` first. This Boost is my go-ahead to push the subworkers' branches and open their pull requests; don't merge them.",
     },
     Boost {
         id: "ship-it",

@@ -83,7 +83,7 @@ pub(in crate::extras) fn reopens(row: &Value) -> Option<Value> {
     let back = &row["markUnread"];
     let settled = text(row, "settledWord");
     let answered = if back["todoTag"].is_string() {
-        settled != "Dismissed"
+        settled != "Discarded"
     } else {
         settled == "Answered"
     };
@@ -117,7 +117,7 @@ fn way_back_of(run: &CatchUpState, id: &str, state: &str, past: &Past) -> Option
 
 fn is_approved(run: &CatchUpState, id: &str) -> bool {
     run.read.iter().any(|(read, _)| read == id)
-        && started_row(run, id).is_some_and(super::super::inbox_review::is_review)
+        && started_row(run, id).is_some_and(super::super::inbox_review::merges)
 }
 
 fn restore_command(id: &str) -> Value {
@@ -183,9 +183,9 @@ pub(super) fn draw(
         "read" if is_approved(run, id) => "Approved",
         "read" => "Seen",
         "snoozed" => "Snoozed",
-        "dismissed" => "Dismissed",
+        "dismissed" => "Discarded",
         _ => match recent.map(|row| text(row, "settledWord")) {
-            Some("Dismissed") => "Dismissed",
+            Some("Discarded") => "Discarded",
             _ => "Answered",
         },
     };

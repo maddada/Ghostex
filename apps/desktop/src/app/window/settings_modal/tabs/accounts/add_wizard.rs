@@ -15,6 +15,7 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::client::AccountsClient;
+use super::connect::SignInFor;
 use super::connect::{check_mark, notice_box};
 use super::data::{AccountsState, provider_label};
 use super::editor::DETAIL_INSET;
@@ -138,7 +139,7 @@ fn wizard_frame(
                         .line_height(px(22.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(title),
+                        .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
                 .children(step.map(|step| step_label(p, step))),
         )
@@ -168,7 +169,7 @@ fn sentence(p: &SettingsPalette, text: String) -> AnyElement {
         .text_size(px(12.5))
         .line_height(px(18.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
@@ -225,16 +226,26 @@ impl AccountsTab {
     fn add_wizard_tiles(&self, cx: &gpui::App) -> Vec<(&'static str, &'static str, &'static str)> {
         let chats = self.sign_in_providers(cx);
         let usage = self.offered_usage_providers(cx);
+        let adds_grok = !self.sign_ins_denied(cx)
+            && (self.client.read(cx).data.as_ref()).is_some_and(|data| data.adds_grok_account());
         TILES
             .into_iter()
-            .filter(|(provider, _, _)| chats.contains(provider) || usage.contains(provider))
+            .filter(|(provider, _, _)| {
+                chats.contains(provider)
+                    || usage.contains(provider)
+                    || (*provider == "grok" && adds_grok)
+            })
+            .map(|(provider, logo, tag)| {
+                let chats = provider == "grok" && adds_grok;
+                (provider, logo, if chats { "Chats" } else { tag })
+            })
             .collect()
     }
 
     /// Continue: the picked agent's sign-in, or the one that already waits in the browser.
     fn continue_add_wizard(&mut self, data: &AccountsState, cx: &mut Context<Self>) {
         let provider = self.add_wizard_pick;
-        if !super::data::USAGE_PROVIDERS.contains(&provider)
+        if super::data::chat_provider(provider).is_some()
             && self.flow_running(&format!("setup:{provider}:new"))
         {
             self.pane = Some(Pane::Add(provider));
@@ -293,7 +304,10 @@ impl AccountsTab {
         if tiles.is_empty() {
             body.push(sentence(
                 p,
-                format!("No account can be added on {}.", self.helper_place(cx)),
+                ghostex_i18n::tr_args(
+                    "No account can be added on {computer}.",
+                    &[("computer", &self.helper_place(cx))],
+                ),
             ));
         }
         // Hubs are a page of Gx Max only.
@@ -426,7 +440,10 @@ impl AccountsTab {
             p,
             format!("accounts-{provider}-add-pane"),
             account_logo(p, provider, 20.0),
-            format!("Add a {} account", provider_label(provider)),
+            ghostex_i18n::tr_args(
+                "Add a {agent} account",
+                &[("agent", &provider_label(provider))],
+            ),
             self.add_wizard_step_two.then_some("Step 2 of 2"),
             body,
             None,
@@ -726,10 +743,18 @@ impl AccountsTab {
             body.push(waiting_line(
                 p,
                 format!("{id}-checking"),
-                format!("Checking {label}\u{2026}"),
+                ghostex_i18n::tr_args("Checking {label}…", &[("label", &label)]),
                 self.here_or_there(
-                    &format!("Ghostex is checking whether {label} is signed in on this computer."),
-                    |name| format!("Ghostex is checking whether {label} is signed in on {name}."),
+                    &ghostex_i18n::tr_args(
+                        "Ghostex is checking whether {label} is signed in on this computer.",
+                        &[("label", &label)],
+                    ),
+                    |name| {
+                        ghostex_i18n::tr_args(
+                            "Ghostex is checking whether {label} is signed in on {name}.",
+                            &[("label", &label), ("name", &name)],
+                        )
+                    },
                     cx,
                 ),
             ));
@@ -739,8 +764,13 @@ impl AccountsTab {
                 settings_icon("modals/settings/download.svg", 16.0, p.foreground)
                     .into_any_element(),
                 self.here_or_there(
-                    &format!("{label} isn't installed here"),
-                    |name| format!("{label} isn't installed on {name}"),
+                    &ghostex_i18n::tr_args("{label} isn't installed here", &[("label", &label)]),
+                    |name| {
+                        ghostex_i18n::tr_args(
+                            "{label} isn't installed on {name}",
+                            &[("label", &label), ("name", &name)],
+                        )
+                    },
                     cx,
                 ),
                 "Install it in Settings > Agents, then check again.".to_string(),
@@ -769,21 +799,37 @@ impl AccountsTab {
                 p,
                 settings_icon("modals/settings/download.svg", 16.0, p.foreground)
                     .into_any_element(),
-                format!("{label} needs an update"),
+                ghostex_i18n::tr_args("{label} needs an update", &[("label", &label)]),
                 update.to_string(),
             ));
             buttons.push(self.check_again_button(p, &id, reading, cx));
         } else if signing_in {
+            // An entry that is signed out signs in again; only one without an entry is new.
+            let entry = account_id.as_deref().and_then(|id| {
+                let data = self.client.read(cx).data.as_ref()?;
+                data.accounts().into_iter().find(|entry| entry.id() == id)
+            });
+            let who = if state["switching"] == true {
+                SignInFor::Another
+            } else if let Some(entry) = &entry {
+                SignInFor::Account(entry)
+            } else if account_id.is_some() {
+                SignInFor::Another
+            } else {
+                SignInFor::New
+            };
+            body.push(self.account_line(p, provider, who, hide, cx));
             body.push(self.render_cli_login_waiting(p, provider, &state, window, cx));
         } else if account_id.is_some() && !started && (!has_cli || signed_in != Some(false)) {
             body.push(notice_box(
                 p,
                 check_mark(),
-                format!("{label} is already added"),
+                ghostex_i18n::tr_args("{label} is already added", &[("label", &label)]),
                 match &who {
-                    Some(who) => {
-                        format!("Signed in as {who}. Its usage shows here and in the sidebar.")
-                    }
+                    Some(who) => ghostex_i18n::tr_args(
+                        "Signed in as {who}. Its usage shows here and in the sidebar.",
+                        &[("who", &who)],
+                    ),
                     None => "Its usage shows here and in the sidebar.".to_string(),
                 },
             ));
@@ -825,7 +871,7 @@ impl AccountsTab {
                         if state["timedOut"] == true {
                             "The sign-in timed out.".to_string()
                         } else {
-                            format!("{label} didn't sign in.")
+                            ghostex_i18n::tr_args("{label} didn't sign in.", &[("label", &label)])
                         }
                     });
                 body.push(failure(p, reason));
@@ -835,14 +881,25 @@ impl AccountsTab {
                     p,
                     format!("{id}-starting"),
                     "Starting the sign-in\u{2026}",
-                    format!("Ghostex is starting {label}'s own sign-in."),
+                    ghostex_i18n::tr_args(
+                        "Ghostex is starting {label}'s own sign-in.",
+                        &[("label", &label)],
+                    ),
                 ));
             } else {
                 body.push(sentence(
                     p,
                     self.here_or_there(
-                        &format!("{label} isn't signed in on this computer."),
-                        |name| format!("{label} isn't signed in on {name}."),
+                        &ghostex_i18n::tr_args(
+                            "{label} isn't signed in on this computer.",
+                            &[("label", &label)],
+                        ),
+                        |name| {
+                            ghostex_i18n::tr_args(
+                                "{label} isn't signed in on {name}.",
+                                &[("label", &label), ("name", &name)],
+                            )
+                        },
                         cx,
                     ),
                 ));
@@ -868,8 +925,11 @@ impl AccountsTab {
                     p,
                     check_mark(),
                     match &who {
-                        Some(who) => format!("{label} is signed in as {who}"),
-                        None => format!("{label} is signed in"),
+                        Some(who) => ghostex_i18n::tr_args(
+                            "{label} is signed in as {who}",
+                            &[("label", &label), ("who", &who)],
+                        ),
+                        None => ghostex_i18n::tr_args("{label} is signed in", &[("label", &label)]),
                     },
                     if provider == "copilot" {
                         "To read Copilot's usage, GitHub asks for one more code.".to_string()
@@ -891,9 +951,9 @@ impl AccountsTab {
             format!("{id}-pane"),
             account_logo(p, provider, 20.0),
             if state["accountId"].is_string() {
-                format!("Sign in to {label}")
+                ghostex_i18n::tr_args("Sign in to {label}", &[("label", &label)])
             } else {
-                format!("Add {label}")
+                ghostex_i18n::tr_args("Add {label}", &[("label", &label)])
             },
             self.add_wizard_step_two.then_some("Step 2 of 2"),
             body,
@@ -941,8 +1001,9 @@ impl AccountsTab {
             let phase = if state["codeSent"] == true {
                 CodeBoxPhase::Checking {
                     title: Some("Checking the code\u{2026}".into()),
-                    detail: format!(
-                        "{label} is checking it. This continues when you're signed in."
+                    detail: ghostex_i18n::tr_args(
+                        "{label} is checking it. This continues when you're signed in.",
+                        &[("label", &label)],
                     ),
                 }
             } else {
@@ -962,8 +1023,14 @@ impl AccountsTab {
                             )
                         ),
                         None => format!(
-                            "{}Sign in with Google in the browser that opened, then paste the code its last page shows.",
-                            from_chat.unwrap_or_default()
+                            "{}{}",
+                            from_chat.map_or_else(String::new, |line| format!(
+                                "{} ",
+                                ghostex_i18n::tr(line.trim_end())
+                            )),
+                            ghostex_i18n::tr(
+                                "Sign in with Google in the browser that opened, then paste the code its last page shows."
+                            )
                         ),
                     },
                     url: url.clone(),
@@ -1002,21 +1069,38 @@ impl AccountsTab {
             (
                 "Waiting for GitHub\u{2026}".to_string(),
                 format!(
-                    "{}Enter this code on the GitHub page that opened to sign in to {label}. This continues when you're done.",
-                    from_chat.unwrap_or_default()
+                    "{}{}",
+                    from_chat.map_or_else(String::new, |line| format!(
+                        "{} ",
+                        ghostex_i18n::tr(line.trim_end())
+                    )),
+                    ghostex_i18n::tr_args(
+                        "Enter this code on the GitHub page that opened to sign in to {label}. This continues when you're done.",
+                        &[("label", &label)]
+                    )
                 ),
             )
         } else if state["kind"] == "deviceCode" {
             (
                 "Starting the sign-in\u{2026}".to_string(),
-                format!("Ghostex is starting {label}'s own sign-in."),
+                ghostex_i18n::tr_args(
+                    "Ghostex is starting {label}'s own sign-in.",
+                    &[("label", &label)],
+                ),
             )
         } else {
             (
                 "Waiting for you to sign in\u{2026}".to_string(),
                 format!(
-                    "{}Finish signing in to {label} in your browser. This continues when you're done.",
-                    from_chat.unwrap_or_default()
+                    "{}{}",
+                    from_chat.map_or_else(String::new, |line| format!(
+                        "{} ",
+                        ghostex_i18n::tr(line.trim_end())
+                    )),
+                    ghostex_i18n::tr_args(
+                        "Finish signing in to {label} in your browser. This continues when you're done.",
+                        &[("label", &label)]
+                    )
                 ),
             )
         };
@@ -1102,9 +1186,18 @@ impl AccountsTab {
             .into_any_element()
     }
 
+    fn keeps_several_grok(&self, cx: &gpui::App) -> bool {
+        let data = &self.client.read(cx).data;
+        data.as_ref()
+            .is_some_and(|data| data.raw["grokAtLimitChoices"].is_array())
+    }
+
     /// What the second step says first: one account per computer, and what Ghostex shows of it.
     fn step_intro(&self, provider: &str, cx: &gpui::App) -> String {
         match provider {
+            "grok" if self.keeps_several_grok(cx) => {
+                "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more."
+            }
             "grok" => {
                 "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here."
             }
@@ -1168,7 +1261,7 @@ fn failure(p: &SettingsPalette, text: String) -> AnyElement {
         .text_size(px(12.5))
         .line_height(px(17.0))
         .text_color(hsla(p.destructive))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

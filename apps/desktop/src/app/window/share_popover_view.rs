@@ -27,7 +27,7 @@ use gpui_component::{h_flex, v_flex};
 /// The popover's width; its height follows what it shows.
 pub(crate) const SHARE_POPOVER_WIDTH: f32 = 344.0;
 
-const ICON_USERS: &str = "titlebar/users.svg";
+const ICON_COLLAB: &str = ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH;
 const ICON_PUZZLE: &str = "titlebar/puzzle.svg";
 const ICON_EYE_OFF: &str = "titlebar/eye-off.svg";
 const ICON_LOADER: &str = "titlebar/loader2.svg";
@@ -672,7 +672,7 @@ fn ends_at(p: &ShareModel, expires_at_ms: Option<i64>) -> String {
         Some(at) => match chrono::DateTime::from_timestamp_millis(at) {
             Some(at) => format!(
                 "ends {}",
-                at.with_timezone(&chrono::Local).format("%-I:%M %p")
+                crate::app::helpers::clock::moment(&at.with_timezone(&chrono::Local), "{time}")
             ),
             None => {
                 let _ = p;
@@ -1084,7 +1084,7 @@ pub(crate) fn render_share_popover<V: 'static>(
         .pr(px(12.0))
         .border_b_1()
         .border_color(p.ink(0.08))
-        .child(icon(p, ICON_USERS, 15.0, 0.9))
+        .child(icon(p, ICON_COLLAB, 15.0, 0.9))
         .child(
             div()
                 .text_size(px(13.5))
@@ -1312,7 +1312,7 @@ pub(crate) fn render_share_popover<V: 'static>(
             panel
                 .child(band(
                     p,
-                    icon(p, ICON_USERS, 17.0, 0.88).into_any_element(),
+                    icon(p, ICON_COLLAB, 17.0, 0.88).into_any_element(),
                     band_title(p, "Live", live.connected),
                     live_subtitle(model, live),
                 ))

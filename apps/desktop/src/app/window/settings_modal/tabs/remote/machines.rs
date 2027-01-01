@@ -257,7 +257,7 @@ impl RemoteTab {
                             computer: value
                                 .get("computerName")
                                 .and_then(Value::as_str)
-                                .unwrap_or("the other computer")
+                                .unwrap_or_default()
                                 .to_string(),
                         }
                     }
@@ -441,7 +441,11 @@ impl RemoteTab {
         let input = dialog.inputs.password.clone();
         input.update(cx, |input, cx| {
             input.set_value("", window, cx);
-            input.set_placeholder(words::password_placeholder(saved), window, cx);
+            input.set_placeholder(
+                crate::app::window::native_modal_kit::tr_text(words::password_placeholder(saved)),
+                window,
+                cx,
+            );
         });
         self.post(
             json!({ "password": password, "remoteMachineId": machine_id, "type": "saveRemoteMachinePassword" }),
@@ -771,16 +775,16 @@ fn machine_row(
     // its address, which Broadcast mode masks. The reason is in its window.
     let mut line = crate::app::screenshot_mode::masked_string(
         status
-            .map(|status| status.text.to_string())
+            .map(|status| ghostex_i18n::tr(status.text).to_string())
             .or_else(|| super::app_update::tile_update_line(tab, &id))
             .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
     )
     .to_string();
     if machine["agentAccess"] == false {
-        line += " · Agents off";
+        line += &format!(" · {}", ghostex_i18n::tr("Agents off"));
     }
     if machine["disabled"] == true {
-        line += " · hidden from the sidebar";
+        line += &format!(" · {}", ghostex_i18n::tr("hidden from the sidebar"));
     }
     let dot = if failed {
         Some(t.p.destructive)
@@ -910,7 +914,7 @@ fn machine_status_panel(
         actions = actions.child(settings_button_sized(
             &p,
             "remote-machine-status-reinstall",
-            format!("Reinstall on {machine_name}"),
+            ghostex_i18n::tr_args("Reinstall on {computer}", &[("computer", &machine_name)]),
             Some(icon::DOWNLOAD),
             ButtonVariant::Secondary,
             ButtonSize::Sm,
@@ -945,6 +949,7 @@ fn machine_status_panel(
         v_flex()
             .id("remote-machine-status-panel")
             .w_full()
+            .min_w_0()
             .gap(px(2.0))
             .p(px(12.0))
             .rounded(px(MODAL_RADIUS_CONTROL))
@@ -966,6 +971,7 @@ fn machine_status_panel(
             )
             .children(reason.map(|reason| {
                 div()
+                    .min_w_0()
                     .pl(px(15.0))
                     .text_size(px(13.0))
                     .line_height(px(19.0))
@@ -1012,12 +1018,24 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
                 .gap(px(8.0))
                 .child(detail(
                     t,
-                    if has_pin {
-                        format!("Approve this computer on {computer}. Check it shows the same PIN:")
-                    } else {
-                        format!(
-                            "Approve this computer on {computer}. Check it shows the same words:"
+                    match (has_pin, computer.trim().is_empty()) {
+                        (true, false) => ghostex_i18n::tr_args(
+                            "Approve this computer on {computer}. Check it shows the same PIN:",
+                            &[("computer", &computer)],
+                        ),
+                        (false, false) => ghostex_i18n::tr_args(
+                            "Approve this computer on {computer}. Check it shows the same words:",
+                            &[("computer", &computer)],
+                        ),
+                        // The other computer didn't say its name.
+                        (true, true) => ghostex_i18n::tr(
+                            "Approve this computer on the other computer. Check it shows the same PIN:",
                         )
+                        .to_string(),
+                        (false, true) => ghostex_i18n::tr(
+                            "Approve this computer on the other computer. Check it shows the same words:",
+                        )
+                        .to_string(),
                     },
                     true,
                 ))

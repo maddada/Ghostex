@@ -50,6 +50,18 @@ pub(crate) fn display_account_id<'a>(
         return Some(id);
     }
     let root = configured_home(session, provider)?;
+    // A shared-history Claude Swap session links its `projects/` folder into `~/.claude/projects`,
+    // so an unbound transcript path cannot identify which slot actually ran it.
+    if provider == Provider::Claude
+        && session
+            .pointer("/runtimeSettings/externalAgentHome")
+            .and_then(Value::as_str)
+            .is_none()
+        && std::fs::symlink_metadata(root.join("projects"))
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return None;
+    }
     let identity = login_identity(provider, &root, home)?;
     match_account_by_identity(registry, provider, &identity)
 }
@@ -80,9 +92,22 @@ pub(crate) fn running_account_id<'a>(
         return Some(id);
     }
     let root = configured_home(session, provider)?;
+    // A shared-history Claude Swap session links its `projects/` folder into `~/.claude/projects`,
+    // so an unbound transcript path cannot identify which slot actually ran it.
+    if provider == Provider::Claude
+        && session
+            .pointer("/runtimeSettings/externalAgentHome")
+            .and_then(Value::as_str)
+            .is_none()
+        && std::fs::symlink_metadata(root.join("projects"))
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return None;
+    }
     let default_home = match provider {
         Provider::Claude => ghostex_paths::agent_homes::claude_default_home(home),
         Provider::Codex => ghostex_paths::agent_homes::codex_default_home(home),
+        Provider::Grok => super::usage_only::grok::grok_home(),
     };
     if same_folder(&root, &default_home) {
         return None;
@@ -99,6 +124,9 @@ pub(crate) fn codex_login_identity(root: &Path, home: &Path) -> Option<String> {
 pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Option<String> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;
+    }
+    if provider == Provider::Grok {
+        return super::grok_homes::identity_in(root);
     }
     if provider == Provider::Claude {
         let path = if root == ghostex_paths::agent_homes::claude_default_home(&home) {
@@ -150,13 +178,20 @@ pub(crate) fn transcript_login_identity(
     session: &Value,
     home: &Path,
 ) -> Option<String> {
+    // Every Grok account shares its conversations: where one lies says nothing about the login.
+    if provider == Provider::Grok {
+        return None;
+    }
     let root = transcript_home(session, provider)?;
     if provider == Provider::Claude
         && root == ghostex_paths::agent_homes::claude_default_home(home)
         && session
             .pointer("/runtimeSettings/accountCommand")
             .and_then(Value::as_str)
-            .is_some_and(|command| command.contains("--share-history"))
+            .is_some_and(|command| {
+                // `--no-share-history` too: a chat from before its account was kept apart.
+                command.contains("-share-history")
+            })
     {
         return None;
     }
@@ -174,6 +209,7 @@ fn command_home(session: &Value, provider: Provider) -> Option<PathBuf> {
     let variable = match provider {
         Provider::Codex => "CODEX_HOME=",
         Provider::Claude => "CLAUDE_CONFIG_DIR=",
+        Provider::Grok => "GROK_HOME=",
     };
     let command = session
         .pointer("/runtimeSettings/agentCommand")
@@ -217,6 +253,11 @@ fn configured_home(session: &Value, provider: Provider) -> Option<PathBuf> {
     {
         return Path::new(root).is_absolute().then(|| PathBuf::from(root));
     }
+    // Every Grok account writes to the same conversations, so only the command names its folder.
+    if provider == Provider::Grok {
+        return command_home(session, provider)
+            .or_else(|| Some(super::usage_only::grok::grok_home()));
+    }
     transcript_home(session, provider)
 }
 
@@ -230,7 +271,7 @@ fn transcript_home(session: &Value, provider: Provider) -> Option<PathBuf> {
         return None;
     }
     let directory = match provider {
-        Provider::Codex => "sessions",
+        Provider::Codex | Provider::Grok => "sessions",
         Provider::Claude => "projects",
     };
     let home = transcript
@@ -277,6 +318,7 @@ mod tests {
             signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
+            keep_apart: false,
         }
     }
 

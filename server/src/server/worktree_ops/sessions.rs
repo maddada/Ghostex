@@ -51,6 +51,8 @@ pub(crate) struct WorktreeSessionCreateRequest {
     /// agent this create starts before `start-thread` links it (coordinators/launch_env.rs). Used
     /// for that start only, never stored.
     coordinator_thread_of: Option<String>,
+    /// Worktree sessions start before the route records their subworker link.
+    launch_as_subworker: bool,
     /// Optional standing role line persisted before the agent starts so Native Codex and hooks
     /// receive it on turn 1 (`agents/standing_role.rs`).
     standing_role: Option<String>,
@@ -96,14 +98,11 @@ pub(crate) async fn handle_worktree_session_http(
         "/api/createWorktreeSession" => {
             // Read before the request is narrowed to the session's own params.
             let makes_subworker = crate::agents::subworker_links::create_makes_subworker(&params);
-            match crate::acp::approval::guard_create_session_params(
-                &params,
-                caller.is_user_device(),
-                false,
-            ) {
-                Ok(params) => match place_worktree_session_create(state, params) {
+            match crate::acp::approval::guard_create_from(caller, &params, false) {
+                Ok(params) => match place_worktree_session_create(state, caller, params) {
                     Ok(params) => {
-                        let created = create_worktree_session(state, &params).await;
+                        let opener = makes_subworker.then_some(caller);
+                        let created = create_worktree_session_for(state, &params, opener).await;
                         if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
                             note_created_subworker(state, caller, created);
                         }
@@ -174,6 +173,7 @@ pub(crate) fn note_subworker(
 /// checkout.
 fn place_worktree_session_create(
     state: &AppState,
+    caller: &crate::security::Principal,
     mut params: Map<String, Value>,
 ) -> std::result::Result<Map<String, Value>, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -181,9 +181,19 @@ fn place_worktree_session_create(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    crate::gbots::add_create_project_path(state, &db, &repository, &mut params)?;
+    crate::claude_cloud::refuse_worktree_subworker(&db, &repository, caller, &params)?;
+    crate::gbots::add_create_project_path(state, &db, &repository, caller, &mut params)?;
     if let Some(project) = repository.get_project(&read_project_id(&params)?)? {
         crate::gbots::refuse_bot_project_create(&project, &params)?;
+        // Before the checkout: a session folder takes its parent's mark (`mark_like_parent`).
+        crate::agents::worker_folders::note_create(
+            state,
+            &db,
+            &repository,
+            caller,
+            &params,
+            &project,
+        )?;
     }
     Ok(params)
 }
@@ -193,15 +203,30 @@ pub(crate) async fn create_worktree_session(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
+    create_worktree_session_for(state, params, None).await
+}
+
+async fn create_worktree_session_for(
+    state: &AppState,
+    params: &Map<String, Value>,
+    opener: Option<&crate::security::Principal>,
+) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let context = resolve_project_worktree_operation_context(state, params)?;
-    let request = normalize_worktree_session_create_request(params)?;
+    let mut request = normalize_worktree_session_create_request(params)?;
+    request.launch_as_subworker = opener.is_some_and(|caller| {
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return false;
+        };
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        crate::agents::subworker_links::opener_for(&db, &repository, caller).is_some()
+    });
     // An existing worktree runs no setup, so it needs no yes.
     if request.existing_worktree_path.is_none() {
         refuse_untrusted_project_file(&context, params)?;
     }
     // A named account is checked against a current usage reading (accounts/launch.rs
     // `requested_account`) before the checkout, so a refused account leaves no worktree behind.
-    if request.agent_session_params.contains_key("account") {
+    if crate::accounts::named_by::names_account(&request.agent_session_params) {
         state.accounts.refresh(&state.paths.home_dir, false);
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
             code: "internalError",
@@ -242,6 +267,7 @@ pub(crate) async fn create_worktree_session(
                 "branch": prepared.branch,
                 "sessionId": session_id,
                 "worktreePath": prepared.path,
+                crate::coordinators::KNOWS_WORKER_WORDS: true,
             });
             if read_only {
                 created["readOnly"] = json!(true);
@@ -362,10 +388,20 @@ pub(crate) fn normalize_worktree_session_create_request(
         crate::agents::codex_lean::LEAD_WORKER_KEY,
         // `start-thread --account <n> --user-named` (accounts/launch.rs `requested_account`).
         "accountUserNamed",
+        crate::accounts::named_by::BY_AGENT,
     ] {
         if params.get(key).and_then(Value::as_bool) == Some(true) {
             agent_session_params.insert(key.to_string(), Value::Bool(true));
         }
+    }
+    if let Some(models) = params
+        .get(crate::coordinators::THREAD_MODELS_KEY)
+        .filter(|models| models.is_object())
+    {
+        agent_session_params.insert(
+            crate::coordinators::THREAD_MODELS_KEY.to_string(),
+            models.clone(),
+        );
     }
     let standing_role = match params.get("standingRole") {
         Some(Value::Null) | None => None,
@@ -459,6 +495,7 @@ pub(crate) fn normalize_worktree_session_create_request(
         first_prompt,
         start_from_origin: params.get("startFromOrigin").and_then(Value::as_bool) == Some(true),
         agent_session_params,
+        launch_as_subworker: false,
         coordinator_thread_of: params
             .get(crate::coordinators::COORDINATOR_THREAD_OF_PARAM)
             .and_then(Value::as_str)
@@ -1069,6 +1106,12 @@ pub(crate) fn create_and_start_worktree_session(
         start_params.insert(
             crate::coordinators::COORDINATOR_THREAD_OF_PARAM.to_string(),
             Value::String(reference.clone()),
+        );
+    }
+    if request.launch_as_subworker {
+        start_params.insert(
+            crate::coordinators::WORKER_SESSION_PARAM.to_string(),
+            json!(true),
         );
     }
     if let Err(error) = dispatch_zmx_lifecycle_endpoint(

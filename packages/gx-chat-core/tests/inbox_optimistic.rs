@@ -557,6 +557,56 @@ fn live_page_submit_failure_restores_row_and_emits_error() {
     );
 }
 
+/// The page's Send went through while cards on it still wait for the reader: the row comes back with
+/// what the server says next, and nothing is said to have failed.
+#[test]
+fn live_page_sent_with_cards_left_open_keeps_its_row() {
+    let mut host = TestHost::new("local");
+    let row = "dock-questions:page-gamma".to_string();
+    let frame = |version: u64, status: &str| {
+        json!({
+            "inboxVersion": version,
+            "resourceIndex": [page_resource("page-gamma", "Triage", status, false)],
+        })
+    };
+    host.send_snapshot_frame(1, Some("agent-1"), frame(1, "waiting"));
+    host.action(json!({
+        "type": "pageSubmitPending",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "atMs": T0,
+    }));
+    assert!(!host.dock_row_keys().contains(&row), "gone with the press");
+
+    host.action(json!({
+        "type": "pageSubmitSettled",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "leftOpen": true,
+    }));
+    host.send_state_frame(frame(2, "waiting"));
+    assert!(host.dock_row_keys().contains(&row));
+    assert_eq!(host.ping_count(), 1);
+    assert!(host.toasts.is_empty(), "{:?}", host.toasts);
+
+    // The cards left on it are answered later: over for good, also behind an older frame.
+    host.action(json!({
+        "type": "pageSubmitPending",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "atMs": T0 + 1_000,
+    }));
+    host.action(json!({
+        "type": "pageSubmitSettled",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "leftOpen": false,
+    }));
+    host.send_state_frame(frame(3, "waiting"));
+    assert!(!host.dock_row_keys().contains(&row));
+    assert_eq!(host.ping_count(), 0);
+}
+
 /// 3. Out-of-order `inboxVersion` updates are rejected, while a gxserver restart (higher `epoch`)
 /// resets the watermark and applies the fresh server state.
 #[test]
@@ -2686,7 +2736,7 @@ fn host_with_suggestions() -> TestHost {
         json!({
             "inboxVersion": 1, "queue": [], "queueVersion": 1,
             "needsYou": {
-                "items": [], "queuesSuggestions": true,
+                "items": [], "queuesSuggestions": true, "queuesPaused": true,
                 "statuses": [suggestion("S1", "One"), suggestion("S2", "Two")],
             },
         }),
@@ -2717,6 +2767,38 @@ fn queue_prompts(host: &TestHost) -> Vec<Value> {
 
 /// Every button of a queued suggestion works before gxserver has said a word, and each suggestion is
 /// a row of its own (the user, 2026-12-29).
+/// The user's names for a suggestion's two (2026-12-31): Add to Chat brings what goes into the chat
+/// box, Reply writes in place.
+#[test]
+fn a_suggestion_has_add_to_chat_and_reply() {
+    let mut host = TestHost::new("far");
+    let mut one = suggestion("S1", "One");
+    one["title"] = json!("Bug: The [shop] sign is wrong");
+    one["suggestionType"] = json!("bug");
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1, "queue": [], "queueVersion": 1,
+            "needsYou": {
+                "items": [], "queuesSuggestions": true, "queueComments": true,
+                "statuses": [one],
+            },
+        }),
+    );
+    let dock = host.work_dock();
+    let own = &dock["statuses"]["rows"][0]["suggestion"];
+    assert_eq!(own["reply"]["label"], "Add to Chat");
+    assert_eq!(own["reply"]["toChat"], true);
+    let pill = own["reply"]["pill"].as_str().unwrap();
+    assert_eq!(pill, "[The shop sign is wrong](regarding:S1) ");
+    let spans = ghostex_gx_chat_core::questions::answer_pills::pill_spans(pill);
+    assert_eq!(spans[0].pill.tags, ["S1"]);
+    assert!(!spans[0].pill.settles);
+    assert_eq!(own["comment"]["label"], "Reply");
+    assert_eq!(own["comment"]["toChat"], Value::Null);
+}
+
 #[test]
 fn a_queued_suggestion_has_working_buttons_before_gxserver_answers() {
     let mut host = host_with_suggestions();
@@ -2791,6 +2873,46 @@ fn a_queued_suggestion_needs_no_frame() {
         json!({ "queueVersion": 3, "queue": [], "prompt": queued_row("Q1", "S1", "One") }),
     );
     assert!(queue_rows(&host).is_empty());
+}
+
+/// Queue & Pause says so to gxserver, and its row is never drawn as one that goes out by itself.
+#[test]
+fn a_suggestion_can_be_queued_paused() {
+    let mut host = host_with_suggestions();
+    let dock = host.work_dock();
+    let pause = dock["statuses"]["rows"][0]["suggestion"]["pause"].clone();
+    assert_eq!(pause["label"], "Queue & Pause");
+    let id = pause["command"]["id"].as_str().unwrap().to_string();
+    let other = if id == "S1" { "S2" } else { "S1" };
+    host.action(pause["command"].clone());
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": other, "answer": "do" }));
+    assert_eq!(host.pending_rpcs[0].2["paused"], true);
+    let shown: Vec<_> = (queue_prompts(&host).iter())
+        .map(|row| (row["id"].clone(), row["paused"] == true))
+        .collect();
+    let row = |id: &str| json!(format!("queueing:{}", id.to_ascii_lowercase()));
+    assert_eq!(shown, [(row(other), false), (row(&id), true)]);
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_err(request, Some("unreachable"), "No answer");
+    let waits = queue_prompts(&host).pop().unwrap();
+    assert_eq!((&waits["id"], &waits["paused"]), (&row(&id), &json!(true)));
+}
+
+/// Handle it goes to gxserver without a word about a pause.
+#[test]
+fn handle_it_after_a_paused_one_is_not_paused() {
+    let mut host = host_with_suggestions();
+    host.action(json!({
+        "type": "inboxStatuses", "op": "answer", "id": "S1", "answer": "do", "paused": true,
+    }));
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": "S2", "answer": "do" }));
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(request, json!({ "item": "S1", "seen": true }));
+    let handled = &host.pending_rpcs.last().unwrap().2;
+    assert_eq!(
+        (&handled["item"], &handled["paused"]),
+        (&json!("S2"), &Value::Null)
+    );
 }
 
 /// A refused Queue it takes its row and the presses on it away again.

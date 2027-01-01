@@ -22,6 +22,13 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::window::titlebar_panels::*;
 use crate::prelude::*;
 
+/// Deferred draw priority for in-window titlebar popups (above toasts at 24, below main hub card at 30).
+pub(crate) const IN_WINDOW_POPUP_PRIORITY: usize = 25;
+
+/// Deferred draw priority for dropdown menus opened inside an in-window titlebar popup (e.g.
+/// the usage popover's Computers dropdown), so they paint above the popup's own deferred layer.
+pub(crate) const IN_WINDOW_POPUP_MENU_PRIORITY: usize = IN_WINDOW_POPUP_PRIORITY + 1;
+
 /// A dropdown drawn inside the main window (`GhostexGpuiApp::titlebar_popup_in_window`).
 pub(crate) struct InWindowTitlebarPopup {
     view: Entity<GpuiTitlebarPopupWindow>,
@@ -476,7 +483,11 @@ impl GhostexGpuiApp {
                 .into_any_element(),
             None => piece.into_any_element(),
         };
-        Some(deferred(piece).with_priority(25).into_any_element())
+        Some(
+            deferred(piece)
+                .with_priority(IN_WINDOW_POPUP_PRIORITY)
+                .into_any_element(),
+        )
     }
 }
 

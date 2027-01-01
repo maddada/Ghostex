@@ -726,6 +726,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if let Some(what) = super::super::needs_you::review_flag(args)? {
                         params.insert("review".into(), json!(what));
                     }
+                    if switch(parsed, "lookOnly", &mut words) {
+                        params.insert("lookOnly".into(), json!(true));
+                    }
                     // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
                     // `--link` and says what it is, so the Finished card's button names it
                     // (server/src/coordinators/link_purpose.rs).
@@ -961,14 +964,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// An RFC 3339 time as this computer's local "2026-11-10 01:52".
+/// An RFC 3339 time as this computer's local "2026-11-10 1:52 AM".
 fn local_time(at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|at| crate::clock_text::moment(&at.with_timezone(&chrono::Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| at.to_string())
 }
 

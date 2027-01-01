@@ -13,6 +13,7 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 
 pub(crate) const SECRET_PROVIDER_ENDPOINTS: &[&str] = &[
     "/api/readSecretProviders",
+    "/api/readSecretShape",
     "/api/saveSecretProvider",
     "/api/removeSecretProvider",
     "/api/checkSecretReference",
@@ -35,6 +36,7 @@ fn run(
     let paths = &state.paths;
     match path {
         "/api/readSecretProviders" => Ok(store::read_for_settings(paths)),
+        "/api/readSecretShape" => Ok(store::shape(paths)),
         "/api/saveSecretProvider" => {
             let id = text(params, "id");
             let kind = match text(params, "kind") {

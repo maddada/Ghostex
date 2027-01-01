@@ -12,6 +12,7 @@ use super::active_projects::{
 };
 use super::collections::{project_sidebar_collections, CollectionItem, CollectionsState};
 use super::daemon_wait::{DaemonWait, TRY_NOW_LABEL};
+use super::gbots::bot_stands_at_home;
 use super::groups::{group_summary, GroupBuild, GroupKind, GroupPlan};
 use super::home_space::{HOME_SPACE_ICON, HOME_SPACE_ID, HOME_SPACE_LABEL};
 use super::inputs::{
@@ -27,7 +28,8 @@ use super::spaces::{
 };
 use super::view::{
     CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, MachineTabView, OrderItem,
-    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
+    OrderKind, SessionRow, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon,
+    SpaceView,
 };
 use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey};
 
@@ -40,6 +42,8 @@ pub(crate) struct AssembleInput<'a> {
     /// each with the group that lists its sessions.
     pub(crate) listed_in: &'a BTreeMap<String, String>,
     pub(crate) active_facts: &'a ActiveFacts,
+    /// The Ghostex AI chats its one row stands for, by its group (`chief.rs` `one_ghostex_ai_row`).
+    pub(crate) ghostex_ai_not_drawn: &'a [(String, std::sync::Arc<SessionRow>)],
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -90,13 +94,14 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     // Main Hub's row (`chief.rs`).
     let mut home_groups: BTreeSet<&str> = BTreeSet::new();
     // Autopilot's supervisor system projects: never drawn as standalone project groups; their
-    // sessions are lifted into Main Hub's Autopilot section while Main Hub is on.
-    let mut autopilot_groups: BTreeSet<&str> = BTreeSet::new();
-    // GBots' groups, drawn only in Main Hub's GBots section (gbots.rs), in bot-name order.
+    // sessions are lifted into Main Hub's Autopilot section while Main Hub is on. Nor, while GBots
+    // are off here, the GBots another computer sends all the same.
+    let mut unlisted_groups: BTreeSet<&str> = BTreeSet::new();
+    // GBots' groups, in list order (gbots.rs).
     let mut gbot_groups: Vec<&str> = Vec::new();
     let mut gbot_looks: BTreeMap<&str, &ghostex_gx_protocol::presentation::PresentationGbotsBot> =
         BTreeMap::new();
-    // What Home has (`home_space.rs`): those, and the chats without a project under them.
+    // What leads Home (`home_space.rs`): those, and the chats without a project under them.
     let mut at_home: Vec<&str> = Vec::new();
     for plan in input.plans {
         if let Some(project) = &plan.project {
@@ -109,13 +114,16 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 at_home.push(plan.group_id.as_str());
             }
             if project.is_autopilot && plan.kind == GroupKind::Project {
-                autopilot_groups.insert(plan.group_id.as_str());
+                unlisted_groups.insert(plan.group_id.as_str());
             }
             if let Some(gbot) = project
                 .gbot
                 .as_ref()
                 .filter(|_| plan.kind == GroupKind::Project)
             {
+                if !input.settings.gbots_enabled {
+                    unlisted_groups.insert(plan.group_id.as_str());
+                }
                 gbot_groups.push(plan.group_id.as_str());
                 gbot_looks.insert(plan.group_id.as_str(), gbot);
             }
@@ -161,6 +169,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             || owner_project_group_id(group_id)
                 .is_some_and(|owner| at_home.contains(&owner.as_str()))
     };
+    let gbot_at_home = |project_id: &str, collection_id: Option<&str>| {
+        let spaces = input.spaces.as_ref();
+        spaces.is_none_or(|spaces| bot_stands_at_home(spaces, project_id, collection_id))
+    };
     let space_project_of_project = |group_id: &str| -> Option<SpaceProject> {
         let (project_id, parent_project_id) =
             projects_by_group.get(group_id).copied().or_else(|| {
@@ -169,11 +181,15 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     .get(project.to_sidebar_group_id().as_str())
                     .copied()
             })?;
+        let collection_id = collection_id_by_project.get(project_id).cloned();
+        let owner = owner_project_group_id(group_id);
+        let is_gbot = gbot_groups.contains(&owner.as_deref().unwrap_or(group_id));
         Some(SpaceProject {
             project_id: project_id.to_string(),
             parent_project_id: parent_project_id.map(str::to_string),
-            collection_id: collection_id_by_project.get(project_id).cloned(),
-            at_home: in_home(group_id),
+            at_home: in_home(group_id)
+                || is_gbot && gbot_at_home(project_id, collection_id.as_deref()),
+            collection_id,
             moved_to: None,
         })
     };
@@ -209,10 +225,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let autopilot_mode = input.autopilot.mode;
     let is_bot_group = |group_id: &str| bot_groups.contains(group_id);
     let is_gbot_group = |group_id: &str| gbot_groups.contains(&group_id);
-    let is_autopilot_group = |group_id: &str| {
-        autopilot_groups.contains(group_id)
+    let is_unlisted_group = |group_id: &str| {
+        unlisted_groups.contains(group_id)
             || owner_project_group_id(group_id)
-                .is_some_and(|owner| autopilot_groups.contains(owner.as_str()))
+                .is_some_and(|owner| unlisted_groups.contains(owner.as_str()))
     };
 
     // A section has a Space row only when its machine has Spaces on and its daemon published a
@@ -244,7 +260,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     if active_projects_on {
         let mut groups: Vec<ActiveGroup<'_>> = Vec::new();
         for plan in input.plans {
-            if is_autopilot_group(&plan.group_id) {
+            if is_unlisted_group(&plan.group_id) {
                 continue;
             }
             let Some(build) = input.builds.get(&plan.group_id) else {
@@ -259,9 +275,13 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 Stay::Passing => _ = passing.insert(owner.clone()),
                 Stay::No => {}
             }
+            let rows = build.store_rows.iter().map(|it| it.row.as_ref());
+            let not_drawn = input.ghostex_ai_not_drawn.iter();
+            let not_drawn = not_drawn.filter(|(group, _)| *group == plan.group_id);
             groups.push(ActiveGroup {
                 owner,
-                rows: build.store_rows.iter().map(|it| it.row.as_ref()).collect(),
+                rows: rows.chain(not_drawn.map(|(_, row)| row.as_ref())).collect(),
+                gbot: gbot_looks.get(plan.group_id.as_str()).copied(),
             });
         }
         // A worktree or another computer's copy is listed in its project's group.
@@ -287,9 +307,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         let owner = owner.as_deref().unwrap_or(group_id);
         active_owners.contains(owner) || passing.contains(owner)
     };
-    // Bots and Autopilot system projects belong to no Space: a Space only ever shows and counts projects.
+    // Hermes' bots and Autopilot system projects belong to no Space.
     let shows_group = |selection: &SpaceSelection, group_id: &str| -> bool {
-        if is_bot_group(group_id) || is_gbot_group(group_id) || is_autopilot_group(group_id) {
+        if is_bot_group(group_id) || is_unlisted_group(group_id) {
             return false;
         }
         if selection.is_active_projects() {
@@ -312,9 +332,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     });
     let active_space_id = match (&selection, active_group_id) {
         (Some(selection), Some(group_id))
-            if !is_bot_group(group_id)
-                && !is_gbot_group(group_id)
-                && !is_autopilot_group(group_id) =>
+            if !is_bot_group(group_id) && !is_unlisted_group(group_id) =>
         {
             let project = space_project_of_group(group_id);
             Some(space_for_group(&spaces_state, selection, project.as_ref()))
@@ -481,7 +499,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     };
     let mut left_out: Vec<GroupView> = Vec::new();
     for plan in input.plans {
-        if is_autopilot_group(&plan.group_id) {
+        if is_unlisted_group(&plan.group_id) {
             continue;
         }
         let Some(build) = input.builds.get(&plan.group_id) else {
@@ -501,10 +519,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             }
             continue;
         }
-        // A GBot is drawn only in the GBots space, where no Space or hiding of projects without
-        // sessions applies to it (gbots.rs).
-        if is_gbot_group(&plan.group_id) {
-            if gbots_mode && !build.tag_filtered_out {
+        // In All GBots no Space or hiding of projects without sessions applies (gbots.rs).
+        if gbots_mode && is_gbot_group(&plan.group_id) {
+            if !build.tag_filtered_out {
                 groups.push(GroupView {
                     core: build.core.clone(),
                     collection_color: None,
@@ -558,10 +575,17 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         if is_empty_no_project(plan, &input) {
             continue;
         }
+        // Not `Stay`'s business, nor the Show all projects row's: in Flow an open worker is in its
+        // folder's project, but the list draws it under the chat that started it.
+        if !input.ui.show_hidden && is_empty_worker_folder(plan, &input) {
+            left_out.push(view());
+            continue;
+        }
         // The home group is Main Hub's row: it stays with no loose sessions.
         if hiding_on
             && plan.project.is_some()
             && !home_groups.contains(plan.group_id.as_str())
+            && !is_gbot_group(&plan.group_id)
             && !projects_with_sessions.contains(&plan.group_id)
         {
             let here = build.core.is_active;
@@ -652,7 +676,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     }
     let mut rendered_ids: Vec<String> = rendered_ids
         .into_iter()
-        .filter(|group_id| !in_home(group_id) && !is_gbot_group(group_id))
+        .filter(|group_id| !in_home(group_id) && !(gbots_mode && is_gbot_group(group_id)))
         .collect();
     let own_lines: Vec<(OrderItem, &OwnLine)> = rendered_ids
         .iter()
@@ -803,7 +827,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let mut machine_summary = MachineSummary::default();
     for build in group_ids
         .iter()
-        .filter(|group_id| !is_autopilot_group(group_id))
+        .filter(|group_id| !is_unlisted_group(group_id))
         .filter(|group_id| counts_here(group_id))
         .filter_map(|group_id| input.builds.get(group_id))
     {
@@ -879,7 +903,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         autopilot_available: input.autopilot.available,
         autopilot_mode,
         autopilot_counts: input.autopilot.counts,
-        gbots_available: input.settings.gbots_enabled,
         gbots_mode,
         // Bot automations is Hermes' cron feed.
         automations_row: bots_mode && input.settings.bot_automations_enabled,
@@ -901,6 +924,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         project_copies: Default::default(),
         merged_project_rows: Vec::new(),
         active_facts: Default::default(),
+        rows_wait_until_ms: None,
         show_all_projects_row: (empty_projects > 0).then_some(ShowAllProjectsRow {
             empty_projects,
             showing: input.ui.show_all_projects,
@@ -933,10 +957,21 @@ fn is_empty_no_project(plan: &GroupPlan, input: &AssembleInput<'_>) -> bool {
             .as_ref()
             .is_some_and(|project| project.is_no_project)
     };
-    if plan.kind != GroupKind::Project || !is_no_project(plan) {
-        return false;
-    }
-    !input.plans.iter().any(|other| {
+    plan.kind == GroupKind::Project && is_no_project(plan) && !holds_sessions(plan, input)
+}
+
+/// Whether `plan` is a folder only an agent's worker made a project, with no chat listed in it.
+///
+/// CDXC:Projects 2026-12-30 DECISION:
+/// User, asked whether a chat an agent starts in another folder should be listed under the chat that started it: "Yes, under the chat that started it" (Q3762: "No more projects you never added. Such a chat keeps its own folder for Files and Changes."). The worker already moves under the chat that started it (thread_fold.rs), so its folder's project, which gxserver marks when it makes it (server/src/agents/worker_folders.rs), is left out of every list while no chat is listed in it, and the Show all projects row doesn't count it. A project the user added, pinned or started a chat in is theirs and stays; so does what Ghostex AI starts and a `--standalone` chat's. A folded worktree or another copy of the repository that is the user's keeps the entry. Show hidden draws it.
+/// SEE-ALSO: apps/mobile/app/src/contract/grouping.ts `leaveOutWorkerFolders` (the phone's twin).
+fn is_empty_worker_folder(plan: &GroupPlan, input: &AssembleInput<'_>) -> bool {
+    plan.kind == GroupKind::Project && plan.is_worker_folder() && !holds_sessions(plan, input)
+}
+
+/// Whether a project's group or one of its session groups lists a session.
+fn holds_sessions(plan: &GroupPlan, input: &AssembleInput<'_>) -> bool {
+    input.plans.iter().any(|other| {
         (other.group_id == plan.group_id
             || owner_project_group_id(&other.group_id).as_deref() == Some(plan.group_id.as_str()))
             && input
@@ -1116,12 +1151,12 @@ pub fn toggle_all_project_ids<'a>(group_ids: impl IntoIterator<Item = &'a String
 }
 
 /// The drawn projects Collapse All and Expand Previous act on: `toggle_all_project_ids` without
-/// those that cannot be unfolded, which would read as expanded for ever.
+/// those that cannot fold, which would read as expanded for ever ([`GroupView::can_fold`]).
 pub fn foldable_project_ids<'a>(groups: impl IntoIterator<Item = &'a GroupView>) -> Vec<String> {
     toggle_all_project_ids(
         groups
             .into_iter()
-            .filter(|group| !group.nothing_to_unfold)
+            .filter(|group| group.can_fold())
             .map(|group| &group.core.group_id),
     )
 }
@@ -1145,6 +1180,9 @@ fn mark_projects_holding_active_session_group(groups: &mut [GroupView]) {
 ///
 /// CDXC:Projects 2026-12-29 DECISION:
 /// User: "when i click on project that has just 1 coordinataor we go and just show that coordiantor without expanding the project", "there's no indicator that this is what happened vs why sometimes we expand", "i think we just need to show crown and u hover says "Showing main coordinator"", "and we dont allow expanding it so chevron is dimmed basically". A click on a project opens its coordinator while that is the project's only chat (Q3451, 2026-12-28), the row shows the coordinator's crown, and it cannot be unfolded. This supersedes that day's "its arrow still folds the project". With other chats a click folds, as before. A coordinator with everything under it is one chat (own_rows.rs); a parked, snoozed or sleeping chat, a terminal, a browser tab and a chat in one of the project's session groups each count as another. Main Hub, No project, bots and GBots have no coordinator of their own and always fold.
+///
+/// CDXC:Projects 2026-12-31 DECISION:
+/// User: "remove the crown from here not needed anymore" (when a project has just 1 coordinator). The project's row no longer shows the coordinator's crown, nor its "Showing main coordinator" hover text; the click and the dimmed chevron stay. This supersedes the crown of 2026-12-29.
 ///
 /// CDXC:Projects 2026-12-29 WHY:
 /// What only the unfolded project shows must stay reachable, so the chevron still works while the coordinator has threads under it (its chat lists only those that work or need the user), while the project has a session group, and while a tag filter or a hidden computer leaves some of its chats out.

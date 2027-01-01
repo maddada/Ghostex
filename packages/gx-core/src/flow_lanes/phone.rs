@@ -41,6 +41,13 @@ impl FlowList {
         let mut lanes = Vec::new();
         for space in &self.spaces {
             for lane in &space.lanes {
+                // The phone lists a GBot by its project, and has no lane for it.
+                if lane.is_gbots() && !lane.own {
+                    for chat in lane.coordinator.iter().chain(&lane.chats) {
+                        put(chat, FLOW_UNGROUPED, &mut chats);
+                    }
+                    continue;
+                }
                 for chat in lane.coordinator.iter().chain(&lane.chats) {
                     put(chat, &lane.id, &mut chats);
                 }

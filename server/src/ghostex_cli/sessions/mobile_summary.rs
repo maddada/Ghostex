@@ -280,6 +280,10 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("sidebarActiveProjects".to_string(), json!(false));
     }
+    // CDXC:Autopilot 2026-12-31 DECISION: User, of Autopilot in the phone's Spaces: "Autopilot is hidden on my PC, so I need to hide it". On the computer it is an icon of the rail (gx-core sidebar_rail_off.rs), tucked away behind the arrow unless the user keeps it in view; the phone lists it only while it is in view there, else under its Show hidden. An older computer sends nothing, which reads as tucked away, the default there too.
+    if ghostex_gx_core::sidebar_rail_off::rail_item_in_view(settings, "autopilot") {
+        map.insert("sidebarAutopilotInView".to_string(), json!(true));
+    }
     // CDXC:GxAir 2026-12-26 SEE-ALSO: apps/desktop/src/app/gx_air/list.rs and switch.rs; the phone's Gx Air list follows the computer's big picture and Archive quiet projects (apps/mobile/app/src/contract/airList.ts). Sent only when picked; older phones ignore them.
     for key in ["gxAirShowBig", "gxAirArchiveAfter"] {
         insert_present(&mut map, key, settings.get(key));
@@ -389,8 +393,16 @@ pub(crate) fn mobile_session_list_with_preview(
                         {
                             project_map.insert("isNoProject".to_string(), json!(true));
                         }
+                        // A folder only an agent's worker made a project (server/src/agents/worker_folders.rs): additive too.
+                        if crate::agents::worker_folders::is_worker_folder(project) {
+                            project_map.insert("addedByAgent".to_string(), json!(true));
+                        }
                         // A GBot's project: its look while GBots are on, and always the mark that keeps it out of the projects list (server/src/gbots/presentation.rs).
                         insert_present(&mut project_map, "gbotsBot", project.get("gbotsBot"));
+                        // The newest bot nobody has placed leads Home (gx-core `among_projects`).
+                        if project.get("gbotsBot").is_some() {
+                            insert_present(&mut project_map, "createdAt", project.get("createdAt"));
+                        }
                         insert_present(
                             &mut project_map,
                             "gbotsProject",
@@ -1137,6 +1149,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "coordinatorSessionId",
         &[s("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[s("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",
@@ -1214,6 +1228,7 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "backgroundWorkDetectedAt",
         &[s("backgroundWorkDetectedAt")],
     );
+    insert_js(&mut map, "unseenNewsAt", &[s("unseenNewsAt")]);
     insert_js(&mut map, "awaitingApproval", &[s("awaitingApproval")]);
     insert_js(&mut map, "awaitingAnswer", &[s("awaitingAnswer")]);
     // The red not-moving dot (server/src/coordinators/stall.rs), which the phone's Unified list

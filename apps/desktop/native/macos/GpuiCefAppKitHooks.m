@@ -1163,6 +1163,23 @@ void GhostexGpuiCEFSetNativeViewVisible(void *nativeView, bool visible) {
   view.hidden = visible ? NO : YES;
 }
 
+/// Moved while hidden, both ways, so the page is never seen in its place.
+void GhostexGpuiCEFSetNativeViewAwakeOutOfSight(void *nativeView, bool awake, double distance) {
+  NSView *view = (__bridge NSView *)nativeView;
+  if (!view) {
+    return;
+  }
+  if (!awake) {
+    view.hidden = YES;
+  }
+  NSPoint origin = view.frame.origin;
+  origin.x += awake ? -distance : distance;
+  [view setFrameOrigin:origin];
+  if (awake) {
+    view.hidden = NO;
+  }
+}
+
 void GhostexGpuiCEFOrderNativeViewFront(void *nativeView) {
   NSView *view = (__bridge NSView *)nativeView;
   NSView *parent = view.superview;

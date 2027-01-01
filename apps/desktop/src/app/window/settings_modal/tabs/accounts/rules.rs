@@ -4,8 +4,8 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    Off, OpenRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
-    settings_open_row, settings_section, settings_select, switch_control,
+    Off, OpenRow, Options, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
+    settings_open_row, settings_section, settings_select, skeleton, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
@@ -33,6 +33,12 @@ const TABLE_CONTROL_WIDTH: f32 = 194.0;
 /// The same with room beside them: the longest choice also fits in German and French.
 const TABLE_CONTROL_WIDE: f32 = 240.0;
 
+/// The same with three agents side by side.
+const TABLE_CONTROL_THREE: f32 = 156.0;
+
+/// What a Grok Build chat does at its limit, of what the computer offers (server/src/accounts/grok_limit.rs).
+const GROK_LIMIT_CHOICES: [(&str, &str); 2] = [("ask", "Ask me"), ("wait", "Wait for reset")];
+
 /// The [`LIMIT_CHOICES`] value a saved policy stands for.
 fn limit_choice(policy: &Value) -> &'static str {
     if policy["enabled"].as_bool() != Some(true) {
@@ -58,6 +64,13 @@ impl AccountsTab {
         let policy = data.defaults(provider);
         let mut rows: Vec<AnyElement> =
             vec![self.render_new_session_row(p, provider, data, busy, hide, window, cx)];
+        if provider == "grok" {
+            // No Try first, retries or saved resets: they are Claude's and Codex's.
+            rows.extend(self.render_grok_limit_row(p, data, busy, window, cx));
+            return settings_section(p, "", None, None, rows)
+                .map(IntoElement::into_any_element)
+                .unwrap_or_else(|| div().into_any_element());
+        }
         let mut limit_rows = self.render_limit_rows(p, provider, &policy, busy, window, cx);
         let switching = policy["enabled"].as_bool() == Some(true)
             && policy["atLimit"].as_str() == Some("switch");
@@ -107,14 +120,8 @@ impl AccountsTab {
             p,
             SharedString::from(format!("accounts-{provider}-default-account-row")),
             RowSpec::new("New chats start on")
-                .description(format!(
-                    "Quick launch starts new {label} chats with this account. The automatic rules only consider accounts set to Automatically: Auto weighs remaining limit against time to reset and picks the account that can absorb the most usage before any of its limits resets, Most limit remaining picks the account with the most limit left, Soonest reset the one whose limit resets first, Most used first keeps draining the account already in use, and Same as last session reuses the account of the last chat.{}",
-                    if has_hubs {
-                        " On the hub starts them on that CLIProxyAPI hub, which picks among its own accounts."
-                    } else {
-                        ""
-                    }
-                )),
+                .description(format!("{}{}", ghostex_i18n::tr_args("Quick launch starts new {label} chats with this account. The automatic rules only consider accounts set to Automatically: Auto weighs remaining limit against time to reset and picks the account that can absorb the most usage before any of its limits resets, Most limit remaining picks the account with the most limit left, Soonest reset the one whose limit resets first, Most used first keeps draining the account already in use, and Same as last session reuses the account of the last chat.", &[("label", &label)]), if has_hubs { format!(" {}", ghostex_i18n::tr("On the hub starts them on that CLIProxyAPI hub, which picks among its own accounts.")) } else { String::new() }))
+                .coming(self.never_read(cx)),
             None,
             control,
             cx,
@@ -147,7 +154,7 @@ impl AccountsTab {
         let mut options: Vec<SettingOption> = new_session_rules()
             .iter()
             .map(|(rule, label)| SettingOption {
-                label: label.clone(),
+                label: ghostex_i18n::tr(label).to_string(),
                 value: rule.clone(),
             })
             .collect();
@@ -157,9 +164,9 @@ impl AccountsTab {
                 .filter(|account| !account.user_disabled() || account.id() == value)
                 .map(|account| SettingOption {
                     label: if account.user_disabled() {
-                        format!(
-                            "{} · Paused (using Auto)",
-                            account_text(&account.shown_name(), hide)
+                        ghostex_i18n::tr_args(
+                            "{account} · Paused (using Auto)",
+                            &[("account", &account_text(&account.shown_name(), hide))],
                         )
                     } else {
                         account_text(&account.shown_name(), hide)
@@ -172,9 +179,12 @@ impl AccountsTab {
         if value.starts_with("cliproxy:") && data.hubs().is_none() {
             let label = data.raw["newSessionHubLabels"][provider]
                 .as_str()
-                .unwrap_or("removed hub");
+                .unwrap_or(ghostex_i18n::tr("removed hub"));
             options.push(SettingOption {
-                label: format!("On the hub · {label} (CLIProxyAPI is off: Auto is used)"),
+                label: ghostex_i18n::tr_args(
+                    "On the hub · {hub} (CLIProxyAPI is off: Auto is used)",
+                    &[("hub", &label)],
+                ),
                 value: value.clone(),
             });
         }
@@ -185,7 +195,7 @@ impl AccountsTab {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|hub| SettingOption {
-                    label: format!("On the hub · {}", hub.label()),
+                    label: ghostex_i18n::tr_args("On the hub · {hub}", &[("hub", &hub.label())]),
                     value: format!("cliproxy:{}", hub.id()),
                 }),
         );
@@ -193,7 +203,7 @@ impl AccountsTab {
             self,
             p,
             SharedString::from(format!("accounts-{provider}-default-account")),
-            &options,
+            Options::said(&options),
             &value,
             Some(width),
             busy,
@@ -235,13 +245,15 @@ impl AccountsTab {
             move |page: &mut Self, patch: Vec<(&'static str, Value)>, cx: &mut Context<Self>| {
                 page.save_policy(provider, patch, cx)
             };
+        let unread = self.never_read(cx);
         let mut rows: Vec<AnyElement> = vec![setting_row(
             p,
             SharedString::from(format!("accounts-{provider}-policy-limit-row")),
             RowSpec::new("When an account hits its limit")
                 .description(
                     "Switch accounts moves the chat to an account set to Automatically, and waits when every account is at its limit. Wait for reset picks up on the same account. Do nothing leaves the chat stopped.",
-                ),
+                )
+                .coming(unread),
             None,
             self.limit_select(p, provider, policy, busy, DETAIL_CONTROL_WIDTH, window, cx),
             cx,
@@ -263,6 +275,7 @@ impl AccountsTab {
                 SharedString::from(format!("accounts-{provider}-policy-priority-row")),
                 RowSpec::new("Try first")
                     .description("Which account set to Automatically Ghostex tries first.")
+                    .coming(unread)
                     .dependent(),
                 None,
                 settings_select(
@@ -290,6 +303,7 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("accounts-{provider}-policy-retry")),
                 RowSpec::new("Retry after temporary errors")
+                    .coming(unread)
                     .dependent()
                     .description(
                         "A lost connection or server error retries once the network is back, after 5s, 15s, 1m, 2m and 5m, then after 5, 10, 20, 40, then every 60 minutes. Other temporary errors use the slower schedule. Login and permission requests need your attention. Stop cancels recovery for the current task.",
@@ -311,6 +325,80 @@ impl AccountsTab {
             ));
         }
         rows
+    }
+
+    /// What a Grok Build chat does at its limit, on the rules page: gone while there is one choice.
+    fn render_grok_limit_row(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        busy: Off,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if data.grok_limit_choices().len() < 2 {
+            return None;
+        }
+        let control = self.grok_limit_select(p, data, busy, DETAIL_CONTROL_WIDTH, window, cx);
+        Some(setting_row(
+            p,
+            SharedString::from("accounts-grok-policy-limit-row"),
+            RowSpec::new("When an account hits its limit").description(
+                "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.",
+            ),
+            None,
+            control,
+            cx,
+        ))
+    }
+
+    /// Its menu; plain words where the computer offers only one thing.
+    fn grok_limit_select(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        busy: Off,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let offered = data.grok_limit_choices();
+        if offered.len() < 2 {
+            return div()
+                .w(px(width))
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(hsla(p.muted))
+                .child(tr_text("Wait for reset"))
+                .into_any_element();
+        }
+        let options: Vec<SettingOption> = GROK_LIMIT_CHOICES
+            .iter()
+            .filter(|(value, _)| offered.iter().any(|one| one == value))
+            .map(|(value, label)| SettingOption {
+                label: label.to_string(),
+                value: value.to_string(),
+            })
+            .collect();
+        settings_select(
+            self,
+            p,
+            SharedString::from("accounts-grok-policy-limit"),
+            &options,
+            data.raw["grokAtLimit"].as_str().unwrap_or("wait"),
+            Some(width),
+            busy,
+            Some("Accounts are being updated.".into()),
+            move |page: &mut Self, next, _window, cx| {
+                page.account_request(
+                    json!({ "operation": "setGrokAtLimit", "choice": next }),
+                    None,
+                    cx,
+                );
+            },
+            window,
+            cx,
+        )
     }
 
     /// The menu of what happens when an account hits its limit.
@@ -377,27 +465,29 @@ impl AccountsTab {
         );
     }
 
-    /// The two rules people change, side by side for each agent with an account, the chat Settings
-    /// was opened from, and the way to every other rule.
+    /// The two rules people change, side by side for each of `agents`, the chat Settings was opened
+    /// from, and the way to every other rule.
     pub(super) fn render_which_account(
         &mut self,
         p: &SettingsPalette,
         data: &AccountsState,
+        agents: &[&'static str],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let agents: Vec<&'static str> = self
-            .sign_in_providers(cx)
-            .iter()
-            .copied()
-            .filter(|provider| !data.registered(provider).is_empty())
-            .collect();
         if agents.is_empty() {
             return None;
         }
+        let unread = self.never_read(cx);
+        let known = |control: AnyElement| match unread {
+            true => skeleton(p, control).into_any_element(),
+            false => control,
+        };
         let busy = self.client.read(cx).off(cx);
         let hide = self.hide_emails(cx);
-        let control_width = if columns_fit(window) {
+        let control_width = if agents.len() > 2 {
+            TABLE_CONTROL_THREE
+        } else if columns_fit(window) {
             TABLE_CONTROL_WIDE
         } else {
             TABLE_CONTROL_WIDTH
@@ -451,7 +541,7 @@ impl AccountsTab {
         let mut starts = Vec::new();
         let mut limits = Vec::new();
         for provider in agents.iter().copied() {
-            starts.push(self.new_chats_select(
+            starts.push(known(self.new_chats_select(
                 p,
                 provider,
                 data,
@@ -460,8 +550,19 @@ impl AccountsTab {
                 control_width,
                 window,
                 cx,
-            ));
-            limits.push(self.limit_select(
+            )));
+            if provider == "grok" {
+                limits.push(known(self.grok_limit_select(
+                    p,
+                    data,
+                    busy,
+                    control_width,
+                    window,
+                    cx,
+                )));
+                continue;
+            }
+            limits.push(known(self.limit_select(
                 p,
                 provider,
                 &data.defaults(provider),
@@ -469,7 +570,7 @@ impl AccountsTab {
                 control_width,
                 window,
                 cx,
-            ));
+            )));
         }
         let mut rows = vec![
             line("", names),

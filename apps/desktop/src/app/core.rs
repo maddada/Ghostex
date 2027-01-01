@@ -138,6 +138,7 @@ pub struct GhostexGpuiApp {
     /// The page on screen that another page opened, while it has stayed on screen since; see
     /// `forget_browser_tab_opener_once_hidden`.
     pub(crate) browser_tab_opener: Option<BrowserTabOpener>,
+    pub(crate) browser_closed_tabs: crate::app::browser_closed_tabs::ClosedBrowserTabs,
     pub(crate) parked_browser_tabs_by_project: HashMap<String, BrowserTabModel>,
     /*
     CDXC:Browser 2026-08-26:
@@ -240,6 +241,8 @@ pub struct GhostexGpuiApp {
     pub(crate) extension_projects: HashMap<String, GpuiExtensionProjectMetadata>,
     pub(crate) extension_session_details: HashMap<String, serde_json::Value>,
     pub(crate) extensions_refresh_in_flight: bool,
+    /// An extension changed while they were being read, so they are read once more.
+    pub(crate) extensions_refresh_again: bool,
     pub(crate) extensions_refreshed_at: Option<std::time::Instant>,
     pub(crate) titlebar_accounts: Vec<serde_json::Value>,
     /// The order the user arranged Usage > Limits' cards in, as this computer's gxserver keeps it
@@ -254,6 +257,10 @@ pub struct GhostexGpuiApp {
     pub(crate) updater_started: bool,
     #[allow(dead_code)] // read by the windows and linux update check paths
     pub(crate) update_checking: bool,
+    /// The downgrade window's report and progress (app/downgrade_lifecycle.rs).
+    pub(crate) downgrade: crate::app::downgrade_lifecycle::DowngradeUnderWay,
+    /// A What's New picture made big (app/whats_new_picture.rs).
+    pub(crate) whats_new_picture: Option<gpui::WindowHandle<gpui_component::Root>>,
     pub(crate) update_available: bool,
     pub(crate) update_downloading: bool,
     pub(crate) update_download_progress: Option<f64>,
@@ -336,6 +343,10 @@ pub struct GhostexGpuiApp {
     /// free text; the sidebar page used to keep its own copy (`sidebar-page-frozen/metadata.ts`
     /// `connections`) and the store's list carried it from that publish until M4d part 2 step 3.
     pub(crate) remote_machine_status_messages: HashMap<String, String>,
+    /// The computers whose update waits for its question, the one asked about now first (remote_conn/app_update_question.rs).
+    pub(crate) remote_update_questions: std::collections::VecDeque<
+        crate::app::remote_conn::app_update_question::RemoteUpdateQuestion,
+    >,
     pub(crate) remote_gxserver_connections: HashMap<String, GpuiRemoteGxserverConnection>,
     pub(crate) remote_browser: crate::app::remote_browser::RemoteBrowserRuntime,
     pub(crate) remote_gxserver_connect_generations: HashMap<String, u64>,
@@ -417,8 +428,18 @@ pub struct GhostexGpuiApp {
         Option<Entity<crate::app::native_achievements::AchievementsPage>>,
     /// The Live pages place while its takeover is on (app/native_live_pages/).
     pub(crate) live_pages_takeover: Option<Entity<crate::app::native_live_pages::LivePagesPage>>,
-    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
-    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
+    /// One-shot startup restore of whatever Live page or Inbox card was open in front when Ghostex
+    /// last closed (app/reopen_open_reading.rs).
+    #[cfg(not(ghostex_web))]
+    pub(crate) pending_open_reading_restore:
+        Option<crate::app::reopen_open_reading::PendingReadingRestore>,
+    /// Deferred Inbox item UI restore (scroll, reply text, ticks, full-page mode) when Classic
+    /// mode's `inbox_takeover` has not been created yet on cold startup.
+    #[cfg(not(ghostex_web))]
+    pub(crate) pending_inbox_run_ui_restore:
+        Option<crate::app::native_inbox::PendingInboxRunUiRestore>,
+    /// The Library while its takeover is on (app/native_library/ `library_takeover_view`).
+    pub(crate) library_takeover: Option<Entity<crate::app::native_library::LibraryPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The cards of `Open a view` in the view panel (render/view_picker.rs).
@@ -995,14 +1016,13 @@ pub struct GhostexGpuiApp {
     /// The toast stack drawn inside the main window above the chat's controls
     /// (window/toast/placement.rs).
     pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The toasts drawn beside a sidebar chat row: those `app_toast_rows` names a row for.
-    pub(crate) row_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The sidebar row (its `sidebarSessionId`) a toast sits beside, by toast id: a chat list
-    /// action's Undo (native_sidebar/undo.rs).
-    pub(crate) app_toast_rows: HashMap<String, String>,
-    /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
-    /// waits while it stays there, so an Undo is never pulled away mid-reach.
-    pub(crate) hovered_app_toast_id: Option<String>,
+    /// The toast stack drawn above the bottom of the sidebar, or beside the rail when the sidebar
+    /// is hidden (native_sidebar/toasts.rs, window/toast/placement.rs).
+    pub(crate) sidebar_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
+    /// Toast ids routed into `sidebar_toast_view` instead of the main chat-area stack.
+    pub(crate) sidebar_toast_ids: HashSet<String>,
+    /// How long the toasts stay, and whether the pointer holds them (window/toast/stay.rs).
+    pub(crate) app_toast_times: crate::app::window::toast::ToastTimes,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,
     pub(crate) app_toast_id_counter: u64,

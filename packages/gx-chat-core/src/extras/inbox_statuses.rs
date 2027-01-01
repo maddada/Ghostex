@@ -509,7 +509,7 @@ fn seen_row(note: &Value, answer: &str, at: i64, now_ms: i64) -> Value {
         "askKind": "todo",
         // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
         "settledWord": match (answer.is_empty(), kind) {
-            (true, "suggestion") => "Dismissed",
+            (true, "suggestion") => "Discarded",
             (true, _) => "Seen",
             _ => "Answered",
         },
@@ -609,7 +609,7 @@ pub fn note_rows(
         };
         if seen_at.is_some() || seen_here {
             let at = seen_at.unwrap_or(now_ms);
-            if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            if now_ms - at > super::inbox_search::kept_ms(state) {
                 continue;
             }
             // A suggestion the user queued or replied to says so in Recent ("Sent", "Replied:
@@ -767,11 +767,11 @@ fn found_by(note: &Value) -> String {
 }
 
 /// A suggestion card's foot: Dismiss at the left (its Seen: the card goes and the same
-/// suggestion is not sent again) and Later (`row_snooze::later`, added once the row is known to be
-/// listed: away until tomorrow), Reply and Queue it at the right. Reply is every ping's Reply: its `reply` opens the
-/// floating reply box (desktop reply_popover.rs, the phone's QuestionReply sheet) on the session's
-/// one Reply draft, and the box sends its words through `send` as `text`. The user's decision is in
-/// server/src/session_needs_you/suggestion_answers.rs.
+/// suggestion is not sent again) and Tomorrow (`row_snooze::later`, added once the row is known to be
+/// listed: away until tomorrow), Add to Chat, Reply and Handle it at the right. Add to Chat is its
+/// `reply`: it puts `pill` in the chat box (the user's decision is at `ADD_TO_CHAT` in gx-protocol
+/// suggestion_types.rs). A client from before it opens the floating reply box, which sends its words
+/// through `send` as `text`.
 ///
 /// CDXC:Coordinators 2026-12-08 DECISION:
 /// User, of the first build's text field in the card: "this way of replying is different than the
@@ -793,6 +793,10 @@ fn suggestion_actions(
             "tag": "",
             "name": title,
             "send": answer("reply"),
+            // Add to Chat: straight into the chat box, with no form (desktop row_reply.rs).
+            "label": suggestion_types::ADD_TO_CHAT,
+            "toChat": true,
+            "pill": crate::questions::answer_pills::pill(title, id, false),
         },
         "doIt": {
             "label": super::suggestion_queue::do_it_label(state),
@@ -800,6 +804,8 @@ fn suggestion_actions(
             // It waits with the others, so the card shows the next one.
             "queues": super::suggestion_queue::queues(state),
         },
+        // The same, but its row waits paused (`suggestion_queue::pause`).
+        "pause": super::suggestion_queue::pause(state, id),
         // Queue it with the user's words, beside it (`suggestion_queue::comment`).
         "comment": super::suggestion_queue::comment(state, note, key, title),
     })
@@ -900,6 +906,9 @@ pub(super) fn answer_suggestion(
     if let Some(undo_ms) = params.get("undoMs").filter(|_| op == "do") {
         call["undoMs"] = undo_ms.clone();
     }
+    if op == "do" && params.get("paused") == Some(&Value::Bool(true)) {
+        call["paused"] = json!(true);
+    }
     let params = call;
     let id_lower = id.to_ascii_lowercase();
     let waits = note_call_runs(state, &id_lower, op == "do", None);
@@ -997,7 +1006,7 @@ pub fn read_rows(
             .transcript_view
             .askers
             .iter()
-            .find(|asker| asker.id.eq_ignore_ascii_case(id) && !asker.message_id.is_empty())
+            .find(|asker| asker.id.eq_ignore_ascii_case(id) && asker.in_chat())
             .map(|asker| {
                 json!({
                     "type": "showInChat",
@@ -1097,7 +1106,7 @@ pub fn read_rows(
             }),
             None => json!({ "type": "openResource", "id": asker.id }),
         };
-        let show = if asker.message_id.is_empty() {
+        let show = if !asker.in_chat() {
             Value::Null
         } else {
             json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
@@ -1181,12 +1190,8 @@ fn settled_note_recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
 pub fn split(
     state: &ChatState,
     context: &ChatContext,
-    rows: Vec<(bool, i64, Value)>,
-) -> (
-    Vec<(bool, i64, Value)>,
-    Vec<(i64, Value)>,
-    Vec<(i64, Value)>,
-) {
+    rows: Vec<(i64, Value)>,
+) -> (Vec<(i64, Value)>, Vec<(i64, Value)>, Vec<(i64, Value)>) {
     let now_ms = context.now_millis();
     let mut asks = Vec::new();
     let mut unread = Vec::new();
@@ -1212,13 +1217,13 @@ pub fn split(
             })
             .or_insert(at);
     };
-    for (sinks, at, row) in rows {
+    for (at, row) in rows {
         let row_page_id = text(&row, "pageId").trim().to_ascii_lowercase();
         if !is_status(&row) {
             if !row_page_id.is_empty() {
                 active_page_ids.insert(row_page_id);
             }
-            asks.push((sinks, at, row));
+            asks.push((at, row));
         } else if row["opened"] == true
             && !super::inbox_review::keeps_opened_page(state, text(&row, "pageId"))
         {
@@ -1298,18 +1303,12 @@ pub fn split(
         row["section"] = json!(kind_of(row));
     }
     opened.extend(notes_seen);
-    // What waits for a yes to merge comes first (row_asks.rs, CDXC:Inbox 2026-12-28).
-    // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
-    // ordered newest first within each group (W151 Q1059). Suggestions stand by their rating.
-    unread.sort_by(|left, right| {
-        let place = |row: &Value| (row["asksMerge"] == true, row["requested"] == true);
-        place(&right.1)
-            .cmp(&place(&left.1))
-            .then_with(|| {
-                let rank = |row: &Value| super::suggestion_rating::rank(row);
-                rank(&left.1).cmp(&rank(&right.1))
-            })
-            .then_with(|| right.0.cmp(&left.0))
+    // Review and Finished are newest first and nothing else (CDXC:Inbox 2027-01-01 in
+    // `work_cards::dock`), so a page that was asked for (W151 Q1059) or that asks to merge no longer
+    // goes before a newer one. Suggestions stand by their rating.
+    unread.sort_by_key(|(at, row)| {
+        let rank = super::suggestion_rating::rank(row);
+        (rank, std::cmp::Reverse(*at))
     });
     (asks, unread, opened)
 }
@@ -1325,7 +1324,7 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
     let count = statuses.len();
     let hidden = count.saturating_sub(SHOWN);
     let all = panel.all && hidden > 0;
-    // What is for review is cleared only by Approve.
+    // What is for review is cleared only by its own button.
     let page_ids: Vec<&str> = statuses
         .iter()
         .filter(|row| !super::inbox_review::is_review(row))
@@ -1436,11 +1435,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                 // two check marks, the others in a ⋯ (CDXC:Inbox 2026-12-26 on `clear_button` in
                 // apps/desktop/src/app/native_inbox/parts.rs).
                 "markAllRead": if is_review {
-                    json!({
-                        "label": "Approve all",
-                        "hint": super::inbox_hints::REVIEW_APPROVE,
-                        "command": super::inbox_review::approve_command(&rows.iter().collect::<Vec<_>>()),
-                    })
+                    super::inbox_review::mark_all_seen(&rows)
                 } else {
                     json!({
                         "label": if *id == FINISHED.0 { "Clear all" } else { ghostex_gx_protocol::suggestion_types::DISMISS_ALL },

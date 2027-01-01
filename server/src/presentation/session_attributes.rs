@@ -181,8 +181,14 @@ pub(crate) fn presentation_activity(session: &Value, generated_at: &str) -> Stri
         .and_then(Value::as_str);
     // CDXC:SessionStatus 2026-09-22 DECISION:
     // User: a background shell or monitor still running after the turn is NOT working. It is published separately as `backgroundWorkDetectedAt` and the sidebar draws it as a grey dot; the hook status (attention, working, idle) is untouched by it. This supersedes the 2026-09-06 rule that a running monitor meant working; subagents (the fleet marker above) still do.
+    // CDXC:SessionStatus 2026-12-29 WHY:
+    // A sleeping or stopped session has no running daemon or agent, so a stale stored `"working"`
+    // claim (e.g. left behind when an update or crash ended the daemon mid-turn before a Stop hook
+    // could run) must never present as working in the sidebar or chat ("Thinking..." + Stop button).
+    // Unread `"attention"` still stays visible on sleeping and stopped sessions.
     match activity {
-        Some("attention" | "working") => activity.unwrap().to_string(),
+        Some("attention") => "attention".to_string(),
+        Some("working") if running => "working".to_string(),
         _ => "idle".to_string(),
     }
 }
@@ -321,6 +327,9 @@ pub(crate) fn attention_state_with_local_lookups(
 /// unlike the published `pendingQuestionCount`), an approval, a stored chat prompt or a waiting
 /// connector card. Push notifications keep the committed feed row's kind instead.
 pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> bool {
+    if crate::autopilot::never_asks(session) {
+        return false;
+    }
     crate::session_chat_async_questions::pending_question_count(session)
         + crate::session_chat_open_questions::open_question_count(session)
         + crate::session_needs_you::open_count(session)
@@ -332,6 +341,9 @@ pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> boo
 }
 
 pub(crate) fn should_include_presentation_session(session: &Value) -> bool {
+    if crate::session_delete::is_deleted_session(session) {
+        return false;
+    }
     is_active(session)
         || session.get("isPinned").and_then(Value::as_bool) == Some(true)
         || session.get("isParked").and_then(Value::as_bool) == Some(true)

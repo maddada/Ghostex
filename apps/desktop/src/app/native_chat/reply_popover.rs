@@ -262,7 +262,7 @@ pub(super) struct QuestionReply {
     send: Option<Value>,
     /// What Add to prompt puts before the words for a `send` Reply: Read message's Mention gives
     /// the message's pill (gx-chat-core extras/being_built_reading.rs).
-    pill: Option<String>,
+    pub(super) pill: Option<String>,
     /// Its words can only be sent, not put in the chat box: they go to a command that waits for
     /// them, maybe in another chat (a secret request's, gx-chat-core extras/secret_requests.rs).
     send_only: bool,
@@ -436,7 +436,7 @@ impl NativeChatView {
         let content = super::child_window::content_bounds(window);
         let view = self.bounds.get();
         // It stays inside the chat column (the chat box's width, which is the transcript's) of the
-        // chat's own window; opened from the floating Work card or the columns, inside that window.
+        // chat's own window; opened from the floating Work card, inside that window.
         //
         // CDXC:Coordinators 2026-11-11 WHY:
         // A Reply near the right edge opened its box past the chat column, out to the window's

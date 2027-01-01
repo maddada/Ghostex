@@ -33,6 +33,7 @@ mod guide_changes;
 mod handoff;
 mod held_done_cards;
 mod held_reports;
+mod huge_prompt;
 mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
@@ -44,8 +45,10 @@ mod last_line;
 mod later_hygiene;
 mod launch_env;
 mod left_over_points;
+mod left_workers;
 mod link_purpose;
 mod live;
+mod long_task;
 mod main_coordinator;
 pub(crate) mod main_import_confirm;
 mod open_points;
@@ -91,18 +94,25 @@ mod stale_report;
 mod stall;
 pub(crate) mod standing_rules;
 mod state;
+pub(crate) mod stays_here;
+mod step_lines;
 mod stop_guard;
 mod stopped_by_restart;
+mod stuck_told;
 mod subagent_output;
 mod suggestion_sections;
 pub mod task_wait;
 mod thread_messages;
+mod thread_models;
 mod thread_reads;
 mod thread_rules;
 mod thread_shelves;
 mod title;
 mod turn_work;
 mod turns;
+mod unread_answer;
+mod unseen_news;
+pub(crate) mod user_first;
 mod user_handoff;
 mod user_lists;
 mod v2_numbers_page;
@@ -115,6 +125,8 @@ mod work_prune;
 mod work_reports;
 mod work_requests;
 mod worker_question_ping;
+mod worker_words;
+mod workers_run;
 
 pub use active_pipeline::*;
 pub use answer_change::*;
@@ -153,6 +165,7 @@ pub use handoff::{
 pub(crate) use handoff::{handle_role_handoff_http, on_a_handoff};
 pub(crate) use held_done_cards::*;
 pub use held_reports::*;
+pub use huge_prompt::*;
 pub use idle_compaction::*;
 pub use idle_progress::*;
 pub use idle_wait::*;
@@ -166,8 +179,10 @@ pub(crate) use last_line::gx_air_on;
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;
+pub(crate) use left_workers::rows_placed_by;
 pub use link_purpose::*;
 pub use live::*;
+pub use long_task::*;
 pub use main_coordinator::*;
 pub(crate) use open_points::*;
 pub(crate) use own_rows::*;
@@ -193,6 +208,7 @@ pub use relay::*;
 pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
+pub(crate) use remote_stall::{forget_unwatched_remote_stuck, note_remote_stuck};
 #[cfg(test)]
 pub(crate) use remote_threads::cached_remote_threads_presentation_by_coordinator;
 pub use remote_threads::*;
@@ -217,6 +233,7 @@ pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use screen_questions::*;
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
+pub(crate) use session_work::session_work_fingerprint_digest;
 pub use session_work::{
     carry_session_work, forget_remote_threads, insert_session_work, read_topic,
     session_work_summary, take_summary_changes, work_items_extension_on, write_topic,
@@ -224,6 +241,7 @@ pub use session_work::{
 };
 pub use settings::*;
 pub use setup::*;
+pub(crate) use setup_lineup::MODELS_MAX;
 pub use setup_options::*;
 pub(crate) use skill_to_thread::*;
 pub use sleep_threads::*;
@@ -232,15 +250,29 @@ pub use stale_report::*;
 pub use stall::*;
 pub use standing_rules::*;
 pub use state::*;
+pub(crate) use step_lines::{
+    forget as forget_line, note_answer as note_answer_line, note_next_model, updates_on,
+    write_due_lines, Sender as NewsSender,
+};
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;
+pub(crate) use stuck_told::*;
 pub(crate) use suggestion_sections::suggestion_bullets;
 pub use thread_messages::*;
+pub use thread_models::THREAD_MODELS_KEY;
+pub(crate) use thread_models::{after_move, thread_models, ListModel};
 pub(crate) use thread_reads::*;
 pub use thread_rules::*;
 pub use thread_shelves::*;
 pub use title::*;
+#[cfg(test)]
+pub(crate) use turn_work::turn_work as turn_work_for_test;
 pub(crate) use turns::read_turn_starts;
+pub(crate) use unread_answer::{
+    follow_unread_answer, keep_answer_unread, note_send, report_turn_keeps_unread,
+    seen_with_turn_end,
+};
+pub(crate) use unseen_news::{seen as news_seen, unseen_news_at};
 pub use user_lists::*;
 pub use v2_numbers_page::*;
 #[cfg(test)]
@@ -261,3 +293,4 @@ pub use work_prune::prune;
 pub(crate) use work_reports::report_on_item;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;
+pub use worker_words::*;

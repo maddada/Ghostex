@@ -117,7 +117,10 @@ pub(super) fn refresh_with_session(
     let thread = crate::coordinators::read_thread(db, project_id, session_id)
         .ok()
         .flatten();
-    let is_active_thread = thread.as_ref().is_some_and(|t| !t.is_resolved());
+    // Autopilot's own chat asks nobody (`autopilot::never_asks`): like a running thread's, its
+    // questions are never the user's, and one recorded before is forgotten here.
+    let is_active_thread =
+        thread.as_ref().is_some_and(|t| !t.is_resolved()) || crate::autopilot::never_asks(session);
     let resolved_cutoff_ms = thread
         .as_ref()
         .filter(|t| t.is_resolved())
@@ -131,14 +134,6 @@ pub(super) fn refresh_with_session(
         .is_some();
     if is_coordinator {
         crate::session_chat_resources::backfill_threads(state, db, project_id, session_id);
-    }
-    if turn_end.is_some() {
-        crate::visual_pages::clear_stale_change_requests_for_session(
-            state,
-            project_id,
-            session_id,
-            Some(chrono::Utc::now().timestamp_millis()),
-        );
     }
     // Every form and page that still waits, before the ones that are only not counted (opened, asked
     // before the thread resolved) are left out of `open`: their For later marks are kept.

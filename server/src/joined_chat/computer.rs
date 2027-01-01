@@ -138,8 +138,31 @@ pub(crate) struct QueuedMessage {
     pub(crate) images: Vec<String>,
     /// The user paused it: it waits there too.
     pub(crate) paused: bool,
+    /// What the user was writing when a tapped answer took its place in the chat box.
+    pub(crate) comes_back: bool,
     /// Nobody knows whether the agent took it (handed_over.rs): it isn't sent by itself.
     pub(crate) unsure: bool,
+}
+
+/// What waits in the queue of `key`, to travel with the chat.
+pub(crate) fn waiting_messages(
+    db: &rusqlite::Connection,
+    key: &Key,
+) -> Result<Vec<QueuedMessage>, DomainStateError> {
+    let queue = crate::session_chat_queue::read_snapshot(db, &key.0, &key.1)?;
+    let queued = queue
+        .queue
+        .iter()
+        .map(|prompt| QueuedMessage {
+            text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
+            images: prompt.image_paths.clone(),
+            // A computer that doesn't know `comesBack` or `unsure` still keeps it paused.
+            paused: prompt.paused || prompt.comes_back || handed_over::is_marked(prompt),
+            comes_back: prompt.comes_back,
+            unsure: handed_over::is_marked(prompt),
+        })
+        .collect();
+    Ok(queued)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -324,6 +347,18 @@ pub(crate) async fn settled(key: &Key, _quiet: &Quiet) {
     }
 }
 
+/// CDXC:SessionChat 2026-12-30 WHY:
+/// A "go back" that fails late pauses what waits in the chat. A move that stopped the agent in the
+/// middle of one took those messages along unpaused, and they went out at the new place.
+pub(crate) fn not_going_back(key: &Key) -> Result<(), DomainStateError> {
+    match crate::session_chat_rewind::rewind_in_flight(&key.0, &key.1) {
+        true => Err(refuse(
+            "This chat is going back to an earlier message. Try again in a moment.",
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Stops the agent of the chat `session`, whose turn is over or may end (`switch::stop_for_move`).
 pub(crate) async fn stand_still(
     state: &Arc<AppState>,
@@ -332,6 +367,7 @@ pub(crate) async fn stand_still(
     quiet: Quiet,
 ) -> Result<Still, DomainStateError> {
     let moving = Moving::begin(key);
+    not_going_back(key)?;
     let was_running = crate::presentation::effective_lifecycle_state(session) == "running";
     if was_running {
         switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1)
@@ -438,6 +474,8 @@ async fn pack(
         if let Some(reason) = switch::kept_apart(&db, &session) {
             return Err(refuse(reason));
         }
+        crate::accounts::apart::leaving::refuse(&db, &session)?;
+        not_going_back(&wanted)?;
         match open_asks::refusal(&worker, &db, &wanted) {
             Some(refusal) => Err(refusal),
             None => Ok(session),
@@ -505,7 +543,7 @@ pub(crate) fn bring_back(
 
 /// Puts a message of the pack into the queue of the chat that is being made here. One that must
 /// not go out by itself is put there in one step, so the agent that starts isn't sent it.
-fn put_in_queue(
+pub(crate) fn put_in_queue(
     state: &AppState,
     key: &Key,
     message: &QueuedMessage,
@@ -519,7 +557,13 @@ fn put_in_queue(
         queue::with_write_tx(&db, |db| {
             let row =
                 queue::append_prompt(paths, db, &key.0, &key.1, text, false, images, None, None)?;
-            queue::set_prompt_paused(db, &key.0, &key.1, &row.id, message.paused)
+            if message.paused || message.comes_back {
+                queue::set_prompt_paused(db, &key.0, &key.1, &row.id, true)?;
+            }
+            if message.comes_back {
+                queue::set_prompt_comes_back(db, &row.id)?;
+            }
+            Ok(())
         })
     };
     let (text, images) =
@@ -599,18 +643,7 @@ pub(crate) fn pack_of(
     )?;
     let mut rows = history::read_all(&PathBuf::from(&joined.history), joined.history_bytes)
         .map_err(internal)?;
-    let queue = crate::session_chat_queue::read_snapshot(db, &key.0, &key.1)?;
-    let mut queued: Vec<QueuedMessage> = queue
-        .queue
-        .iter()
-        .map(|prompt| QueuedMessage {
-            text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
-            images: prompt.image_paths.clone(),
-            // A computer that doesn't know the mark doesn't send it by itself either.
-            paused: prompt.paused || handed_over::is_marked(prompt),
-            unsure: handed_over::is_marked(prompt),
-        })
-        .collect();
+    let mut queued = waiting_messages(db, key)?;
     let mut draft = crate::session_chat_queue::read_session_chat_draft_content(db, &key.0, &key.1)?;
     let files = {
         let mut texts: Vec<&mut String> = Vec::new();
@@ -922,22 +955,8 @@ async fn unpack(
         .await;
     }
     for message in queue {
-        if message.unsure || message.paused {
-            let (worker, key) = (state.clone(), (project_id.clone(), session_id.clone()));
-            let _ = blocking(move || put_in_queue(&worker, &key, &message)).await;
-            continue;
-        }
-        let _ = internal_rpc(
-            state,
-            "/api/queueSessionChatPrompt",
-            json!({
-                "projectId": project_id,
-                "sessionId": session_id,
-                "text": message.text,
-                "imagePaths": message.images,
-            }),
-        )
-        .await;
+        let (worker, key) = (state.clone(), (project_id.clone(), session_id.clone()));
+        let _ = blocking(move || put_in_queue(&worker, &key, &message)).await;
     }
     // Its agent starts at once, so what was queued goes out without anyone opening the chat. One
     // that can't start says so in the chat, which is here either way.

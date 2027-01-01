@@ -70,6 +70,7 @@ fn open_hex() -> Result<(), String> {
         use crate::app::helpers::os_cli::SpawnReaped as _;
         let program = hex_program().ok_or("Hex isn't installed on this computer.")?;
         let mut command = Command::new(program);
+        crate::restore_wayland_display_for_process_command(&mut command);
         command
             .arg("app")
             .stdin(Stdio::null())

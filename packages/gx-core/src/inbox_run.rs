@@ -27,7 +27,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_inbox/run/ (the computer's and Ghostex web's page),
 //! apps/mobile/app/src/inbox/run.ts (the phone's copy of these rules).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -162,6 +162,13 @@ pub struct InboxRunEntry {
     returning: bool,
 }
 
+impl InboxRunEntry {
+    /// Whether this item's Live page was sent and is still leaving the list.
+    pub fn is_leaving(&self) -> bool {
+        self.leaving
+    }
+}
+
 /// What is shown beside the list: the key of its entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxStepId(pub String);
@@ -219,7 +226,7 @@ impl InboxRunPlaces {
 pub enum InboxSectionState {
     Open,
     Skipped,
-    /// Every item has its mark; the words say so ("Done", "Later", "2 for later").
+    /// Every item has its mark; the words say so ("Done", "Skipped", "2 skipped").
     Done(String),
 }
 
@@ -290,8 +297,9 @@ pub struct InboxRun {
     /// so what was passed over above does not come along. A row opened, or a start from the top,
     /// ends it.
     back: bool,
-    /// Every item it ever had, by key: one that left and is back is not new.
-    known: BTreeSet<String>,
+    /// Every item it ever had, by key, in the list's order: one that left and is back is not new and
+    /// stands where it was.
+    known: Vec<String>,
     /// What was done, newest last.
     done: Vec<InboxRunUndo>,
     /// Where the reader was before they opened a done item to look at it; `None` while none is.
@@ -339,7 +347,7 @@ impl InboxRun {
             only: None,
             current: None,
             back: false,
-            known: BTreeSet::new(),
+            known: Vec::new(),
             done: Vec::new(),
             looked_from: None,
         };
@@ -369,7 +377,8 @@ impl InboxRun {
         let going = self.phase != InboxRunPhase::Start;
         let mut listed: BTreeSet<String> = BTreeSet::new();
         let mut last = None;
-        let mut came = Vec::new();
+        let mut came: Vec<InboxRunEntry> = Vec::new();
+        let known: HashSet<String> = self.known.iter().cloned().collect();
         for project in list.shown() {
             let key = project.key();
             let left_out = (self.within.as_ref()).is_some_and(|within| *within != key);
@@ -413,7 +422,7 @@ impl InboxRun {
                         }
                     }
                     None => came.push(InboxRunEntry {
-                        fresh: self.known.insert(id.clone()) && going,
+                        fresh: going && !known.contains(&id),
                         key: id,
                         project: key.clone(),
                         part: InboxPart::of(row),
@@ -427,8 +436,21 @@ impl InboxRun {
                 }
             }
         }
-        let at = if going { 0 } else { self.entries.len() };
-        self.entries.splice(at..at, came);
+        if !came.is_empty() {
+            let new = (came.iter())
+                .filter(|entry| !known.contains(&entry.key))
+                .map(|entry| entry.key.clone());
+            let new: Vec<String> = new.collect();
+            let at = if going { 0 } else { self.known.len() };
+            self.known.splice(at..at, new);
+            self.entries.extend(came);
+            // One that was gone for a moment is back where it was: on top it would be above the
+            // reader, who never saw it.
+            let places: HashMap<&str, usize> = (self.known.iter().enumerate())
+                .map(|(place, key)| (key.as_str(), place))
+                .collect();
+            (self.entries).sort_by_key(|entry| places.get(entry.key.as_str()).copied());
+        }
         self.entries.retain_mut(|entry| {
             // A computer that dropped off for a moment has answered nothing: its items wait here.
             let away = (self.projects.iter()).any(|project| {
@@ -536,7 +558,7 @@ impl InboxRun {
                 list[*project].push(at);
             }
         }
-        stopped.sort_by_key(|at| crate::inbox_list::secrets_first(&self.entries[*at].row));
+        stopped.sort_by_key(|at| crate::inbox_list::ping_order(&self.entries[*at].row));
         for entries in &mut own {
             entries.sort_by_key(|at| self.entries[*at].part.rank());
         }
@@ -581,9 +603,9 @@ impl InboxRun {
         InboxSectionState::Done(if later == 0 {
             "Done".to_string()
         } else if later == section.entries.len() {
-            "Later".to_string()
+            "Skipped".to_string()
         } else {
-            format!("{later} for later")
+            format!("{later} skipped")
         })
     }
 
@@ -650,21 +672,29 @@ impl InboxRun {
         }
     }
 
-    /// The steps still left below the one on screen, all of them without one. Where the reader is
-    /// is no part of it, also when it was only put off.
+    /// The steps still left below the one on screen.
     fn below(&self) -> Vec<InboxStepId> {
-        let steps = self.steps();
+        (self.after().into_iter())
+            .filter(|step| self.comes(step.entry))
+            .map(|step| step.id)
+            .collect()
+    }
+
+    /// Whether the run goes on to `entry` by itself once it is there.
+    fn comes(&self, entry: &InboxRunEntry) -> bool {
+        self.is_left(entry) && (!self.back || entry.fresh)
+    }
+
+    /// Every step below the one on screen, all of them without one. Where the reader is is no part
+    /// of it, also when it was only put off.
+    fn after(&self) -> Vec<InboxRunStep<'_>> {
+        let mut steps = self.steps();
         let on = match &self.looked_from {
             Some(from) => &from.current,
             None => &self.current,
         };
         let here = (steps.iter()).position(|step| on.as_ref() == Some(&step.id));
-        steps
-            .into_iter()
-            .skip(here.map_or(0, |at| at + 1))
-            .filter(|step| self.is_left(step.entry) && (!self.back || step.entry.fresh))
-            .map(|step| step.id)
-            .collect()
+        steps.split_off(here.map_or(0, |at| at + 1))
     }
 
     /// What is beside the list.
@@ -676,6 +706,11 @@ impl InboxRun {
             id,
             entry,
         })
+    }
+
+    /// The one project this run is filtered to, if any.
+    pub fn within(&self) -> Option<&str> {
+        self.within.as_deref()
     }
 
     pub fn current(&self) -> Option<&InboxStepId> {
@@ -836,10 +871,23 @@ impl InboxRun {
     /// Goes on to the next thing that is left below where the reader is, then to what came in
     /// above meanwhile; from the top at the start and from the end.
     pub fn advance(&mut self) {
+        let after = self.after_ids();
+        self.advance_along(after);
+    }
+
+    fn after_ids(&self) -> Vec<InboxStepId> {
+        self.after().into_iter().map(|step| step.id).collect()
+    }
+
+    /// The same with what was below the reader on screen, for a press that moves rows in the list:
+    /// the next one is always the one they saw there.
+    fn advance_along(&mut self, after: Vec<InboxStepId>) {
         let here = (self.step())
             .filter(|step| self.is_left(step.entry))
             .map(|step| step.id);
-        let mut next = here.or_else(|| self.below().into_iter().next());
+        let mut next = here.or_else(|| {
+            (after.into_iter()).find(|id| self.entry(&id.0).is_some_and(|entry| self.comes(entry)))
+        });
         if next.is_none() {
             next = self.came_in().into_iter().next();
             self.back |= next.is_some();
@@ -999,6 +1047,9 @@ impl InboxRun {
             return;
         };
         let before = self.before(&[]);
+        // Its suggestions move up under its own row now, and the reader would move up with the one
+        // on screen.
+        let after = self.after_ids();
         self.off.insert(project.to_string());
         self.done.push(InboxRunUndo {
             what: "Skipped".to_string(),
@@ -1012,7 +1063,7 @@ impl InboxRun {
             .step()
             .is_some_and(|step| step.entry.project == project);
         if here {
-            self.advance();
+            self.advance_along(after);
         }
     }
 
@@ -1375,7 +1426,7 @@ impl InboxRun {
             (tally.approved, "approved"),
             (tally.read, "seen"),
             (tally.snoozed, "snoozed"),
-            (tally.not_needed, "dismissed"),
+            (tally.not_needed, "discarded"),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
@@ -1383,14 +1434,9 @@ impl InboxRun {
         .collect::<Vec<_>>()
         .join(", ");
         let stay = |count: usize| if count == 1 { "stays" } else { "stay" };
-        let why = match (tally.later > 0, tally.skipped > 0) {
-            (true, true) => "skipped or kept for later",
-            (false, true) => "skipped",
-            _ => "kept for later",
-        };
         let kept = match (rest, stays) {
             (0, 0) => String::new(),
-            (0, stays) => format!("{stays} {} in your Inbox, {why}", stay(stays)),
+            (0, stays) => format!("{stays} {} in your Inbox, skipped", stay(stays)),
             (1, _) if above => "1 more waits above".to_string(),
             (rest, _) if above => format!("{rest} more wait above"),
             (1, _) => "1 more waits in your Inbox".to_string(),

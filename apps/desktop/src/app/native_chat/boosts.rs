@@ -361,7 +361,7 @@ impl NativeChatView {
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
                 .px(px(8.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.1))
                 .text_size(px(13.0 * s))
@@ -1584,7 +1584,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                 ),
             )
             .into_any_element(),
-        "balance" | "cloud" => div()
+        "balance" | "cloud" | "claude-cloud" => div()
             .size_full()
             .flex()
             .gap(px(6.0 * s))
@@ -1594,6 +1594,10 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     "balance" => [
                         ("Mac Studio", 0.78_f32, false, "Busy"),
                         ("Linux box", 0.24_f32, true, "Next thread"),
+                    ],
+                    "claude-cloud" => [
+                        ("This computer", 0.24_f32, false, "Checks, report"),
+                        ("Claude's cloud", 0.78_f32, true, "Writes the code"),
                     ],
                     _ => [
                         ("This computer", 0.12_f32, false, "Your agent"),

@@ -17,7 +17,7 @@ use super::InboxHost;
 use crate::GhostexGpuiApp;
 use crate::app::native_inbox::InboxPage;
 use crate::app::window::toast::{
-    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast, UndoClock,
 };
 
 const TOAST_ID: &str = "inbox-answer-undo";
@@ -68,6 +68,7 @@ impl GhostexGpuiApp {
                 chat: WeakEntity::new_invalid(),
                 command: json!({ "undoInboxAnswer": id }),
                 label: None,
+                clock: UndoClock::on_time(),
                 run: Some(run),
             }))),
             loading: false,

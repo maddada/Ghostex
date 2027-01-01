@@ -135,6 +135,29 @@ impl GhostexGpuiApp {
                 browser_tab_id: Some(tab_id.0),
             }),
         );
+        menu = menu.menu_with_disabled(
+            ghostex_i18n::tr("Reopen Tab"),
+            !self
+                .browser_closed_tabs
+                .any(self.browser_tabs_project_id.as_deref()),
+            Box::new(ReopenClosedBrowserTab {
+                pane_id: pane_id.0,
+                tab_id: tab_id.0,
+            }),
+        );
+        if self
+            .browser_tabs
+            .tab(tab_id)
+            .is_some_and(|tab| !tab.has_no_page())
+        {
+            menu = menu.menu(
+                ghostex_i18n::tr("Duplicate Tab"),
+                Box::new(DuplicateBrowserTab {
+                    pane_id: pane_id.0,
+                    tab_id: tab_id.0,
+                }),
+            );
+        }
         /*
         CDXC:SidePanel 2026-12-03 DECISION:
         User: "i want ability to pop out just 1 tab of the side panel by right clicking the tab and

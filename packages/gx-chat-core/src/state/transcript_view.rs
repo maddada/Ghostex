@@ -126,8 +126,8 @@ pub struct TranscriptViewState {
     /// Shared with the frame parts and the record of what each renderer was sent, which would
     /// otherwise copy every row twice on each rebuild.
     pub items: std::sync::Arc<TranscriptItems>,
-    /// The newest finished turn's "Worked for 2m 13s", which the working card above the composer shows
-    /// instead of that turn's fold (`extras::working_card`), or `None`.
+    /// The newest finished turn's "Worked for 2m 13s", which that turn's own fold says too, or
+    /// `None` while the agent works.
     pub worked_line: Option<String>,
     /// The ids of the assistant rows that carry a turn's one copy affordance.
     pub final_ids: Vec<String>,
@@ -215,16 +215,14 @@ pub struct TranscriptViewState {
     /// The host has sent its own chat look ([`crate::ChatSettings::chat_look`]), so a chat read's
     /// `chatLook` no longer applies (`transcript/chat_look.rs`).
     pub chat_look_from_host: bool,
-    /// The Quiet View settings the host sent, or the computer's from a chat read for a host that
-    /// sends none (the phone; `transcript/quiet_view.rs`); `None` keeps Quiet View off.
+    /// The quiet lines' settings the host sent, or the computer's from a chat read for a host that
+    /// sends none (the phone; `transcript/quiet_view.rs`); `None` (an older computer) draws no lines.
     pub quiet_view_settings: Option<crate::transcript::quiet_view::QuietViewSettings>,
     /// The host sent Quiet View settings of its own, which a read's never replace
     /// (`quiet_view::apply_from_read`).
     pub quiet_view_from_host: bool,
-    /// This chat's own Quiet View choice from its View menu, or `None` to follow the default.
-    pub quiet_view_override: Option<bool>,
-    /// The Quiet View choice the write in flight will adopt once it lands.
-    pub pending_quiet_view_override: Option<Option<bool>>,
+    /// The host said it draws bubbles (`HostSettings::draws_bubbles`).
+    pub draws_bubbles: bool,
     /// Quiet View is on for this chat now (`quiet_view::sync`).
     pub quiet_view_on: bool,
     /// The chat's view across devices (`transcript/view_sync.rs`).
@@ -313,9 +311,6 @@ pub struct ProjectionInputs {
     pub agent_message_deliveries: Option<serde_json::Value>,
     /// `SentTexts::revision`: the texts of sent messages gxserver was asked for.
     pub sent_texts_revision: u64,
-    /// The bar above the chat box still shows the newest finished turn's "Worked for"
-    /// (`rows::worked_line_shown`), so that turn's own fold leaves its time out.
-    pub worked_line_shown: bool,
     /// The forms and pages whose answers are sending or queued, which turn their Q-tags answered
     /// (or skipped) before the transcript carries the answers.
     pub answers_on_the_way: Vec<String>,
@@ -331,6 +326,9 @@ pub struct ProjectionInputs {
     /// The screen mask (`transcript::screen_mask::mask_key`); a change throws the cached
     /// projections away, as the settled turns were built under the other one.
     pub screen_mask: Option<u64>,
+    /// How times and dates are written; a change throws them away too, so Settings > General >
+    /// Time format reaches the rows an open chat already drew.
+    pub clock_format: crate::ClockFormat,
 }
 
 impl Default for TranscriptViewState {
@@ -391,8 +389,7 @@ impl Default for TranscriptViewState {
             chat_look_from_host: false,
             quiet_view_settings: None,
             quiet_view_from_host: false,
-            quiet_view_override: None,
-            pending_quiet_view_override: None,
+            draws_bubbles: false,
             quiet_view_on: false,
             view_sync: Default::default(),
         }

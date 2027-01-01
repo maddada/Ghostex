@@ -14,8 +14,8 @@
 use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, checkbox_control, setting_row, settings_button, settings_icon_button,
-    settings_select,
+    ButtonVariant, RowSpec, checkbox_control, rows_are_coming, setting_row, settings_button,
+    settings_icon_button, settings_select,
 };
 use super::super::super::store::store_gxserver_rpc;
 use super::*;
@@ -24,12 +24,21 @@ use super::*;
 const MAX_STEPS: usize = 20;
 const MAX_LABEL_CHARS: usize = 40;
 
+/// `source` when the team's server didn't answer and the default steps stand in for its own.
+const UNREACHABLE: &str = "teamError";
+
+/// Whether an answer of `/api/readTeamFlow` has the default steps because the team's server didn't
+/// answer.
+pub(super) fn stand_in_for_the_teams(answer: &Value) -> bool {
+    answer["source"] == UNREACHABLE
+}
+
 /// One workspace's steps as edited here.
 #[derive(Clone, Default)]
 pub(crate) struct FlowStepsState {
-    loading: bool,
+    pub(super) loading: bool,
     loaded: bool,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     /// `{ id, label, optional?, rule }`, in order.
     steps: Vec<Value>,
     /// Where the saved steps come from: `team`, `workspace`, `default`, `builtIn` or `teamError`.
@@ -48,6 +57,28 @@ pub(crate) struct FlowStepsState {
 }
 
 impl FlowStepsState {
+    /// Its rows stand in for the ones still to come, for so many `steps`.
+    pub(super) fn likely(team: bool, can_edit: bool, steps: usize) -> Self {
+        Self {
+            loaded: true,
+            team,
+            can_edit,
+            steps: (0..steps)
+                .map(|at| json!({ "id": format!("coming-{at}") }))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn answered(&self) -> bool {
+        self.loaded
+    }
+
+    /// How many there are, unless they are being edited here or aren't the team's own.
+    pub(super) fn saved_steps(&self) -> Option<usize> {
+        (!self.dirty && self.source != UNREACHABLE).then_some(self.steps.len())
+    }
+
     /// As it was read: the steps being edited here are not saved yet.
     pub(super) fn to_keep(&self) -> Self {
         Self {
@@ -126,15 +157,6 @@ fn rule_param(kind: &str) -> Option<(&'static str, &'static str)> {
 }
 
 impl WorkspacesTab {
-    fn ensure_flow_steps_loaded(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
-        let state = self.flow_steps.entry(workspace_id.to_string()).or_default();
-        // A read that failed isn't tried again on every frame.
-        if state.loaded || state.loading || state.error.is_some() || !self.rpc_available(cx) {
-            return;
-        }
-        self.load_flow_steps(workspace_id.to_string(), cx);
-    }
-
     pub(super) fn load_flow_steps(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         self.flow_steps_call(workspace_id, "/api/readTeamFlow", json!({}), cx);
     }
@@ -277,13 +299,11 @@ impl WorkspacesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.ensure_flow_steps_loaded(workspace_id, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
-        let (loaded, error, steps, dirty, saving, source, team, can_edit) = {
+        let (loaded, steps, dirty, saving, source, team, can_edit) = {
             let state = self.flow_steps.entry(workspace_id.to_string()).or_default();
             (
                 state.loaded,
-                state.error.clone(),
                 state.steps.clone(),
                 state.dirty,
                 state.saving,
@@ -293,23 +313,8 @@ impl WorkspacesTab {
             )
         };
         if !loaded {
-            rows.push(setting_row(
-                p,
-                format!("flow-steps-loading-{workspace_id}"),
-                RowSpec::new("Team-flow steps")
-                    .readout(if error.is_some() {
-                        "Couldn't read them"
-                    } else {
-                        "Reading…"
-                    })
-                    .description(match error {
-                        Some(error) => format!("Couldn't read the steps: {error}"),
-                        None => "Reading the steps…".to_string(),
-                    }),
-                None,
-                div().into_any_element(),
-                cx,
-            ));
+            // Until then its skeletons stand here (coming.rs).
+            return None;
         } else if !can_edit {
             rows.push(super::slack_flow::owners_only_row(
                 p,
@@ -330,7 +335,7 @@ impl WorkspacesTab {
         let title = if workspace_name.is_empty() {
             "Team-flow steps".to_string()
         } else {
-            format!("{workspace_name} · Team-flow steps")
+            ghostex_i18n::tr_args("{name} · Team-flow steps", &[("name", &workspace_name)])
         };
         settings_section(
             p,
@@ -383,16 +388,31 @@ impl WorkspacesTab {
         let rule = step.get("rule").cloned().unwrap_or_default();
         let detail = self.flow_step_detail(workspace_id, &rule);
         let optional = if step_is_optional(step) {
-            " Optional: a question mark until it is done, and the next step doesn't wait for it."
+            format!(
+                " {}",
+                ghostex_i18n::tr(
+                    "Optional: a question mark until it is done, and the next step doesn't wait for it."
+                )
+            )
         } else {
-            ""
+            String::new()
         };
         setting_row(
             p,
             format!("flow-step-read-{workspace_id}-{}", text(step, "id")),
-            RowSpec::new(format!("{}. {}", index + 1, text(step, "label")))
-                .readout(detail.clone())
-                .description(format!("Done when this rule holds: {detail}.{optional}")),
+            if rows_are_coming() {
+                RowSpec::coming_row(index)
+            } else {
+                RowSpec::new(format!("{}. {}", index + 1, text(step, "label")))
+                    .readout(detail.clone())
+                    .description(format!(
+                        "{}{optional}",
+                        ghostex_i18n::tr_args(
+                            "Done when this rule holds: {detail}.",
+                            &[("detail", &detail)]
+                        )
+                    ))
+            },
             None,
             div().into_any_element(),
             cx,
@@ -573,7 +593,11 @@ impl WorkspacesTab {
         setting_row(
             p,
             input_id,
-            RowSpec::new(format!("{}. {detail}", index + 1)).description(note),
+            if rows_are_coming() {
+                RowSpec::coming_row(index)
+            } else {
+                RowSpec::new(format!("{}. {detail}", index + 1)).description(note)
+            },
             None,
             control.into_any_element(),
             cx,
@@ -654,7 +678,10 @@ impl WorkspacesTab {
                 ButtonVariant::Outline,
                 full || param_missing || new_rule.is_empty(),
                 full.then(|| {
-                    SharedString::from(format!("A team flow has at most {MAX_STEPS} steps."))
+                    SharedString::from(ghostex_i18n::tr_args(
+                        "A team flow has at most {count} steps.",
+                        &[("count", &MAX_STEPS.to_string())],
+                    ))
                 }),
                 move |page: &mut Self, _window, cx| page.add_flow_step(add_workspace.clone(), cx),
                 cx,
@@ -664,10 +691,7 @@ impl WorkspacesTab {
             format!("flow-step-add-row-{workspace_id}"),
             RowSpec::new("Add a step")
                 .description(match param {
-                    Some((what, _)) => format!(
-                        "Pick the rule that says the step is done. This rule needs the {}; separate several with commas.",
-                        what.to_lowercase()
-                    ),
+                    Some((what, _)) => ghostex_i18n::tr_args("Pick the rule that says the step is done. This rule also needs: {what}. Separate several with commas.", &[("what", ghostex_i18n::tr(what))]),
                     None => "Pick the rule that says the step is done, and name the step.".to_string(),
                 })
                 .wide(),

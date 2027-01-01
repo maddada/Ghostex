@@ -9,6 +9,7 @@
 
 mod approvals;
 mod asked;
+mod choices;
 mod clear_all;
 mod machines;
 mod on_record;
@@ -20,18 +21,20 @@ mod snooze_all;
 mod take_many;
 mod undo_after;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use ghostex_gx_core::{
     INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, InboxMark, MachineId, MachineInbox,
-    SessionKey, joined_inbox, sidebar_project_order,
+    ProjectKey, SessionKey, joined_inbox, same_project_keys, sidebar_project_order,
 };
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
-pub(crate) use clear_all::{InboxSweep, can_read_pings, can_sweep, offered, queued_in};
+pub(crate) use clear_all::{
+    InboxSweep, can_read_pings, can_sweep, merge_picks, offered, queued_in, sweep_count,
+};
 pub(crate) use on_record::{
     can_be_undone as inbox_answer_can_be_undone, chat_opened as inbox_chat_opened,
 };
@@ -42,6 +45,7 @@ pub(crate) use undo_after::watch_inbox_page;
 use super::gx_rpc;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::window::toast::UndoClock;
 
 /// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), five seconds
 /// while it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
@@ -122,6 +126,8 @@ pub(crate) struct HeldInboxAnswer {
     /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
+    /// How long that was when it was pressed.
+    wait: Duration,
     /// What the reader wrote and ticked, when this was a reply or a comment, and in which box.
     reply: Option<UnsentReply>,
     /// The word of a computer's list that says it can bring these back after their wait too:
@@ -136,6 +142,12 @@ pub(crate) struct UnsentReply {
     pub(crate) write: InboxWrite,
     pub(crate) words: String,
     pub(crate) picks: Vec<String>,
+}
+
+impl HeldInboxAnswer {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 impl UnsentReply {
@@ -230,6 +242,12 @@ pub(crate) struct InboxHost {
     /// The ratings chosen here that their computer has not confirmed yet.
     rated: Vec<rating::Rated>,
     rating_calls: u64,
+    /// The projects ticked, muted or unmuted here that their computer has not confirmed yet.
+    choices: Vec<choices::Choice>,
+    /// While the Projects menu is open: the projects it opened with (`InboxProject::key`).
+    when_opened: Option<HashSet<String>>,
+    /// The project whose unmute the notice with Undo speaks of.
+    unmuted: Option<ProjectKey>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -243,6 +261,38 @@ pub(crate) struct InboxHost {
 impl InboxHost {
     pub(crate) fn list(&self) -> Rc<InboxList> {
         self.joined.clone()
+    }
+
+    /// Whether an Inbox step (`item_key` = `"<machine>:<project>:<session>:<id>"`) is already
+    /// leaving the list, held in an Undo window, or its Live page is already sent/in-flight.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn item_is_settling(&self, item_key: &str, page_id: Option<&str>) -> bool {
+        let matches_ref = |r: &InboxItemRef| {
+            let machine = r.session.machine.remote_id().unwrap_or("local");
+            format!(
+                "{machine}:{}:{}:{}",
+                r.session.project_id, r.session.session_id, r.item
+            ) == item_key
+        };
+        if self.leaving.iter().any(matches_ref) {
+            return true;
+        }
+        if self
+            .held
+            .iter()
+            .any(|held| held.answers.iter().any(|(_, r)| matches_ref(r)))
+        {
+            return true;
+        }
+        if let Some(page_id) = page_id
+            && self
+                .asked
+                .iter()
+                .any(|asked| asked.page_id_eq_ignore_ascii_case(page_id))
+        {
+            return true;
+        }
+        false
     }
 
     /// Whether Catch up shows what was done last, with its Undo.
@@ -259,6 +309,13 @@ impl InboxHost {
 
     fn can_take_back(&self, held: &HeldInboxAnswer) -> bool {
         held.until > Instant::now() || self.restores(held)
+    }
+
+    /// The time the Undo of what was sent as `id` has, when it is too late after that.
+    pub(crate) fn undo_clock(&self, id: &str) -> Option<UndoClock> {
+        let held = self.held.iter().rev().find(|held| held.id == id)?;
+        let left = held.until.checked_duration_since(Instant::now())?;
+        (!self.restores(held)).then(|| UndoClock::running(held.wait, left))
     }
 
     /// Whether the computers of `held` can bring it back once it went out.
@@ -435,25 +492,40 @@ impl GhostexGpuiApp {
             .collect();
         store.inbox.settle_asked();
         let ordered = self.gx_store_inbox_order(&machines);
+        let every: Vec<Vec<String>> = (machines.iter())
+            .map(|(machine, ..)| {
+                let loaded = self.gx_store.core.presentation().loaded(machine);
+                (loaded.into_iter().flat_map(|loaded| loaded.projects()))
+                    .map(|project| project.project_id.clone())
+                    .collect()
+            })
+            .collect();
+        let choosing = self.inbox_projects_menu_is_open();
+        let same = same_project_keys(self.gx_store.core.presentation());
         let store = &mut self.gx_store;
+        store.inbox.note_projects_menu(choosing);
         store.inbox.ordered = ordered;
         let lists: Vec<Option<Value>> = machines
             .iter()
             .map(|(machine, ..)| {
                 let list = store.inbox.lists.get(machine)?;
-                Some(store.inbox.without_leaving(machine, list))
+                let list = store.inbox.without_leaving(machine, list);
+                Some(store.inbox.with_choices(machine, list))
             })
             .collect();
         let computers: Vec<MachineInbox<'_>> = machines
             .iter()
             .zip(lists.iter().zip(&store.inbox.ordered))
+            .zip(&every)
             .map(
-                |((machine, name, online), (list, (_, order)))| MachineInbox {
+                |(((machine, name, online), (list, (_, order))), every)| MachineInbox {
                     machine,
                     machine_name: name,
                     online: *online,
                     list: list.as_ref(),
                     order,
+                    every,
+                    same: &same,
                 },
             )
             .collect();
@@ -466,6 +538,8 @@ impl GhostexGpuiApp {
             open.change().sync(&list);
         }
         self.let_go_of_answered_notice();
+        #[cfg(not(ghostex_web))]
+        self.try_restore_open_inbox_reading(cx);
         self.refresh_open_inbox_projects_menu();
         cx.notify();
     }
@@ -505,16 +579,6 @@ impl GhostexGpuiApp {
         if !same || (self.inbox_showing() && !follows()) {
             self.gx_store_join_inbox(cx);
         }
-    }
-
-    /// Mute, Unmute, or a project ticked in the Projects menu.
-    pub(crate) fn gx_store_choose_inbox_project(
-        &mut self,
-        machine: MachineId,
-        params: Value,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.gx_store_update_inbox(machine, params, "Your choice was not saved", cx);
     }
 
     /// Runs a row's own command. With `undo` words it can be taken back for a moment.
@@ -605,6 +669,7 @@ impl GhostexGpuiApp {
                 answers: held,
                 words,
                 until: Instant::now() + wait,
+                wait,
                 reply,
                 way_back,
             });

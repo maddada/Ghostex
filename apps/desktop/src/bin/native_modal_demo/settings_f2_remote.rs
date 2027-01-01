@@ -40,6 +40,7 @@
 //! Ways to connect, and a shared screen's settings on Remote screen. `remote-this-computer` opens
 //! this computer's window. The app draws the map and the computers itself (device_checks.rs), so
 //! here Your devices shows the saved computers as the browser does.
+use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 
@@ -57,6 +58,8 @@ struct RemoteFixture {
     screen: Value,
     /// `/api/remoteScreenMicStatus` (tabs/remote/remote_screen_mic.rs).
     mic_status: Value,
+    /// `/api/outsideApps` (tabs/remote/outside_apps.rs).
+    apps: Value,
 }
 
 thread_local! {
@@ -233,6 +236,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
         _ => json!({ "phase": phase }),
     });
     RemoteFixture {
+        apps: outside_apps(state),
         screen: json!({
             "enabled": !is_screen_off(state),
             "helperInstalled": part.is_none(),
@@ -327,6 +331,46 @@ fn fixture_for(state: &str) -> RemoteFixture {
     }
 }
 
+/// The apps that may use Ghostex: `remote-apps`, `-none`, `-off`, `-lost`, `-own`, `-change`,
+/// `-remove`, `-visitors`.
+fn outside_apps(state: &str) -> Value {
+    let now = chrono::Utc::now().timestamp_millis();
+    if state.starts_with("remote-apps-wizard-") {
+        return json!({ "on": false, "way": "tunnel", "apps": [], "visitors": [], "projects": [] });
+    }
+    let apps = json!([
+        { "id": "claude", "name": "Claude", "kind": "claude", "level": "send", "projects": ["shop", "docs"], "computers": [{ "id": "S2", "name": "Mini", "projects": ["api"] }], "enabled": true, "signedIn": true, "lastUsedAtMs": now - 120_000 },
+        { "id": "grok", "name": "Grok Bot", "kind": "grok-bot", "level": "look", "projects": "all", "enabled": true, "signedIn": true, "lastUsedAtMs": now - 7_200_000 },
+        { "id": "own", "name": "Home assistant", "kind": "other", "level": "start", "projects": ["shop"], "enabled": false, "signedIn": false, "lastUsedAtMs": null },
+    ]);
+    json!({
+        "on": state != "remote-apps-off" && state != "remote-apps-none",
+        "way": if state == "remote-apps-own" { "own" } else { "tunnel" },
+        "ownAddress": "https://studio.example.ts.net",
+        "funnelOff": (state == "remote-apps-own").then_some("tailscale funnel --https=443 off"),
+        "addressLost": state == "remote-apps-lost",
+        "apps": if state == "remote-apps-none" { json!([]) } else { apps },
+        "fromNewer": [],
+        // Also the answer to "computers".
+        "computers": [
+            { "id": "S2", "name": "Mini", "projects": [
+                { "id": "api", "name": "Shop API" },
+                { "id": "notes", "name": "Notes" },
+            ] },
+        ],
+        "visitors": if state == "remote-apps-visitors" {
+            json!([{ "computerId": "S3", "computer": "Studio", "appId": "poke", "name": "Poke", "kind": "poke", "level": "look", "stopped": false, "lastUsedAtMs": now - 300_000 }])
+        } else {
+            json!([])
+        },
+        "projects": [
+            { "id": "shop", "name": "Shop" },
+            { "id": "docs", "name": "Docs" },
+            { "id": "site", "name": "Website" },
+        ],
+    })
+}
+
 fn is_remote_state(state: &str) -> bool {
     state == "remote" || state.starts_with("remote-")
 }
@@ -399,6 +443,7 @@ fn page_of(state: &str) -> &'static str {
         {
             "remoteScreen"
         }
+        state if state.starts_with("remote-apps") => "outsideApps",
         _ => "remote",
     }
 }
@@ -481,6 +526,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 Ok(json!({ "status": fixture.easy_connect }))
             }
             "/api/remoteAccessStatus" => Ok(fixture.access.clone()),
+            "/api/outsideApps" => Ok(fixture.apps.clone()),
             "/api/remoteScreenStatus" => Ok(fixture.screen.clone()),
             "/api/remoteScreenMicStatus" => Ok(fixture.mic_status.clone()),
             ep @ ("/api/remoteScreenMicInstall" | "/api/remoteScreenMicReload") => {
@@ -563,6 +609,26 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
             }
             "/api/pairedDevices" => {
                 Ok(json!({ "devices": fixture.devices, "pending": fixture.pending }))
+            }
+            // As server/src/remote_access/devices_shape.rs counts them.
+            "/api/readDevicesShape" => {
+                let platforms = fixture.devices.iter().map(|d| d["platform"].as_str());
+                let phones = platforms.flatten().filter(|p| is_phone_platform(p)).count();
+                let given = &fixture.screen["permissions"];
+                let missing = ["screenRecording", "accessibility"].map(|p| given[p] == false);
+                let mac = fixture.mic_status["platform"] == "macos";
+                Ok(json!({
+                    "phones": phones,
+                    "computersLetIn": fixture.devices.len() - phones,
+                    "links": 1,
+                    "fallsBack": 0,
+                    "helperMissing": usize::from(fixture.easy_connect["binaryFound"] == false),
+                    "sshOff": usize::from(fixture.access["ssh"]["enabled"] == false),
+                    "screenAllowed": fixture.screen["approvedDevices"].as_array().map(Vec::len),
+                    "screenPermissionsMissing": missing.iter().filter(|off| **off).count(),
+                    "microphoneInstalled":
+                        usize::from(mac && fixture.mic_status["driverInstalled"] == true),
+                }))
             }
             "/api/serverLinks" => Ok(json!({
                 "links": [

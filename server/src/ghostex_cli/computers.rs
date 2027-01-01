@@ -180,21 +180,101 @@ fn describe(computers: &[ConnectedComputer]) -> String {
         .join(", ")
 }
 
-/// The target for `--computer <wanted>`, or `None` when it names this computer.
-pub(crate) fn computer_flag_target(local: &Target, wanted: &str) -> CliResult<Option<Target>> {
+/// The connected computer and relay target for `--computer <wanted>`, or `None` when it names
+/// this computer. Applies the exact same lookup and Agent access checks as `ghostex sessions --computer`.
+pub fn resolve_computer_target(
+    local: &Target,
+    wanted: &str,
+) -> CliResult<Option<(ConnectedComputer, Target)>> {
     let this_server_id = super::rpc::local_gxserver_server_id();
     let computers = connected_computers(local);
     let Some(computer) = pick_computer(&computers, wanted, this_server_id.as_deref())? else {
         return Ok(None);
     };
     require_agent_access(computer)?;
-    Ok(Some(relay_target(local, &computer.server_id)))
+    let target = relay_target(local, &computer.server_id);
+    Ok(Some((computer.clone(), target)))
+}
+
+/// The target for `--computer <wanted>`, or `None` when it names this computer.
+pub(crate) fn computer_flag_target(local: &Target, wanted: &str) -> CliResult<Option<Target>> {
+    Ok(resolve_computer_target(local, wanted)?.map(|(_, target)| target))
+}
+
+/// Fetches `/api/health/server` from a connected computer through the local relay, surfacing
+/// relay and remote errors cleanly instead of swallowing non-2xx responses.
+pub fn fetch_remote_health(
+    target: &Target,
+    computer: &ConnectedComputer,
+    timeout_ms: u64,
+) -> CliResult<Value> {
+    ghostex_paths::loopback_owner::check_url(&target.base_url)
+        .map_err(|error| CliError::Other(error.to_string()))?;
+    let url = format!(
+        "{}/api/health/server?protocolVersion={}",
+        target.base_url,
+        super::rpc::GXSERVER_PROTOCOL_VERSION
+    );
+    let response = crate::http_agent::answering_agent()
+        .get(&url)
+        .header("authorization", format!("Bearer {}", target.token))
+        .header(
+            crate::constants::GXSERVER_PROTOCOL_HEADER,
+            super::rpc::GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .config()
+        .timeout_global(Some(Duration::from_millis(timeout_ms.max(1))))
+        .build()
+        .call();
+    match response {
+        Ok(reply) => {
+            let (ok, status, body) = super::rpc::status_and_json_body(reply);
+            if ok {
+                return body.ok_or_else(|| {
+                    CliError::Other(format!(
+                        "{} ({}) returned an unreadable health response.",
+                        computer.name, computer.server_id
+                    ))
+                });
+            }
+            if let Some(body) = body {
+                return Err(super::rpc::rpc_error(body));
+            }
+            Err(CliError::Other(format!(
+                "{} ({}) returned HTTP {status} for /api/health/server.",
+                computer.name, computer.server_id
+            )))
+        }
+        Err(error) => Err(CliError::Connection(format!(
+            "Could not reach {} ({}): {error}",
+            computer.name, computer.server_id
+        ))),
+    }
+}
+
+/// Refuses non-local `--server` on commands that cannot target another server directly, and
+/// refuses combining `--computer` with `--server`.
+pub fn refuse_non_local_server(args: &[String], command: &str) -> CliResult<()> {
+    let has_computer = explicit_computer_arg(args)?.is_some();
+    if let Some(server) = explicit_server_arg(args)? {
+        if has_computer {
+            return Err(CliError::Other(
+                "Use --computer or --server, not both.".to_string(),
+            ));
+        }
+        if server != "local" {
+            return Err(CliError::Other(format!(
+                "{command} reads local state on this computer and cannot target --server {server}."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Reads an explicit `--computer <name>` or `--computer=<name>` flag before `--`.
 /// Returns an error when `--computer` is present without a computer name so no command silently
 /// falls back to this computer.
-pub(crate) fn explicit_computer_arg(args: &[String]) -> CliResult<Option<String>> {
+pub fn explicit_computer_arg(args: &[String]) -> CliResult<Option<String>> {
     explicit_flag_arg(
         args,
         "--computer",
@@ -203,7 +283,7 @@ pub(crate) fn explicit_computer_arg(args: &[String]) -> CliResult<Option<String>
 }
 
 /// Reads an explicit `--server <target>` or `--server=<target>` flag before `--`.
-pub(crate) fn explicit_server_arg(args: &[String]) -> CliResult<Option<String>> {
+pub fn explicit_server_arg(args: &[String]) -> CliResult<Option<String>> {
     explicit_flag_arg(
         args,
         "--server",
@@ -422,6 +502,9 @@ fn session_on_another_computer_hint(args: &[String]) -> Option<String> {
     let local = super::rpc::resolve_local_gxserver_target().ok()?;
     let this_server_id = super::rpc::local_gxserver_server_id();
     let computers = connected_computers(&local);
+    // Bound each error-hint probe so an offline/busy computer never enters the 5-minute busy retry.
+    let mut probe_flags = Flags::default();
+    probe_flags.insert_text("timeout", "3000");
     let (found, named) = locate_session_elsewhere(
         reference,
         this_server_id.as_deref(),
@@ -435,7 +518,7 @@ fn session_on_another_computer_hint(args: &[String]) -> Option<String> {
                 &target,
                 "/api/findSessions",
                 &json!({ "selector": routing_id }),
-                &Flags::default(),
+                &probe_flags,
             )
             .ok()
         },
@@ -450,7 +533,7 @@ fn locate_session_elsewhere<'a>(
     reference: &str,
     this_server_id: Option<&str>,
     computers: &'a [ConnectedComputer],
-    find: impl Fn(Option<&str>, &str) -> Option<Value>,
+    find: impl Fn(Option<&str>, &str) -> Option<Value> + Sync,
 ) -> Option<(Vec<(&'a ConnectedComputer, Option<String>)>, String)> {
     let mut parts = reference.split(':');
     let (server_id, project_id, session_id) = (parts.next()?, parts.next()?, parts.next()?);
@@ -485,14 +568,28 @@ fn locate_session_elsewhere<'a>(
     if session_in(find(None, &routing_id)) != Some(None) {
         return None;
     }
-    let found: Vec<_> = computers
+    let eligible: Vec<&'a ConnectedComputer> = computers
         .iter()
         .filter(|computer| computer.agent_access && computer.waiting.is_none())
-        .filter_map(|computer| {
-            let title = session_in(find(Some(&computer.server_id), &routing_id))??;
-            Some((computer, Some(title).filter(|title| !title.is_empty())))
-        })
         .collect();
+    let found: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = eligible
+            .into_iter()
+            .map(|computer| {
+                let routing_id = routing_id.as_str();
+                let find = &find;
+                scope.spawn(move || (computer, find(Some(&computer.server_id), routing_id)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| {
+                let (computer, answer) = handle.join().ok()?;
+                let title = session_in(answer)??;
+                Some((computer, Some(title).filter(|title| !title.is_empty())))
+            })
+            .collect()
+    });
     if found.is_empty() {
         return None;
     }

@@ -1014,7 +1014,7 @@ pub fn acp_approval_mode() -> OptionDescriptor {
             (
                 "full-access",
                 "Skip permissions",
-                "Allows everything without asking. Delete commands are checked by the supervisor. At your own risk.",
+                "Allows everything without asking. At your own risk.",
             ),
         ]
         .into_iter()

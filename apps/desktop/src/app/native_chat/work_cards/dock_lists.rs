@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use ghostex_gx_chat_core::extras::{
-    inbox_hold, owner_asks, work_cards::dock_more_label, work_panel,
+    inbox_dismiss_all::merge_action, inbox_hold, owner_asks, work_cards::dock_more_label,
 };
 
 use gpui::SharedString;
@@ -34,6 +34,7 @@ const RECENT_UNDO: RowKind = 11;
 const BUILT: RowKind = 12;
 const BUILT_TAG: RowKind = 13;
 pub(in crate::app::native_chat) const CATCH_UP: RowKind = 14;
+pub(in crate::app::native_chat) const SEARCH: RowKind = 15;
 
 /// A list of the dock's (`workDock`).
 #[derive(Clone, Copy)]
@@ -132,7 +133,7 @@ pub(in crate::app::native_chat) struct StatusSection {
 /// What the lists were read from, and what else decides them.
 struct Source {
     snapshot: Weak<Value>,
-    panel_docked: bool,
+    in_panel: bool,
     held: Option<Rc<super::inbox_hold::HeldKeys>>,
     sources_opened: usize,
 }
@@ -141,8 +142,6 @@ pub(in crate::app::native_chat) struct DockLists {
     source: Source,
     /// An approval the agent waits on keeps the whole Inbox up.
     pub(super) stays: bool,
-    /// The Work panel is docked beside the chat and lists the rows left out here.
-    pub(super) beside_panel: bool,
     /// How many pings are blocked, and how many of them only the user may allow.
     pub(super) blocked: usize,
     pub(super) owner_asks: usize,
@@ -222,18 +221,19 @@ impl DockLists {
         let stays = List::Pings
             .all(snapshot)
             .any(|(_, row)| row["stays"] == true);
-        let beside_panel = source.panel_docked && !stays;
-        // Beside the docked Work panel the work items' asks and blocked rows are its Needs you and
-        // Blocked groups, so only what the Work panel never lists is drawn here.
+        // The approval the agent waits on is its own card at the chat box while the Inbox is in the
+        // docked Work panel (`approval_in_dock`).
         let live: Vec<(Place, &Value)> = (List::Pings.all(snapshot))
-            .filter(|(_, row)| !beside_panel || !work_panel::lists_inbox_row(row))
+            .filter(|(_, row)| !source.in_panel || row["kind"] != "approval")
             .collect();
+        let left_out = List::Pings.of(snapshot).as_array().map_or(0, Vec::len) - live.len();
         let of_kind = |kind: &str| live.iter().filter(|(_, row)| row["kind"] == kind).count();
         let (blocked, owner_asks) = (of_kind("blocked"), of_kind(owner_asks::KIND));
         let needs = (live.iter())
             .filter(|(_, row)| row["needs"] == true && row["opened"] != true)
             .count();
         let any_ping = !live.is_empty();
+        let any_unread = live.iter().any(|(_, row)| row["unread"] == true);
         let live_statuses: Vec<(Place, &Value)> = List::Statuses.all(snapshot).collect();
         let held =
             |keys: fn(&super::inbox_hold::HeldKeys) -> &Vec<String>, live: Vec<_>| match &source
@@ -251,30 +251,25 @@ impl DockLists {
         let (status_rows, waiting_statuses) = held(|held| &held.statuses, live_statuses);
         // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
         // with no ping: then the rows sit straight under the Inbox bar, as before.
-        let mut pings_head = if pings.is_empty() && beside_panel {
-            Value::Null
-        } else {
-            dock["pings"].clone()
-        };
-        // Its bulk actions reach only the pings drawn here; Snooze all
-        // and Dismiss all, which name none, go.
-        if beside_panel && pings_head.is_object() {
-            pings_head["snoozeAll"] = Value::Null;
-            pings_head["dismissAll"] = Value::Null;
-            let unread: Vec<Value> = (pings.iter())
-                .filter(|(_, row)| row["unread"] == true)
-                .map(|(_, row)| row["key"].clone())
-                .collect();
-            if unread.is_empty() || !pings_head["markAllRead"].is_object() {
-                pings_head["markAllRead"] = Value::Null;
+        let mut pings_head = dock["pings"].clone();
+        if left_out > 0 && pings_head.is_object() {
+            if any_ping {
+                let count = pings_head["count"].as_u64().unwrap_or(0);
+                pings_head["count"] = json!(count.saturating_sub(left_out as u64));
+                if !any_unread {
+                    pings_head["markAllRead"] = Value::Null;
+                }
             } else {
-                pings_head["markAllRead"]["command"]["keys"] = Value::Array(unread);
+                pings_head = Value::Null;
             }
+        }
+        // Merge everything takes and counts only the pings drawn here, also while newer ones wait.
+        if pings_head.is_object() {
+            pings_head["mergeAll"] = merge_action(pings.iter().map(|(_, row)| *row));
         }
         let more_label = dock_more_label(pings.iter().skip(dock_limit(dock)).map(|(_, row)| *row));
         Self {
             stays,
-            beside_panel,
             blocked,
             owner_asks,
             needs,
@@ -286,7 +281,7 @@ impl DockLists {
             statuses: status_sections(&dock["statuses"], &status_rows),
             // The snoozed asks, forms, pages and to-dos, folded under one Snoozed row.
             snoozed: DockRows::new(List::Snoozed.all(snapshot), ping),
-            recent: recent_rows(snapshot, beside_panel, ping),
+            recent: recent_rows(snapshot, ping),
             built_kinds: RowKinds::default(),
             being_built: Value::Null,
             named: OnceCell::new(),
@@ -294,6 +289,15 @@ impl DockLists {
             source,
         }
         .with_being_built(&dock["beingBuilt"])
+    }
+
+    /// Whether any section has something to show.
+    pub(super) fn any(&self) -> bool {
+        self.any_ping
+            || !self.statuses.is_empty()
+            || !self.snoozed.is_empty()
+            || !self.recent.is_empty()
+            || self.being_built.is_object()
     }
 
     /// The ping, status or Recent row of this key.
@@ -342,30 +346,9 @@ impl DockLists {
     }
 
     /// The Live pages the user is waiting for and the running tasks (gx-chat-core `being_built`),
-    /// `null` for none or from a core before it. The running tasks are the docked Work panel's In
-    /// progress: there only the coming Live pages stay, and with none the section goes.
+    /// `null` for none or from a core before it.
     fn with_being_built(mut self, value: &Value) -> Self {
-        let mut value = value.clone();
-        if self.beside_panel && value.is_object() {
-            let pages: Vec<Value> = value["panel"]["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|entry| entry["kind"] != "work")
-                .cloned()
-                .collect();
-            if pages.is_empty() {
-                value = Value::Null;
-            } else {
-                let count = pages.len();
-                value["count"] = json!(count);
-                value["countLabel"] = json!(format!(
-                    "{count} {} in progress",
-                    if count == 1 { "page" } else { "pages" }
-                ));
-                value["panel"]["entries"] = Value::Array(pages);
-            }
-        }
+        let value = value.clone();
         let entries = value["panel"]["entries"].as_array();
         self.built_kinds = (entries.into_iter().flatten())
             .map(|entry| match entry["tag"].as_str() {
@@ -419,19 +402,12 @@ fn status_sections(statuses: &Value, rows: &[(Place, &Value)]) -> Vec<StatusSect
 
 /// The Recent drawer's rows (recently handled asks/approvals/to-dos + finished work items), falling
 /// back to answered + done for older chat cores.
-fn recent_rows(
-    snapshot: &Value,
-    beside_panel: bool,
-    ping: impl Fn(&Value) -> Option<RowKind>,
-) -> Rc<DockRows> {
+fn recent_rows(snapshot: &Value, ping: impl Fn(&Value) -> Option<RowKind>) -> Rc<DockRows> {
     let lists: &[List] = match List::Recent.of(snapshot).is_array() {
         true => &[List::Recent],
         false => &[List::Answered, List::Done],
     };
-    let rows = (lists.iter())
-        .flat_map(|list| list.all(snapshot))
-        // Finished work items are the docked Work panel's Finished today.
-        .filter(|(_, row)| !beside_panel || row["kind"] != "finished");
+    let rows = (lists.iter()).flat_map(|list| list.all(snapshot));
     DockRows::new(rows, |row| {
         if row["kind"] == "finished" {
             ping(row)
@@ -447,7 +423,7 @@ impl NativeChatView {
     /// The dock's lists as they are now.
     pub(in crate::app::native_chat) fn dock_lists(&self) -> Rc<DockLists> {
         let kept = &self.board.dock_lists;
-        let panel_docked = self.board.open && self.board.docked;
+        let in_panel = self.board.drawing_panel.get() || self.inbox_in_panel();
         let held = self.board.inbox_hold.as_ref().map(|hold| &hold.keys);
         let sources_opened = kept.sources_opened.len();
         if let Some(lists) = kept.lists.borrow().as_ref() {
@@ -457,7 +433,7 @@ impl NativeChatView {
                 (then, now) => then.is_none() && now.is_none(),
             };
             if source.snapshot.as_ptr() == Arc::as_ptr(&self.snapshot)
-                && source.panel_docked == panel_docked
+                && source.in_panel == in_panel
                 && source.sources_opened == sources_opened
                 && same_hold
             {
@@ -466,7 +442,7 @@ impl NativeChatView {
         }
         let source = Source {
             snapshot: Arc::downgrade(&self.snapshot),
-            panel_docked,
+            in_panel,
             held: held.cloned(),
             sources_opened,
         };
@@ -489,8 +465,11 @@ impl NativeChatView {
         row: impl Fn(&Self, &Value, usize, &ChatAppearance, &mut Context<Self>) -> AnyElement + 'static,
     ) -> AnyElement {
         // The names of `point_at_row`: what draws the row, then its key.
+        // The row the Inbox's keys are on is built off screen too, so it can scroll into view.
+        let keyed = (self.board.inbox_focus).filter(|_| Rc::ptr_eq(rows, &self.dock_lists().pings));
         let pointed = (self.board.done_hovered.as_deref())
             .and_then(|name| rows.index_of(&self.snapshot, name.split_once(':')?.1))
+            .or(keyed)
             .filter(|index| range.contains(index));
         let first = range.start;
         let kinds = rows.kinds.part(range);
@@ -517,9 +496,13 @@ impl NativeChatView {
         let heights = &self.board.dock_lists.heights;
         let p = p.clone();
         let mut moving = false;
+        // The rows are built after the list that holds them, in the place it was drawn for.
+        let in_panel = self.board.drawing_panel.get();
         rows_on_screen(kinds, heights, p.scale, move |index, window, cx| {
             chat.update(cx, |chat, cx| {
+                let before = chat.board.drawing_panel.replace(in_panel);
                 let row = row(chat, index, &p, cx);
+                chat.board.drawing_panel.set(before);
                 // A fold inside a row (its sources, its command) starts to move here, after the
                 // chat box asked whether anything does (composer.rs).
                 if !moving && chat.disclosure_motion.borrow().running() {

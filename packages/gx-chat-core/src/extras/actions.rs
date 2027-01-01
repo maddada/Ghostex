@@ -183,6 +183,15 @@ pub fn handle_with_ids(
             }
             super::inbox_catch_up::pages::over(state, &page_id, false);
             let panels = &mut state.extras.panels;
+            // Some of its questions were left for later: the page waits on the reader again.
+            if flag(action, "leftOpen") {
+                panels.pending_page_submits.remove(&page_id);
+                panels.answered_page_ids.remove(&page_id);
+                panels.page_question_counts.remove(&page_id);
+                state.core.request_publish();
+                state.core.request_render();
+                return Vec::new();
+            }
             if let Some(entry) = panels.pending_page_submits.get_mut(&page_id) {
                 entry.in_flight = false;
                 entry.settled = true;
@@ -526,6 +535,11 @@ pub fn handle_with_ids(
         | ActionKind::AnswerRelayedApproval
         | ActionKind::DismissThreadCard => {
             crate::extras::inbox_actions::press(state, action, context, &mut next_request_id)
+        }
+        // Only what the document carries changes (inbox_search.rs).
+        ActionKind::InboxSearch => {
+            state.extras.panels.inbox_search = flag(action, "open");
+            Vec::new()
         }
         ActionKind::InboxReview => {
             crate::extras::inbox_review::handle(state, &action.params, next_request_id())

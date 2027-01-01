@@ -319,9 +319,7 @@ pub(super) async fn rewind(
         "pi" => "Pi Agent",
         _ => "Claude Code",
     };
-    let Some(guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
-        return Err(agent_busy("A rewind is already running for this session."));
-    };
+    let guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)?;
     clear_late_failure(&target.project_id, &target.session_id);
     not_working(&target.session, label)?;
     // Validate transcript-level eligibility before waking a stopped agent so messages from before
@@ -823,9 +821,7 @@ pub(crate) async fn go_back_to(
     end_turn: impl std::future::Future<Output = Result<(), DomainStateError>>,
 ) -> Result<(), DomainStateError> {
     let path = claude_transcript_path(&target.session)?;
-    let Some(_guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
-        return Err(agent_busy("This chat is already going back."));
-    };
+    let _guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)?;
     end_turn.await?;
     let started = std::time::Instant::now();
     let warning = loop {

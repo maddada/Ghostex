@@ -62,8 +62,7 @@ impl ChatOptionMenuPanel {
         let Some(state) = self.model_menu.as_ref() else {
             return;
         };
-        let traits = state.display_traits(self.menu.read(cx).model_effort.as_deref());
-        let Some(setting) = traits.get(index) else {
+        let Some(setting) = state.traits().get(index) else {
             return;
         };
         if setting["disabled"] == true || state.view["disabled"] == true {
@@ -95,11 +94,10 @@ impl ChatOptionMenuPanel {
             cx.notify();
             return;
         }
-        let effort = self.menu.read(cx).model_effort.clone();
         let Some(state) = self.model_menu.as_mut() else {
             return;
         };
-        let Some(setting) = state.display_traits(effort.as_deref()).get(index).cloned() else {
+        let Some(setting) = state.traits().get(index).cloned() else {
             return;
         };
         if setting["disabled"] == true
@@ -205,26 +203,6 @@ impl ChatOptionMenuPanel {
             return;
         }
         let depth = self.depth;
-        // The Reasoning list follows the highlighted model; for any model but the one in use it only
-        // sets the level that model's pick will carry.
-        if let (true, Some(value)) = (setting["browse"].is_string(), choice["value"].as_str()) {
-            let value = value.to_owned();
-            let current = setting["browseCurrent"] == true;
-            self.menu.update(cx, |menu, cx| {
-                menu.model_effort = Some(value);
-                if !current {
-                    menu.truncate(depth, true, cx);
-                    if let Some(handle) = menu.windows.get(depth.saturating_sub(1)).copied() {
-                        cx.defer(move |cx| {
-                            let _ = handle.update(cx, |_, window, _| window.refresh());
-                        });
-                    }
-                }
-            });
-            if !current {
-                return;
-            }
-        }
         let command = json!({
             "type": "modelMenuTrait",
             "id": setting["id"],

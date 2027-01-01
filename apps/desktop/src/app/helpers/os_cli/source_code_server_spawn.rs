@@ -1,34 +1,28 @@
 use std::{
-    io::{BufRead, BufReader},
-    process::{ChildStdout, Stdio},
+    io::{BufRead, BufReader, Read},
     sync::mpsc,
     time::Instant,
 };
 
 use anyhow::Result;
+use ghostex_paths::lasting_program::{LastingProgram, Stream};
 
-/// Drains `code-server` stdout for its lifetime (so Node never gets EPIPE) and signals immediately
-/// when `Session server listening on ` (or `HTTP server listening on `) appears so readiness does
-/// not wait for a fixed health-check poll sleep.
-fn spawn_code_server_readiness_drain(stdout: ChildStdout) -> mpsc::Receiver<()> {
-    let (tx, rx) = mpsc::sync_channel(2);
+/// Reads the server's output for as long as it runs, so it never writes into a closed pipe, and
+/// says at once when it is listening, so readiness doesn't wait for the next health check.
+fn spawn_code_server_readiness_drain(stdout: impl Read + Send + 'static) -> mpsc::Receiver<()> {
+    const LISTENING: &[u8] = b"Session server listening on ";
+    let (tx, rx) = mpsc::sync_channel(1);
     let _ = std::thread::Builder::new()
         .name("ghostex-code-stdout".to_string())
         .spawn(move || {
             let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            let mut signaled = false;
-            loop {
-                line.clear();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if !signaled && line.contains("Session server listening on ") {
-                            let _ = tx.try_send(());
-                            signaled = true;
-                        }
-                    }
+            // Bytes, not text: a line that isn't valid text must not end the reading.
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+                if line.windows(LISTENING.len()).any(|part| part == LISTENING) {
+                    let _ = tx.try_send(());
                 }
+                line.clear();
             }
         });
     rx
@@ -55,6 +49,18 @@ process.stdin.resume();
 require(process.argv[1]);
 "#
 );
+
+/// How the editor's server is started: its open input owns its life
+/// (`SOURCE_CODE_SERVER_OWNED_ENTRY`), and its output tells when it is ready
+/// (`spawn_code_server_readiness_drain`).
+fn source_code_server_program() -> LastingProgram {
+    LastingProgram {
+        stdin: Stream::Piped,
+        stdout: Stream::Piped,
+        stderr: Stream::Nowhere,
+        own_ctrl_c_group: false,
+    }
+}
 
 /// Why a Code editor launch ended before the editor ran.
 pub(crate) enum SourceCodeServerSpawnError {
@@ -129,9 +135,6 @@ fn source_code_server_spawn_host_runtime(
         .arg(SOURCE_CODE_SERVER_OWNED_ENTRY)
         .arg("--")
         .arg(&entrypoint)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .current_dir(&target.project_path)
         .envs(source_code_server_runtime_environment(&repo_root))
         // Local loopback optimizations (ignored by older code-server builds): run in a single Node
@@ -181,8 +184,8 @@ fn source_code_server_spawn_host_runtime(
     // Resolving the payload runs `node --version` and checks the install (about 0.8s on a Windows PC), and a cold first launch there took 6.3s to answer, so preparation inside the 7s budget could fail an editor that was about to come up. The budget starts at spawn, as for WSL and remote launches.
     let startup_deadline = Instant::now() + readiness_timeout;
     let started_at = Instant::now();
-    let mut child = command
-        .spawn()
+    let mut child = source_code_server_program()
+        .spawn(&mut command)
         .map_err(|_| "failed to start Source runtime".to_string())?;
     let wake_rx = child.stdout.take().map(spawn_code_server_readiness_drain);
     let readiness = source_code_server_wait_until_responsive_with_wake(
@@ -276,17 +279,14 @@ pub(crate) fn source_code_server_spawn_runtime(
         .env("GHOSTEX_CODE_SERVER_NO_WRAPPER", "1")
         .env("GHOSTEX_CODE_SERVER_NO_COMPRESSION", "1")
         .env("GHOSTEX_CODE_SERVER_PRELOAD_VSCODE", "1")
-        .env("WSLENV", wslenv)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .env("WSLENV", wslenv);
 
     // CDXC:CodeEditor 2026-10-16 WHY:
     // Building the WSL command installs or checks the Linux runtime inside WSL (several wsl.exe round trips, and on first use a 240MB archive verified and unpacked), which took longer than the whole readiness budget, so the editor was started with no time left and every open failed with "VS Code didn't start in time" (issue #232). The budget starts when code-server is spawned, as for remote launches.
     let startup_deadline = Instant::now() + readiness_timeout;
     let started_at = Instant::now();
-    let mut child = command
-        .spawn()
+    let mut child = source_code_server_program()
+        .spawn(&mut command)
         .map_err(|_| "failed to start Source runtime in WSL".to_string())?;
     let wake_rx = child.stdout.take().map(spawn_code_server_readiness_drain);
     let readiness = source_code_server_wait_until_responsive_with_wake(

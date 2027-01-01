@@ -322,9 +322,9 @@ impl Render for ConnectorsTab {
         {
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!(
-                    "For Executor, select {} in the computer picker at the top of Sign-ins.",
-                    data::text(main, "name")
+                ghostex_i18n::tr_args(
+                    "For Executor, select {name} in the computer picker at the top of Sign-ins.",
+                    &[("name", &data::text(main, "name"))],
                 ),
                 false,
             )));
@@ -350,7 +350,7 @@ impl Render for ConnectorsTab {
                 && let Some(section) = self.cli_section(
                     &p,
                     workspace,
-                    self.titled(workspace, "Command-line sign-ins"),
+                    self.titled(workspace, ghostex_i18n::tr("Command-line sign-ins")),
                     cx,
                 )
             {
@@ -404,7 +404,7 @@ impl ConnectorsTab {
             .child(div().flex_1().min_w_0().child(look::view_header(
                 p,
                 gpui::Empty.into_any_element(),
-                title,
+                ghostex_i18n::tr(title),
                 "",
                 cx,
             )))

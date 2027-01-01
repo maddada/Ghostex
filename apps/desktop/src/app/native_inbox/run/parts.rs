@@ -13,6 +13,7 @@ use crate::app::window::native_modal_kit::{
     ButtonFills, MODAL_RADIUS_CONTROL, ModalPalette, hsla, neutral_button_fills,
     primary_button_fills_for, rgba_of, ui_focus_ring_inset, ui_hover_wash,
 };
+use crate::app::window::toast::UndoClock;
 
 /// The key Settings > Hotkeys gives an action, as its button shows it.
 pub(super) fn key_of(hotkey: &str) -> String {
@@ -57,11 +58,15 @@ pub(super) enum Look {
 #[derive(Clone)]
 pub(super) struct RunButton {
     pub(super) icon: Option<&'static str>,
+    /// The picture stands in the word's place, which only a screen reader says.
+    wordless: bool,
     pub(super) label: SharedString,
     pub(super) key: String,
     pub(super) menu: bool,
     pub(super) look: Look,
     pub(super) tip: SharedString,
+    /// The countdown along its bottom edge, on an Undo that runs out.
+    clock: Option<UndoClock>,
     off: bool,
 }
 
@@ -69,17 +74,31 @@ impl RunButton {
     pub(super) fn new(label: impl Into<SharedString>) -> Self {
         Self {
             icon: None,
+            wordless: false,
             label: label.into(),
             key: String::new(),
             menu: false,
             look: Look::Plain,
             tip: SharedString::default(),
+            clock: None,
             off: false,
         }
     }
 
     pub(super) fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub(super) fn only(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self.wordless = true;
+        self.key = String::new();
+        self
+    }
+
+    pub(super) fn clock(mut self, clock: Option<UndoClock>) -> Self {
+        self.clock = clock;
         self
     }
 
@@ -137,6 +156,7 @@ impl RunButton {
             .h(at(30.0))
             .px(at(11.0))
             .gap(at(7.0))
+            .relative()
             .rounded(at(MODAL_RADIUS_CONTROL))
             .bg(hsla(fills.rest))
             .when(!self.off, |button| {
@@ -152,15 +172,21 @@ impl RunButton {
             .whitespace_nowrap()
             .text_color(hsla(ink))
             .when_some(self.icon, |button, icon| {
-                button.child(icon_at(icon, 14.0, p.muted))
+                button.child(match self.wordless {
+                    true => icon_at(icon, 16.0, p.foreground),
+                    false => icon_at(icon, 14.0, p.muted),
+                })
             })
-            .child(div().min_w_0().truncate().child(self.label))
+            .when(!self.wordless, |button| {
+                button.child(div().min_w_0().truncate().child(self.label))
+            })
             .when(!self.key.is_empty(), |button| {
                 button.child(key_cap(&self.key, p))
             })
             .when(self.menu, |button| {
                 button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
             })
+            .children((self.clock).map(|clock| clock.bar(at(MODAL_RADIUS_CONTROL), hsla(ink))))
             .when(!tip.is_empty(), |button| {
                 button.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)

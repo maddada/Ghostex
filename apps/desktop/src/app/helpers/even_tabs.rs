@@ -140,7 +140,7 @@ impl TabStrip {
 }
 
 /// About how wide a line of the app's own font is.
-fn title_width(title: &str, size: Pixels, cx: &App) -> Pixels {
+pub(crate) fn title_width(title: &str, size: Pixels, cx: &App) -> Pixels {
     let text = cx.text_system();
     let font = text.resolve_font(&gpui::font(crate::ui_fonts::UI_FONT));
     title

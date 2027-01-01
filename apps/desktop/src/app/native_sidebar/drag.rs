@@ -275,8 +275,12 @@ impl GhostexGpuiApp {
         }
         let command = if target_kind == "space"
             && matches!(source.kind, "group" | "collection")
-            // Home takes no projects (CDXC:Spaces 2026-12-24 in gx-core home_space.rs).
-            && target_id != ghostex_gx_core::HOME_SPACE_ID
+            // Home takes GBots and no projects (CDXC:Spaces 2026-12-24 in gx-core home_space.rs).
+            && (target_id != ghostex_gx_core::HOME_SPACE_ID
+                || self.native_sidebar.listed().is_some_and(|snapshot| {
+                    let mut groups = snapshot.groups.iter();
+                    groups.any(|it| it.group_id == source.id && it.is_gbot())
+                }))
             // Bots belong to no Space (gx-core `assemble`), so a Space tile takes no bot.
             && !self
                 .native_sidebar

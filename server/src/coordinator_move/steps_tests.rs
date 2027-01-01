@@ -12,7 +12,7 @@ use crate::coordinators::{
 };
 use crate::domain::DomainRepository;
 use crate::joined_chat::record::JoinedChat;
-use crate::joined_chat::{dividers, history, switch};
+use crate::joined_chat::{computer, dividers, history, switch};
 use crate::server::AppState;
 use crate::storage::GxserverDatabase;
 use ledger::{Place, State};
@@ -141,7 +141,7 @@ impl Computer {
     }
 
     fn receive(&self, parcel: &Parcel) -> Result<Value> {
-        arriving::receive(&self.state, json!(parcel), &self.project, None)
+        arriving::receive(&self.state, json!(parcel), &self.project, None, Vec::new())
     }
 
     fn let_go(&self, parcel: &Parcel, to: &Place) -> Result<String> {
@@ -344,6 +344,36 @@ fn a_running_agent_keeps_the_key_here() {
     assert_eq!(row.state, State::Packed);
 }
 
+#[tokio::test]
+async fn it_stays_while_it_goes_back_to_an_earlier_message() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let session = || {
+        DomainRepository::new(&old.db(), old.id())
+            .get_session(&here.0, &here.1)
+            .expect("read")
+            .expect("there")
+    };
+    let goes_back = || crate::session_chat_rewind::going_back(&here.0, &here.1);
+    let going_back = goes_back().expect("nothing goes back there yet");
+    let refused = leaving::not_movable(&old.db(), &session(), &here).expect_err("goes back");
+    assert!(refused.message.contains("earlier message"), "{refused:?}");
+    // One that began while the move waited for the turn to end.
+    let quiet = computer::quiet(&here).await.expect("quiet");
+    let still = computer::stand_still(&old.state, &here, &session(), quiet).await;
+    assert!(still.is_err(), "its agent was stopped");
+    drop(going_back);
+    leaving::not_movable(&old.db(), &session(), &here).expect("movable");
+    // And one that begins while it stands still, also in a chat that is no coordinator.
+    let quiet = computer::quiet(&here).await.expect("quiet");
+    let still = computer::stand_still(&old.state, &here, &session(), quiet).await;
+    let still = still.expect("it stands still");
+    let refused = goes_back().err().expect("it is moving");
+    assert!(refused.message.contains("another computer"), "{refused:?}");
+    drop(still);
+    goes_back().expect("it goes on here");
+}
+
 #[test]
 fn a_dropped_move_never_opens_and_leaves_nothing() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
@@ -360,6 +390,55 @@ fn a_dropped_move_never_opens_and_leaves_nothing() {
 
     durable::write(&old.db(), |step| ledger::take_back(step, &parcel.move_id)).expect("back");
     assert!(old.may_start(&here));
+}
+
+/// The other computer's Ghostex is older and doesn't know one of the records: it refuses before the
+/// key is out. Nothing is there then, all of it is still here, and it goes once that one is updated.
+#[test]
+fn a_computer_that_does_not_know_a_record_leaves_the_coordinator_whole() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let led = coordinators::list_open_threads(&old.db()).expect("workers");
+    coordinators::set_thread_observed_working(&old.db(), &led[0].project_id, &led[0].session_id)
+        .expect("works");
+    let kept = |on: &Computer, key: &Key| records::Records::read(&on.db(), key).expect("records");
+    let owes = |on: &Computer, key: &Key| {
+        let row = format!("coordinatorAllDoneOwed/{}/{}", key.0, key.1);
+        coordinators::read_metadata(&on.db(), &row).expect("note")["owed"] == true
+    };
+    let before = kept(&old, &here);
+    assert!(owes(&old, &here));
+
+    let mut parcel = old.pack(&here, &new);
+    let mut contents: Value = parcel.open().expect("contents");
+    let own = contents["records"]["own"].as_object_mut().expect("own");
+    own.insert("coordinatorNotKnownThere/{}".into(), json!("{}"));
+    let contents: parcel::Contents = serde_json::from_value(contents).expect("contents");
+    parcel.fill(&contents).expect("filled");
+    for _ in 0..2 {
+        let refused = new.receive(&parcel).expect_err("refused");
+        assert!(refused.message.starts_with("Update Ghostex"), "{refused:?}");
+    }
+    arriving::drop_it(&new.state, &new.db(), &parcel.move_id).expect("dropped");
+    let there: i64 = new
+        .db()
+        .query_row("SELECT COUNT(*) FROM coordinators", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(there, 0);
+
+    assert!(durable::write(&old.db(), |step| ledger::end(step, &parcel.move_id)).expect("ended"));
+    assert!(old.may_start(&here) && old.has(&here) && owes(&old, &here));
+    assert_eq!(kept(&old, &here), before);
+    assert_eq!(old.queued(&here), ["What about the door?"]);
+    let still = coordinators::list_open_threads(&old.db()).expect("workers");
+    assert_eq!(still.len(), 1);
+    assert!(still[0].observed_working);
+
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    assert!(owes(&new, &key(&there)));
 }
 
 #[test]
@@ -787,7 +866,9 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     };
     let here = old.with_coordinator();
     let gives = |key: &Key, text: &str, ago: i64| {
-        handed_over::note(&row(&old, key), [text; 3], &[], now_ms() - ago);
+        let by = handed_over::Handing::begin();
+        handed_over::note(&by, &row(&old, key), [text; 3], &[], now_ms() - ago);
+        by
     };
 
     // Not what is long over, what waits anyway, a command, or a send that failed.
@@ -797,18 +878,20 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     gives(&here, &waiting[0], 2_000);
     gives(&here, "/compact", 2_000);
     gives(&here, "Order the glass", 2_000);
-    gives(&here, "Never got there", 0);
-    handed_over::forget(&here, now_ms() - 1_000);
+    // One that began later went through before the other failed.
+    let failed = gives(&here, "Never got there", 1_000);
+    gives(&here, "Paint the door", 500);
+    handed_over::forget(&here, &failed);
     assert!(
         back(&old, &here, false).is_err(),
         "its agent may still write"
     );
     assert!(marked(&old, &here).is_empty());
     back(&old, &here, true).expect("back");
-    assert_eq!(marked(&old, &here), ["Order the glass"]);
-    assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+    assert_eq!(marked(&old, &here), ["Order the glass", "Paint the door"]);
+    assert_eq!(old.queued(&here).len(), waiting.len() + 2);
     back(&old, &here, true).expect("back");
-    assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+    assert_eq!(old.queued(&here).len(), waiting.len() + 2);
 
     // An agent that works, waits for the user or was stopped can hold one from long before. What
     // went to an earlier conversation isn't looked for in this one.
@@ -842,7 +925,7 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     let secret = old.let_go(&parcel, &on).expect("the key");
     new.open(&parcel, &secret).expect("open");
     let there = key(&on);
-    assert_eq!(marked(&new, &there), ["Order the glass"]);
+    assert_eq!(marked(&new, &there), ["Order the glass", "Paint the door"]);
     let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
     let next = queue.expect("queue").deliverable_head().cloned();
     assert_eq!(next.expect("next").text, waiting[0]);
@@ -859,6 +942,29 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
         (&glass["unsure"], &glass["paused"]),
         (&json!(true), &json!(true))
     );
+}
+
+#[test]
+fn a_coordinator_whose_account_keeps_its_chats_apart_stays() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let db = old.db();
+    let look = || look::about(&old.state, &db, &here).expect("look").0["refused"].clone();
+    let mut runtime = crate::agents::object_field(
+        &look::about(&old.state, &db, &here).unwrap().1,
+        "runtimeSettings",
+    );
+    runtime.insert("accountId".into(), json!("claude-2"));
+    DomainRepository::new(&db, old.id())
+        .update_session(&params(json!({
+            "projectId": here.0, "sessionId": here.1, "runtimeSettings": runtime,
+        })))
+        .expect("account");
+    assert_eq!(look(), Value::Null);
+    crate::accounts::apart::save(&db, "claude-2", true).expect("kept apart");
+    let words = look();
+    let words = words.as_str().expect("refused");
+    assert!(words.contains("keeps its chats apart"), "{words}");
 }
 
 #[test]
@@ -1111,8 +1217,15 @@ fn a_computer_that_lost_everything_gets_it_again_as_the_same_chat() {
         )
         .expect("the id it had");
     let again = leaving::pack_again(&old.state, &old.db(), &parcel.move_id).expect("again");
-    let receive =
-        |chat: &str| arriving::receive(&new.state, again["pack"].clone(), &new.project, Some(chat));
+    let receive = |chat: &str| {
+        arriving::receive(
+            &new.state,
+            again["pack"].clone(),
+            &new.project,
+            Some(chat),
+            Vec::new(),
+        )
+    };
     // Another chat has the id by now: it can't be given to this one.
     let taken = new.chat("Painter", json!({ "agentName": "claude" }));
     assert!(receive(&taken.1).is_err());
@@ -1239,13 +1352,13 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         );
     }
 
-    // Another switch stays in the command, so it is refused in words.
+    // A mode switch steps back too when the move starts it asking (accept_all.rs `with_own_mode`),
+    // so it starts there asking as it did.
     let edits = "/opt/team/start-claude --permission-mode acceptEdits";
-    let refused = there(edits, &asked);
-    let words = refused["refused"].as_str().expect("refused");
-    assert!(
-        words.contains("Team Claude") && words.contains("Laptop"),
-        "{words}"
+    let fine = there(edits, &asked);
+    assert_eq!(
+        (&fine["refused"], &fine["approval"]),
+        (&Value::Null, &asked)
     );
     // One that did as much already does nothing more there.
     let same = json!({ "chat": "ask", "command": AcpApprovalLevel::AutoEdits });
@@ -1401,3 +1514,6 @@ fn a_card_to_take_over_a_coordinator_here_stays_here() {
     assert!(asks(&old, &here).is_empty());
     assert!(!takeover::has_any_pending_tag(&old.db(), &here, &tag));
 }
+
+#[path = "crew_steps_tests.rs"]
+mod crew_steps;

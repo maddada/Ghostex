@@ -58,6 +58,7 @@ pub fn show(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effec
         effects.push(Effect::Open(crate::effect::OpenTarget::Url {
             url,
             external: false,
+            step: None,
         }));
         return effects;
     }
@@ -154,6 +155,122 @@ pub(super) fn step(count: usize, at: Option<usize>) -> usize {
 pub fn jump_to_id(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
     state.questions.open_questions.last = Some(id.to_string());
     show(state, context, id)
+}
+
+/// `jumpToQuestion {id, list: true}`: a row of Chat Resources clicked. The list marks it as last
+/// opened, and a page gets Previous and Next through the pages the list shows now.
+pub fn open_from_list(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
+    let steps = listed_pages(state, context, true);
+    let page = steps.iter().any(|step| step == id);
+    let list = &mut state.questions.open_questions;
+    list.last_opened = Some(id.to_string());
+    list.steps = steps;
+    state.core.request_publish();
+    // A form or chart opens in the floating modal, and the ? pill's next step stays where it was.
+    if !page {
+        return show(state, context, id);
+    }
+    let effects = jump_to_id(state, context, id);
+    with_place(state, id, effects)
+}
+
+/// `stepPage {from, back}`: Previous or Next pressed on the page `from`. A page that can no longer
+/// be opened is passed over; past the ends nothing happens.
+///
+/// CDXC:SessionChat 2027-01-01 DECISION:
+/// User, of the page "Going through your Live pages", picked "Yes, with arrows": a Live page opened from Chat Resources has Previous and Next, which go through the list as it was filtered.
+pub fn step_page(
+    state: &mut ChatState,
+    context: &ChatContext,
+    from: &str,
+    back: bool,
+) -> Vec<Effect> {
+    // A page brought back from its pill after the list opened something else, under other words.
+    if !state
+        .questions
+        .open_questions
+        .steps
+        .iter()
+        .any(|id| id == from)
+    {
+        state.questions.open_questions.steps = listed_pages(state, context, false);
+    }
+    let steps = &state.questions.open_questions.steps;
+    let Some(at) = steps.iter().position(|id| id == from) else {
+        return Vec::new();
+    };
+    let opens = |id: &&String| page_url(state, id).is_some();
+    let ahead = if back {
+        steps[..at].iter().rfind(opens)
+    } else {
+        steps[at + 1..].iter().find(opens)
+    };
+    let Some(id) = ahead.cloned() else {
+        return Vec::new();
+    };
+    // Stepped past the rows the list shows before its "Show all": it opens again with that row in it.
+    let past_first_page = listed_rows(state, context, true)
+        .filter(|(section, _)| !always_whole(section))
+        .position(|(_, row)| row.id == id)
+        .is_some_and(|at| at >= LIST_PAGE);
+    if past_first_page {
+        more(state);
+    }
+    state.questions.open_questions.last_opened = Some(id.clone());
+    state.core.request_publish();
+    let effects = jump_to_id(state, context, &id);
+    with_place(state, &id, effects)
+}
+
+/// The ids of the list's pages in the order it shows them (`listed_rows`).
+fn listed_pages(state: &ChatState, context: &ChatContext, filtered: bool) -> Vec<String> {
+    listed_rows(state, context, filtered)
+        .filter(|(_, row)| row.kind == "page")
+        .map(|(_, row)| row.id)
+        .collect()
+}
+
+/// The list's rows in the order it shows them, each with its section's id, under the list's filter
+/// and search words when `filtered`, the rows behind "Show all" included.
+fn listed_rows(
+    state: &ChatState,
+    context: &ChatContext,
+    filtered: bool,
+) -> impl Iterator<Item = (String, QuestionListRow)> {
+    let list = &state.questions.open_questions;
+    let (filter, query) = if filtered {
+        (list.filter.clone(), list.query.to_lowercase())
+    } else {
+        Default::default()
+    };
+    let words: Vec<String> = query.split_whitespace().map(str::to_string).collect();
+    let stars = crate::questions::later::starred_page_ids(state);
+    list_rows(state, context, false)
+        .into_iter()
+        .flat_map(|section| {
+            let id = section.id;
+            section.rows.into_iter().map(move |row| (id.clone(), row))
+        })
+        .filter(move |(_, row)| {
+            let starred = row.kind == "page" && stars.contains(&row.id);
+            filter_shows(&filter, &row.kind, starred) && row_matches(row, &words)
+        })
+}
+
+/// Says on the opened page `id` where it stands among the pages to step through.
+fn with_place(state: &ChatState, id: &str, mut effects: Vec<Effect>) -> Vec<Effect> {
+    let steps = &state.questions.open_questions.steps;
+    if let Some(at) = steps.iter().position(|step| step == id) {
+        for effect in &mut effects {
+            if let Effect::Open(crate::effect::OpenTarget::Url { step, .. }) = effect {
+                *step = Some(crate::effect::PageStep {
+                    at: at as u32 + 1,
+                    of: steps.len() as u32,
+                });
+            }
+        }
+    }
+    effects
 }
 
 /// `openResource {id}`: a row of the list clicked. A form or chart opens in the floating modal and

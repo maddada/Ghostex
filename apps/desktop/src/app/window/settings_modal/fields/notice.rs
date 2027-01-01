@@ -77,7 +77,7 @@ pub(crate) fn service_unreachable_state<V: 'static>(
                 .line_height(px(19.0))
                 .text_color(hsla(p.muted))
                 .child(
-                    "This page comes from Ghostex's background service, which isn't answering. It usually comes back by itself.",
+                    ghostex_i18n::tr("This page comes from Ghostex's background service, which isn't answering. It usually comes back by itself."),
                 ),
         )
         .child(div().mt(px(8.0)).child(settings_button(
@@ -124,7 +124,7 @@ pub(crate) fn raw_details(
             .text_color(hsla(p.muted))
             .hover(|this| this.text_color(hsla(p.foreground)))
             .child(settings_icon(icon, 14.0, p.muted))
-            .child(label)
+            .child(crate::app::window::native_modal_kit::tr_text(label))
     };
     v_flex()
         .w_full()

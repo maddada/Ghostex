@@ -382,6 +382,9 @@ pub struct UnifiedFilterOptions {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnifiedSidebarView {
+    /// The order each unfolded coordinator's threads are drawn in, for the host to put in
+    /// `UnifiedFolds::worker_order` so the next builds keep it.
+    pub worker_order: crate::sidebar_view::WorkerOrder,
     pub drafts: Vec<UnifiedRow>,
     pub pinned: Vec<UnifiedRow>,
     pub active: Vec<UnifiedRow>,
@@ -534,18 +537,20 @@ fn repos_of(view: &SidebarView) -> BTreeMap<String, RepoIdentity> {
         let Some(context) = &group.core.project_context else {
             continue;
         };
-        by_project.insert(
-            context.project_id.clone(),
-            repo_identity(
-                context.git_remote_origin_url.as_deref(),
-                &context.path,
-                context
-                    .worktree
-                    .as_ref()
-                    .map(|worktree| worktree.parent_project_path.as_str()),
-                &group.core.title,
-            ),
+        let mut identity = repo_identity(
+            context.git_remote_origin_url.as_deref(),
+            &context.path,
+            context
+                .worktree
+                .as_ref()
+                .map(|worktree| worktree.parent_project_path.as_str()),
+            &group.core.title,
         );
+        // A bot's folder is named by the bot's id.
+        if let Some(bot) = &context.gbot {
+            identity.label.clone_from(&bot.name);
+        }
+        by_project.insert(context.project_id.clone(), identity);
     }
     by_project
 }
@@ -908,11 +913,15 @@ pub fn build_unified_sidebar_folded(
     let rows = super::tree::nest_unified_rows(rows, folds, filter, settings, now_ms);
     let total = rows.len();
     let mut view = UnifiedSidebarView {
+        worker_order: super::tree::orders_of(&rows),
         passing,
         options,
         repo_icons: repo_icons.picked(),
         total,
-        deadline_ms: super::tree::tree_deadline_ms(&rows, now_ms),
+        deadline_ms: (views.iter().filter_map(|view| view.rows_wait_until_ms))
+            .map(|at| at as i64)
+            .chain(super::tree::tree_deadline_ms(&rows, now_ms))
+            .min(),
         ..Default::default()
     };
     for row in rows.into_iter().filter(|row| row.subtree_matched) {
@@ -1086,6 +1095,7 @@ fn active_project_groups(
         groups.push(ActiveGroup {
             owner,
             rows: sessions.iter().map(|it| it.row.as_ref()).collect(),
+            gbot: (group.core.project_context.as_ref()).and_then(|project| project.gbot.as_ref()),
         });
     }
     let group_of = |project: &ProjectKey| project.to_sidebar_group_id();

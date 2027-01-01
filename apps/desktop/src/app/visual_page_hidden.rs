@@ -216,6 +216,20 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// Closes the page whose Previous or Next opened the one shown now, which put it aside: going
+    /// through many pages leaves no row of pills behind. Its draft stays with it, as on ×.
+    pub(crate) fn close_stepped_visual_pages(&mut self, cx: &mut gpui::Context<Self>) {
+        let stepped: Vec<u64> = self
+            .hidden_visual_pages
+            .iter()
+            .filter(|page| page.view.read(cx).stepped_away())
+            .map(|page| page.key)
+            .collect();
+        for key in stepped {
+            self.close_hidden_visual_page(key, cx);
+        }
+    }
+
     /// The hidden page showing `url`, to bring back instead of opening the page a second time.
     pub(crate) fn hidden_visual_page_showing(&self, url: &str, cx: &gpui::App) -> Option<u64> {
         self.hidden_visual_pages

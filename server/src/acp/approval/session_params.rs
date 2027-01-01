@@ -73,6 +73,57 @@ fn value_has_non_empty_text(val: Option<&Value>) -> bool {
         .is_some_and(|s| !s.trim().is_empty())
 }
 
+/// Who asks for a new session, for what the request may name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreateBy {
+    /// One of the user's own devices, or the user on a connected computer.
+    User,
+    /// A connected computer where the user did not act: an agent there, or its gxserver. Names what
+    /// an agent here may, and also the thread and chat marks only that computer knows.
+    OtherComputer,
+    Agent,
+}
+
+/// [`guard_create_session_params`] for the caller of a request, with a connected computer's own
+/// words for a refusal (connected_computers/user_acted.rs).
+pub(crate) fn guard_create_from(
+    caller: &crate::security::Principal,
+    params: &Map<String, Value>,
+    strip_raw_launch_plan: bool,
+) -> Result<Map<String, Value>, DomainStateError> {
+    let by = match caller {
+        caller if caller.may_raise_level() => CreateBy::User,
+        crate::security::Principal::Peer { .. } => CreateBy::OtherComputer,
+        _ => CreateBy::Agent,
+    };
+    guard_create(params, by, strip_raw_launch_plan).map_err(|mut error| {
+        if let Some(message) = crate::connected_computers::user_acted::start_refusal(caller) {
+            error.message = message;
+        }
+        error
+    })
+}
+
+/// `words` when a start an agent here sends to another computer asks for more than that computer
+/// lets an agent start with, so it is refused before it leaves (connected_computers/relay.rs).
+pub(crate) fn start_raise_refusal(
+    endpoint: &str,
+    params: &Map<String, Value>,
+    words: impl FnOnce() -> String,
+) -> Option<String> {
+    let strip_raw_launch_plan = match endpoint {
+        "/api/createSession" => true,
+        "/api/createAgentSession" | "/api/createWorktreeSession" => false,
+        "/api/startSessionProvider" | "/api/wakeSession" => {
+            return value_has_non_empty_text(params.get("startupText")).then(words);
+        }
+        _ => return None,
+    };
+    guard_create(params, CreateBy::OtherComputer, strip_raw_launch_plan)
+        .is_err()
+        .then(words)
+}
+
 /// Guard and normalize session creation parameters across `/api/createSession`,
 /// `/api/createAgentSession`, and `/api/createWorktreeSession`:
 /// - Non-user-device callers (`Principal::Session`, guests, extensions) trying to force
@@ -89,8 +140,22 @@ pub fn guard_create_session_params(
     is_user_device: bool,
     strip_raw_launch_plan: bool,
 ) -> Result<Map<String, Value>, DomainStateError> {
+    let by = if is_user_device {
+        CreateBy::User
+    } else {
+        CreateBy::Agent
+    };
+    guard_create(params, by, strip_raw_launch_plan)
+}
+
+fn guard_create(
+    params: &Map<String, Value>,
+    by: CreateBy,
+    strip_raw_launch_plan: bool,
+) -> Result<Map<String, Value>, DomainStateError> {
+    let is_user_device = by == CreateBy::User;
     let mut cleaned = params.clone();
-    if !is_user_device {
+    if by == CreateBy::Agent {
         // Which coordinator on another computer started a session is named only by that
         // computer's own create (`start-thread --computer`, a connected computer, so a user
         // device) or one of the user's own doors here; an agent's create never names one
@@ -104,6 +169,19 @@ pub fn guard_create_session_params(
             .and_then(Value::as_object_mut)
         {
             runtime.remove(crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY);
+        }
+    }
+    if !is_user_device {
+        // A GBot's chat for another computer names the level the GBot has there.
+        let gbot_level = cleaned
+            .get("runtimeSettings")
+            .and_then(|runtime| runtime.pointer("/gbotHome/approval"))
+            .and_then(Value::as_str);
+        if by == CreateBy::OtherComputer && gbot_level.is_some_and(|level| level != "ask") {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: crate::acp::channel::RAISE_REFUSED.to_string(),
+            });
         }
         if let Some(raw_level) = cleaned
             .get("runtimeSettings")
@@ -192,18 +270,25 @@ pub fn guard_create_session_params(
         if !is_user_device {
             // Non-user-device callers may never spoof GBot chat metadata (`gbot` / `gbotHome`),
             // which Non-CLI `launch_plan.rs` reads to raise starting `acpApprovalLevel`.
+            // A connected computer opens a chat for a GBot of its own, whose level was read above.
             runtime.remove("gbot");
-            runtime.remove("gbotHome");
+            if by == CreateBy::Agent {
+                runtime.remove("gbotHome");
+            }
             // Nor Autopilot's supervisor mark, which starts the agent without asking
             // (`crate::autopilot::starts_without_asking`).
             runtime.remove(crate::autopilot::SUPERVISOR_LAUNCH_KEY);
             // Nor the commands and marks a wake or fork starts the agent with, nor which
             // conversation the session is and where its agent keeps it, nor what Ghostex Flow
             // notes about a chat: gxserver writes them itself.
+            let flow_keys: &[&str] = match by {
+                CreateBy::OtherComputer => &[crate::flow_agent::FLOW_CHAT_KEY],
+                _ => FLOW_RUNTIME_KEYS,
+            };
             for key in LAUNCH_RUNTIME_KEYS
                 .iter()
                 .chain(SESSION_CONVERSATION_KEYS)
-                .chain(FLOW_RUNTIME_KEYS)
+                .chain(flow_keys)
             {
                 runtime.remove(*key);
             }

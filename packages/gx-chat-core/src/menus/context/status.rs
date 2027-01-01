@@ -328,6 +328,9 @@ pub struct AgentAccount {
     #[serde(default)]
     pub usage: Vec<AccountUsageWindow>,
     pub reset_credits: Option<f64>,
+    /// The resets themselves, for what they are for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credit_details: Option<Vec<serde_json::Value>>,
     pub usage_updated_at: Option<String>,
     pub usage_error: Option<String>,
     #[serde(default)]

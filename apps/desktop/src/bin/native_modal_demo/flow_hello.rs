@@ -31,7 +31,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 match fails {
                     true => Err("Could not reach the feedback service. Check your internet connection and try again.".to_string()),
-                    false => Ok(SentReason {
+                    false => Ok(SentReason::Posted {
                         number: 1234,
                         url: "https://example.com/1234".to_string(),
                     }),

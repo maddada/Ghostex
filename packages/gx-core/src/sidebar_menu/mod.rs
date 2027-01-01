@@ -22,6 +22,9 @@ mod clone_on;
 mod collection;
 mod commands;
 mod copy;
+mod delete_chat;
+#[cfg(test)]
+mod delete_chat_tests;
 mod group;
 mod header;
 mod host;
@@ -36,6 +39,7 @@ mod menus;
 mod navigation;
 mod project;
 mod project_folders;
+mod project_picker;
 mod quick_fit;
 mod run_in_box;
 mod section;
@@ -71,15 +75,17 @@ pub use layout::{
     ENTRIES as SESSION_MENU_ENTRIES, MORE as SESSION_MENU_MORE,
 };
 pub use menus::{FocusedSessionMenuAction, SidebarMenus};
+pub use navigation::GX_AIR_FOLD_MESSAGE_TYPE;
 pub use navigation::{
     more_menu_row_rail_key, new_session_menu, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
     CHECK_OUT_FLOW_ACTION, CHECK_OUT_FLOW_LABEL, COLLAPSE_ALL_ICON, COMMANDS_ACTION,
     EXPAND_ALL_ICON, GX_AIR_MESSAGE_TYPE, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS,
     MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
+    NEW_SPACE_ACTION, SHOW_ONLY_TAGGED_LABEL, TOGGLE_PROJECTS_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 pub use project::unified_delete_worktree_menu;
 pub use project_folders::{folder_display_name, project_folder_menu};
+pub use project_picker::{same_name_notes, PROJECT_PICKER_PLACEHOLDER};
 pub use quick_fit::{
     fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, quick_tiles_that_fit_at,
     QUICK_TILE_GAP, QUICK_TILE_MIN_WIDTH,

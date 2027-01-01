@@ -21,7 +21,7 @@ mod draft_arrivals;
 mod drop_landing;
 pub mod extension_panel;
 pub(crate) mod folder_problem;
-mod gbots;
+pub(crate) mod gbots;
 mod groups;
 #[cfg(test)]
 mod hide_empty_tests;
@@ -57,11 +57,13 @@ mod session_notes_tests;
 pub(crate) mod session_slot;
 mod session_text;
 pub(crate) mod slot_hotkey;
+mod space_groups;
 mod space_landing;
 mod space_project_icon;
 #[cfg(test)]
 mod space_project_icon_tests;
 mod space_sleep;
+mod space_start;
 mod space_switch;
 pub(crate) mod spaces;
 pub(crate) mod status_tags;
@@ -77,8 +79,11 @@ pub(crate) use threads::{
 };
 pub(crate) mod view;
 mod work;
+mod worker_order;
 pub(crate) mod workspaces;
 mod worktree_fold;
+pub(crate) use worker_order::{crew_order, WorkerFacts};
+pub use worker_order::{CrewOrder, WorkerOrder};
 
 pub use active_projects::{
     project_list_merges_machines, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL,
@@ -90,7 +95,7 @@ pub use armed_actions::{
 pub use assemble::{
     collection_groups, foldable_project_ids, owner_project_group_id, toggle_all_project_ids,
 };
-pub use chief::{ChiefRowView, HomeHeaderView};
+pub use chief::{ChiefRowView, HomeHeaderView, CHIEF_TITLE};
 pub use close_successor::{
     close_project_group_is_active, close_project_successor_candidates,
     close_project_successor_group_order, first_awake_successor_session_id, is_awake_successor_row,
@@ -137,8 +142,8 @@ pub use machine_switch::{
 pub use machine_tab_layout::{
     machine_tab_layout, machine_tab_reveal_offset, machine_tabs_out_of_view, MachineTabLayout,
 };
-pub use machines::{finished_turn_waits_for_crew, ghostex_ai_status};
-pub use merged_order::MergedProjectRow;
+pub use machines::{finished_turn_waits_for_crew, ghostex_ai_activity, ghostex_ai_status};
+pub use merged_order::{merged_projects_as_drawn, MergedProjectRow};
 pub use model::{RetiredSidebarCache, SidebarUpdateWork, SidebarViewModel};
 pub use narrow_column::{
     column_entries, column_last_chat_at_home, column_space_at_home, column_status_of_home,
@@ -156,11 +161,16 @@ pub use projects::{
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };
-pub use same_project::copies_on_other_computers;
+pub use same_project::{copies_on_other_computers, same_project_keys};
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
+pub use space_groups::{SpaceGroups, SpacePlace};
 pub use space_landing::space_landing_project_ids;
 pub use space_sleep::{plan_space_sleep, SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope};
+pub use space_start::{
+    has_any_space, next_space_look, space_start_rows, space_suggestion_step, SpaceStartRow,
+    SPACE_SUGGESTION_STEPS,
+};
 pub use space_switch::{
     plan_space_switch_restore, plan_workspace_switch_restore, SpaceSwitchFocus,
 };

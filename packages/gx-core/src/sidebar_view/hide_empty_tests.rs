@@ -49,6 +49,7 @@ pub(super) fn build(
         })
         .collect();
     GroupBuild {
+        worker_order: Default::default(),
         core: Arc::new(GroupCore {
             group_id: format!("project:{project}"),
             storage_id: project.to_string(),
@@ -108,6 +109,7 @@ fn view_of(
         placed: &Default::default(),
         listed_in: &Default::default(),
         active_facts: &Default::default(),
+        ghostex_ai_not_drawn: &[],
         plans: &plans,
         builds: &builds,
         meta: &meta,

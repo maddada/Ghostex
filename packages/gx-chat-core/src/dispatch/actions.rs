@@ -48,7 +48,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ToggleSummary
         | ActionKind::SetVerbose
         | ActionKind::SetDetailLevel
-        | ActionKind::SetQuietView
         | ActionKind::LoadWork
         | ActionKind::RewindOpen
         | ActionKind::RewindCancel
@@ -81,6 +80,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InlineAnswerText
         | ActionKind::PreviousQuestion
         | ActionKind::JumpToQuestion
+        | ActionKind::StepPage
         | ActionKind::QuestionForLater
         | ActionKind::ImportPageAnswers
         | ActionKind::ExportPage
@@ -108,6 +108,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::AsyncQuestionSend
         | ActionKind::AsyncQuestionSkip
         | ActionKind::DismissNotice
+        | ActionKind::StopAsking
         | ActionKind::SignInCode
         | ActionKind::NoticePrimary
         | ActionKind::NoticeSecondary => Family::Questions,
@@ -130,6 +131,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash
         | ActionKind::RestoreReturned
+        | ActionKind::BoxAnswersPlaced
         | ActionKind::ApplyReturned
         | ActionKind::RestoreSubmission
         | ActionKind::EditUnsent
@@ -162,6 +164,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::TakeBackQueued
         | ActionKind::Unsend
         | ActionKind::SendWaitingNow
+        | ActionKind::QueueWaiting
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle
@@ -250,6 +253,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxStatuses
         | ActionKind::InboxReview
         | ActionKind::InboxPings
+        | ActionKind::InboxSearch
         | ActionKind::InboxCatchUp
         | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
@@ -507,6 +511,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxStatuses
         | ActionKind::InboxReview
         | ActionKind::InboxPings
+        | ActionKind::InboxSearch
         | ActionKind::InboxCatchUp
         | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
@@ -607,6 +612,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::InboxStatuses
             | ActionKind::InboxReview
             | ActionKind::InboxPings
+            | ActionKind::InboxSearch
             | ActionKind::InboxCatchUp
             | ActionKind::InboxAnswer
             | ActionKind::RunNeedsYouCommand

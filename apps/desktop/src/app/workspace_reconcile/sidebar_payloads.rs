@@ -141,6 +141,10 @@ impl GhostexGpuiApp {
             self.open_gpui_settings_tab_from_new_thread_picker("sharing", cx);
             return;
         }
+        if session_id.starts_with(crate::notification_feed::reset_banners::FEEDBACK_BANNER_PREFIX) {
+            self.open_gpui_feedback_modal(true, cx);
+            return;
+        }
         if let Some(account_id) = session_id
             .strip_prefix(crate::notification_feed::reset_banners::ACCOUNT_RESET_BANNER_PREFIX)
         {
@@ -347,7 +351,7 @@ impl GhostexGpuiApp {
                 }
                 Ok(GpuiSidebarNativeProjectPathActionResult::Opened) => {}
                 Err(message) => {
-                    this.dispatch_gpui_app_modal_toast("warning", failure_title, &message, cx);
+                    this.dispatch_gpui_sidebar_toast("warning", failure_title, &message, cx);
                 }
             });
         })

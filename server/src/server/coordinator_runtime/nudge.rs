@@ -88,6 +88,8 @@ pub(super) fn idle_wait_report(
     thread: &ThreadRecord,
     session: &Value,
     turn_open: bool,
+    resting: bool,
+    told: &mut Option<HashSet<SessionKey>>,
     now: i64,
 ) -> Option<ReportKind> {
     let since = parse_iso_ms_opt(
@@ -121,7 +123,29 @@ pub(super) fn idle_wait_report(
         .get(&key)
         .is_some_and(|turn| turn.answered_job_reminder);
     let watch = memory.idle_waits.get_mut(&key)?;
-    let due = watch.observe(session, thread, turn_open, answered, now);
+    // Its Claude cloud subworkers work, and Ghostex wakes it when they are done
+    // (claude_cloud/subworker.rs): nothing to nudge, and the idle clock starts after.
+    if resting {
+        watch.hold(now);
+        return None;
+    }
+    let mut due = watch.observe(session, thread, turn_open, answered, now);
+    // A worker that tells its coordinator itself is not judged by the words of its last message: it
+    // named its wait, or was asked (coordinators/worker_words.rs). Its clock stands meanwhile, so
+    // no red dot comes of it either.
+    if matches!(
+        watch.reason(),
+        Some(
+            coordinators::IdleWaitReason::SaidWaiting
+                | coordinators::IdleWaitReason::SaidCarryingOn
+        )
+    ) && told
+        .get_or_insert_with(|| coordinators::threads_told(db, coordinators::TELL_COMMAND))
+        .contains(&key)
+    {
+        watch.hold(now);
+        due = None;
+    }
     if let Some(progress) = watch.unsaved() {
         if coordinators::save_idle_progress(db, &thread.project_id, &thread.session_id, progress)
             .is_ok()

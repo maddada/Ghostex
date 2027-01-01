@@ -56,7 +56,10 @@ pub(crate) fn handle(
     caller: &Principal,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    let Principal::Peer { server_id, name } = caller else {
+    let Principal::Peer {
+        server_id, name, ..
+    } = caller
+    else {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Only another computer's Ghostex uses this.".to_string(),
@@ -65,6 +68,9 @@ pub(crate) fn handle(
     let op = text(params, "op");
     if op == "about" {
         return Ok(super::about::answer(state, server_id));
+    }
+    if op == "readUsage" {
+        return usage::answer_read_usage(state, server_id, params);
     }
     // CDXC:Security 2026-12-28 WHY:
     // A link that only lets the two computers' agents talk (`ghostex computers add`) counts as a

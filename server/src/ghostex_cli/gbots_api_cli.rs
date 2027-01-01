@@ -14,12 +14,13 @@ pub(crate) const API_HELP: &str = "  ghostex gbots api [status] <bot> [--json]  
                                                  last use, and the command to paste
   ghostex gbots api on <bot> [--label <who uses it>] [--json]
                                                  Let apps message it: makes its key and prints it
-                                                 once (asks for your approval; yours alone)
-  ghostex gbots api new-key <bot> [--label <who>] A new key; the old one stops working (asks)
+                                                 once (yours alone)
+  ghostex gbots api new-key <bot> [--label <who>] A new key; the old one stops working (yours
+                                                 alone)
   ghostex gbots api off <bot>                    Stop it; its key stops working
   ghostex gbots api share-memory <bot> on|off     Let its chats for apps read its memory and
                                                  your shared preferences (off by default;
-                                                 turning it on asks for your approval)
+                                                 yours alone)
                                                  Apps on this computer (and devices that reach it
                                                  over SSH) POST {\"message\": \"…\"} to its address
                                                  with `Authorization: Bearer <key>` and get its
@@ -52,8 +53,7 @@ pub(crate) fn run_api(rest: &[String], flags: &Flags) -> CliResult<()> {
         _ => "api",
     };
     let mut params = json!({ "op": op, "bot": bot });
-    // A one-time nonce for this call and its approved repeat: gxserver shows the key only to the
-    // call whose nonce the approval was asked with (server/src/server/security_gates.rs).
+    // A one-time nonce for this call: gxserver makes no key without one (server/src/gbots/api/ops.rs).
     if matches!(op, "apiOn" | "apiNewKey") {
         params["keyNonce"] = json!(uuid::Uuid::new_v4().simple().to_string());
     }
@@ -113,9 +113,7 @@ pub(crate) fn run_api(rest: &[String], flags: &Flags) -> CliResult<()> {
         println!("\n{}\n", text(api, "command"));
         println!("{}", text(api, "reach"));
     } else if answer["message"].is_null() {
-        println!(
-            "{name}'s API is off. Turn it on with `ghostex gbots api on {name}` (it asks for your approval)."
-        );
+        println!("{name}'s API is off. Turn it on with `ghostex gbots api on {name}`.");
     }
     Ok(())
 }

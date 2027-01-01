@@ -24,6 +24,9 @@ pub(crate) struct AccountUsagePanel {
     pub(super) resets_open: bool,
     /// The Computers dropdown's menu is open (`computers.rs`).
     pub(super) computers_open: bool,
+    /// The Computers bar's window bounds from the last prepaint, so a second click on the bar
+    /// toggles the menu shut directly in both in-window and standalone popup windows.
+    pub(super) computers_bar_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The reset awaiting the inline "Use this reset?" confirmation, by `credit_keys` key.
     pub(super) confirming: Option<String>,
     pub(super) claiming: Option<String>,
@@ -33,6 +36,8 @@ pub(crate) struct AccountUsagePanel {
     pub(super) banner: Option<(String, String)>,
     /// Refresh now is reading the account's usage.
     refreshing: bool,
+    /// Plain explanation from the last Refresh now click when usage could not be refreshed.
+    refresh_notice: Option<String>,
     /// One idempotency key per reset, minted when it first enters confirmation and reused for every retry, so a retried claim can never spend a second reset.
     request_ids: HashMap<String, String>,
     pub(super) model_focus: FocusHandle,
@@ -57,7 +62,7 @@ pub(crate) struct AccountUsagePanel {
     fold_shown: Rc<Cell<f32>>,
     body_height: Rc<Cell<f32>>,
     /// The scroll area's height this frame, which the fold fills while it moves.
-    viewport: f32,
+    pub(super) viewport: f32,
     logo: Arc<gpui::Image>,
     pub(super) now: i64,
     tick: gpui::Task<()>,
@@ -81,6 +86,7 @@ impl AccountUsagePanel {
             models_open: false,
             resets_open: false,
             computers_open: false,
+            computers_bar_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
             revealed: false,
             reveal: None,
             resets_fold: crate::fold_motion::FoldMotion::settled(true),
@@ -94,6 +100,7 @@ impl AccountUsagePanel {
             claimed: HashSet::new(),
             banner: None,
             refreshing: false,
+            refresh_notice: None,
             request_ids: HashMap::new(),
             model_focus: cx.focus_handle().tab_index(0),
             reset_focus: cx.focus_handle().tab_index(0),
@@ -144,6 +151,7 @@ impl AccountUsagePanel {
         self.now = now();
         if stamp_changed {
             self.tick = Self::start_tick(cx);
+            self.refresh_notice = None;
         }
         if self.claiming.is_none() {
             self.claimed.clear();
@@ -490,11 +498,11 @@ impl AccountUsagePanel {
             } else if self.account["signedOutHere"] == true && !old && !stale {
                 "Signed out here"
             } else if !self.account["longToken"].is_null() {
-                // A one-year token has nothing to refresh, so nothing failed: amber, the computer
-                // and the age say it, and the age isn't cut off.
-                ""
+                if stale || old { "Old" } else { "" }
             } else if stale && self.account["provider"] == "claude" {
                 "Refresh failed"
+            } else if stale {
+                "Old"
             } else if old {
                 "No newer reading"
             } else {
@@ -570,6 +578,7 @@ impl AccountUsagePanel {
             return;
         }
         self.refreshing = true;
+        self.refresh_notice = None;
         cx.notify();
         let key = self.account["readingKey"]
             .as_str()
@@ -578,15 +587,20 @@ impl AccountUsagePanel {
         let (app, panel) = (self.main_app.clone(), cx.entity().downgrade());
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.refresh_account_usage_now(&key, cx, move |cx| {
-                    let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
+                app.refresh_account_usage_now(&key, cx, move |result, cx| {
+                    let _ = panel.update(cx, |panel, cx| panel.finish_refresh(result, cx));
                 });
             });
         });
     }
 
-    pub(crate) fn finish_refresh(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn finish_refresh(
+        &mut self,
+        result: Result<(), String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.refreshing = false;
+        self.refresh_notice = result.err();
         cx.notify();
     }
 
@@ -723,8 +737,8 @@ pub(super) fn section_label(title: impl Into<SharedString>) -> gpui::Div {
 
 pub(super) const SECTION_LABEL_HEIGHT: f32 = 24.0;
 /// The Notifications body's padding.
-const BODY_PADDING: f32 = 10.0;
-const BODY_PADDING_TOP: f32 = 8.0;
+pub(super) const BODY_PADDING: f32 = 10.0;
+pub(super) const BODY_PADDING_TOP: f32 = 8.0;
 /// Between the account section and the history section, like UNREAD and READ.
 pub(super) const SECTION_GAP: f32 = 10.0;
 
@@ -762,7 +776,16 @@ impl Render for AccountUsagePanel {
             }
             window.request_animation_frame();
         }
-        let notice = shown_notice(&self.account, self.now).map(|notice| self.render_notice(notice));
+        let shown = shown_notice(&self.account, self.now);
+        let notice = match (shown, self.refresh_notice.as_deref()) {
+            (Some(existing), _) if existing.button.is_some() => Some(existing),
+            (_, Some(message)) => Some(AccountNotice {
+                message: message.to_string(),
+                button: None,
+            }),
+            (existing, None) => existing,
+        }
+        .map(|notice| self.render_notice(notice));
         let computers = super::computers::computers_card(&self.account)
             .map(|card| self.render_computers(card, cx));
         let panel = cx.entity().downgrade();
@@ -815,7 +838,11 @@ impl Render for AccountUsagePanel {
                         // "reported", so nothing asked again. The popup's real height is compared
                         // too; fitting to an unchanged frame is a no-op, so a popup capped by the
                         // window settles instead of looping.
-                        let actual = window.viewport_size().height.as_f32();
+                        let actual =
+                            crate::app::titlebar::in_window_popup::titlebar_popup_viewport_height(
+                                window,
+                            )
+                            .as_f32();
                         if (reported.get() - height).abs() > 0.5 || (actual - height).abs() > 0.5 {
                             reported.set(height);
                             let panel = panel.clone();
