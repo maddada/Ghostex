@@ -452,12 +452,14 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
   return lab.wifi(phone, true);
 }
 
-/** The same steps with the computer on a line this slow, from the start of the app on. */
-const onSlowLine = (one: Case, oneWay: number, roundTrip: string): Case => ({
+/** The same steps with this round trip to the computer from the start of the app on, over the Wi-Fi at home and over mobile data. */
+const onSlowLine = (one: Case, roundTrip: number): Case => ({
   ...one,
-  title: `${one.title}; ${roundTrip} round trip`,
+  title: `${one.title}; ${roundTrip} ms round trip`,
   run(lab, phone, sent) {
-    lab.network.cable('home', { delay: oneWay, mbit: 100 });
+    // What is left for the slow cable after the Wi-Fi's 2 ms and the office's 7.5 ms each way.
+    lab.network.cable('home', { delay: roundTrip / 2 - 9.5, mbit: 100 });
+    lab.network.cable('cellular', { delay: roundTrip / 2 - 7.5, mbit: 20 });
     return one.run(lab, phone, sent);
   },
 });
@@ -716,8 +718,8 @@ const cases: Record<string, Case> = {
     lab.tailscaleSilent()
   ),
   '4a': away(10_000, true, 'tailscale'),
-  '4a3': onSlowLine(away(10_000, true, 'tailscale'), 140.5, '300 ms'),
-  '4a6': onSlowLine(away(10_000, true, 'tailscale'), 290.5, '600 ms'),
+  '4a3': onSlowLine(away(10_000, true, 'tailscale'), 300),
+  '4a6': onSlowLine(away(10_000, true, 'tailscale'), 600),
   '4b': away(10_000, false, 'tailscale'),
   '4h': {
     ...away(10_000, true, 'addressOnly'),
@@ -998,8 +1000,8 @@ const cases: Record<string, Case> = {
     route: 'tailscale',
     run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS),
   },
-  '5r3': onSlowLine(followsAfter(1000), 140.5, '300 ms'),
-  '5r6': onSlowLine(followsAfter(1000), 290.5, '600 ms'),
+  '5r3': onSlowLine(followsAfter(1000), 300),
+  '5r6': onSlowLine(followsAfter(1000), 600),
   '5f600': followsAfter(600),
   '5f700': followsAfter(700),
   '5f800': followsAfter(800),
