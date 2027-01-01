@@ -422,6 +422,29 @@ fn news_says_which_thread_it_came_from() {
     );
 }
 
+/// A thread's page stands only in the Inbox while it waits; marked Seen there it has its bubble,
+/// though its record still says it waits.
+#[test]
+fn a_page_has_its_bubble_once_it_was_marked_seen() {
+    use ghostex_gx_chat_core::transcript::published_pages::published_page_marks;
+    let id = "0123456789abcdef0123456789abcdef";
+    let mut state = coordinator(chat(), &[]);
+    *state.session.resource_index = vec![json!({
+        "id": id, "kind": "page", "title": "Lake pictures", "atMs": T0 + 30_000,
+        "status": "waiting", "url": format!("http://127.0.0.1:1/visual/{id}"),
+        "fromThread": { "title": "Lake page", "projectId": "P1a", "sessionId": "G1lak" },
+        "linkedFrom": "published", "awaitsSeen": true,
+    })]
+    .into();
+    assert!(published_page_marks(&state)[0].waits);
+    *state.session.removed_question_ids = vec![id.to_string()];
+    assert!(!published_page_marks(&state)[0].waits);
+    let bubble = format!("published-page:{id}");
+    assert!(compose(&state, None, false)
+        .iter()
+        .any(|row| row.id == bubble));
+}
+
 /// The coordinator answered with the same news a moment ago, so no line repeats it.
 #[test]
 fn a_line_does_not_repeat_the_reply_before_it() {
