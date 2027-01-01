@@ -19,6 +19,7 @@ use super::needs_you_command::{self, split_safe_words};
 use crate::action::UserAction;
 use crate::effect::Effect;
 use crate::menus::native_accounts::account_text;
+use crate::session::computer;
 use crate::state::ChatState;
 use crate::wire::ChatRpcMethod;
 
@@ -345,15 +346,21 @@ fn sign_in_card(state: &ChatState, row: &ConnectRow) -> Option<Value> {
             "action": needs_you_command::run_action(row.key, row.item, row.ask),
         })
     };
+    // The sign-in runs where the chat does, which may not be the computer in front of the user.
+    let computer = match computer::remote(state).map(|computer| computer.name.trim()) {
+        None => "this computer",
+        Some("") => "the chat's computer",
+        Some(name) => name,
+    };
     let error = run["error"].as_str().unwrap_or_default().trim();
     let waiting = matches!(run_state, "running" | "waiting");
     let (text, button) = match run_state {
         "" => (
-            format!("On {name}'s own page, in the browser on this computer."),
+            format!("On {name}'s own page, in the browser on {computer}."),
             start("Sign in", true),
         ),
         "running" | "waiting" => (
-            format!("Finish on {name}'s page on this computer. This moves on by itself."),
+            format!("Finish on {name}'s page on {computer}. This moves on by itself."),
             json!({
                 "label": "Stop",
                 "main": false,
@@ -451,5 +458,31 @@ mod tests {
         ] {
             assert_eq!(GithubToClaude::parse(&other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn hide_emails_masks_the_account() {
+        let connection = GithubToClaude::new("claude-3", "maddada/Ghostex").unwrap();
+        let command = connection.command();
+        let row = ConnectRow {
+            key: "needs-you:Q1",
+            item: "Q1",
+            ask: "",
+            title: GithubToClaude::TITLE,
+            detail: "",
+            command: &command,
+        };
+        let mut state = ChatState::default();
+        state.session.needs_you = Some(json!({ "connections": {
+            command.as_str(): { "account": "sam@example.com", "step": "github", "phase": "ask" },
+        } }));
+        let account = |state: &ChatState| {
+            github_card(state, &row, &connection, Value::Null, Value::Null)["account"].clone()
+        };
+        assert_eq!(account(&state), "sam@example.com");
+        state.core.hide_account_emails = true;
+        let masked = account(&state);
+        let masked = masked.as_str().unwrap();
+        assert!(!masked.is_empty() && !masked.contains("sam@"), "{masked}");
     }
 }
