@@ -373,6 +373,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "25f2fb96cf7004f8",
         changes: "- **Workers can move with you:** in Move Coordinator the user can tick \"Move all workers\" to take your workers to the other computer too. Mark a thread whose brief needs this very computer with `ghostex coordinator stays <ref>`, so it doesn't go along (`--off` takes the mark back).",
     },
+    CoordinatorRelease {
+        version: "2.61",
+        instructions: "e9bc9ca65363baa4",
+        changes: "- **A Live page with one question of 2-4 short choices reaches the user as a buttons card** with a link to its pictures. `ghostex show` does that by itself and says so, so never ask it again. The answer comes back as it does from any card.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

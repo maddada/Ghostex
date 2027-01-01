@@ -49,6 +49,24 @@ fn find(html: &str) -> Option<(Range<usize>, Value)> {
     Some((start..end, list))
 }
 
+/// `html` with its parts as they are drawn now, for good: without the list they could be drawn anew from.
+pub(crate) fn as_drawn(html: &str) -> String {
+    let Some((stretch, _)) = find(html) else {
+        return html.to_string();
+    };
+    let list = stretch.start + OPEN.len();
+    let drawn = html[list..]
+        .find("</script>")
+        .map_or(list, |end| list + end + "</script>".len());
+    let close = stretch.end - CLOSE.len();
+    [
+        &html[..stretch.start],
+        &html[drawn..close],
+        &html[stretch.end..],
+    ]
+    .concat()
+}
+
 /// What a page can have beside its parts.
 const FIELDS: [&str; 5] = ["title", "area", "summary", "chips", "parts"];
 
