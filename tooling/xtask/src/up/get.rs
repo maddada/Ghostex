@@ -161,7 +161,7 @@ fn pins(commit: &str) -> Res<Vec<(String, String)>> {
 }
 
 /// Why a library can't be moved or built from: that would lose something, or put unfinished work in the app.
-fn own_work(path: &str) -> Option<String> {
+fn own_work(path: &str, pin: &str) -> Option<String> {
     let folder = root().join(path);
     let changed = git_in(
         &folder,
@@ -180,6 +180,9 @@ fn own_work(path: &str) -> Option<String> {
         ));
     }
     let at = git_in(&folder, &["rev-parse", "HEAD"]).unwrap_or_default();
+    if at == pin {
+        return None;
+    }
     // Leaving a commit that a branch or GitHub holds loses nothing. An older version main once named is held by main, also when no branch here knows it: libraries are fetched one commit deep.
     let held = git_in(&folder, &["for-each-ref", "--count=1", "--contains", &at])
         .is_ok_and(|refs| !refs.is_empty())
@@ -204,11 +207,11 @@ fn own_work(path: &str) -> Option<String> {
 /// Stops before anything moves when a library has work of its own.
 pub fn check_libraries(news: &News) -> Res {
     // Also one that is at the right commit: its changes would be built into the app.
-    for (path, _) in pins(&news.newest)? {
+    for (path, pin) in pins(&news.newest)? {
         if path == PHONE_APP {
             continue;
         }
-        if let Some(why) = own_work(&path) {
+        if let Some(why) = own_work(&path, &pin) {
             bail!("{why}\nThen run cargo up again. Nothing was changed.");
         }
     }
@@ -241,7 +244,7 @@ pub fn libraries() -> Res {
         }
         if path == PHONE_APP {
             // Its pin moves often and the desktop app doesn't need it; a clean one follows, so the folder shows no change.
-            if own_work(&path).is_none() {
+            if own_work(&path, &pin).is_none() {
                 let _ = move_library(&path, &pin);
             }
             continue;
