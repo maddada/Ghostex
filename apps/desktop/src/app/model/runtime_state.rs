@@ -1162,6 +1162,10 @@ impl SourceCodeServerRuntimeOwner {
     /// One editor serves every folder of its computer, and says "the project" of the one it was
     /// last asked for: that is `target` from now on, if it is of the same computer.
     pub(crate) fn work_for(&mut self, target: SourceCodeServerRuntimeTarget) {
+        if self.warm_idle_since.is_some() {
+            // One that ended while it waited starts anew; without this it would say it failed.
+            let _ = self.refresh_child_exit();
+        }
         let same =
             |current: &SourceCodeServerRuntimeTarget| current.can_share_runtime_with(&target);
         if self.target.as_ref().is_some_and(same) {

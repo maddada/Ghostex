@@ -720,7 +720,10 @@ pub(crate) fn source_code_server_node_major(node_path: &Path) -> Option<u64> {
     } else {
         None
     };
-    if let Ok(mut guard) = cache.lock() {
+    // A failure is asked again: what the program was missing may be there by then.
+    if major.is_some()
+        && let Ok(mut guard) = cache.lock()
+    {
         guard.insert(cache_key, major);
     }
     major
