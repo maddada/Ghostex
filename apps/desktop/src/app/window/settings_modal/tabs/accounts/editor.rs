@@ -11,14 +11,13 @@
 //! filled Settings button (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
 //!
 //! CDXC:AgentProviders 2026-10-14 DECISION:
-//! User picked "Hide the account number (Swap slots) under Advanced" and "Hide the session badge (Account indicator) under Advanced, with its preview inline", and asked to "align the controls to the right side and text to the left in most cases (like we do in the General page of Settings)". The pane's rows are General-page rows with every text field and menu the same width; the badge's preview sits beside its field, so the separate Session icon preview row is gone.
+//! User picked "Hide the account number (Swap slots) under Advanced" and "Hide the session badge (Account indicator) under Advanced, with its preview inline", and asked to "align the controls to the right side and text to the left in most cases (like we do in the General page of Settings)". The pane's rows are General-page rows with every text field and menu the same width; the badge's preview sits beside its field, so the separate Session icon preview row is gone. Since 2027-01-01 (Q4166) the number stands on the page Manage opens instead of under Advanced.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FieldStates, Off, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
-    setting_row, settings_icon, settings_list_item, settings_section, settings_select,
-    settings_sized_button, settings_text_input, settings_text_input_with_disabled, switch_control,
-    tooltip_text,
+    FieldStates, Off, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
+    settings_list_item, settings_section, settings_select, settings_sized_button,
+    settings_text_input, settings_text_input_with_disabled, switch_control, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, helper_label, normalize_account_indicator_input};
@@ -27,7 +26,7 @@ use super::widgets::{TagTone, account_badge, account_mark, account_text, status_
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
