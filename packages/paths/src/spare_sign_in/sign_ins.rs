@@ -30,8 +30,9 @@ pub struct Login {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SignIns {
     Quiet,
-    /// Nothing says how it gets there, so it may ask the user for something. Only a click makes
-    /// one, in the terminal's pane, where the question can be read.
+    /// It gets there by a jump host or a proxy program, and nothing says what that needs. It may ask
+    /// the user for something or have each sign-in confirmed. Only a click makes one, in the
+    /// terminal's pane, where the question can be read, and none is kept.
     MayAsk,
     /// The user confirms each one, by a touch, a PIN or an approval. None is kept, or the next
     /// terminal would open without that.
@@ -286,7 +287,7 @@ pub(super) fn sign_ins(
             || (file.to_string_lossy().ends_with("_sk") && file.exists())
     });
     // The computer on the way and the program that leads there sign in by rules of their own, which
-    // aren't looked at: a key that is touched only for the way isn't seen.
+    // aren't looked at: a key that is touched only for the way isn't seen. So none is kept there.
     let way_asks = set("proxyjump") || set("proxycommand");
     if agent_asks || key_asks || set("pkcs11provider") {
         SignIns::Asks

@@ -18,8 +18,9 @@
 //!   within a minute.
 //! - Nothing is kept for a computer that isn't connected: every connection holds a [`SpareSignIn`],
 //!   and the last one that goes takes the spare with it.
-//! - No prompt comes up for it: where a sign-in may ask the user for something, none is made
-//!   without a click, and where the user confirms each one, none is kept ([`sign_ins`]).
+//! - No prompt comes up for it, and none stands in for one: where a sign-in may ask the user for
+//!   something, none is made without a click and none is kept. That is so where the user confirms
+//!   each one, and for every computer behind a jump host or a proxy program ([`sign_ins`]).
 //! SEE-ALSO: apps/desktop/src/app/helpers/remote/terminal_sign_in.rs (the app's side).
 
 mod hand_over;

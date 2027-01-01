@@ -640,7 +640,9 @@ test key in `GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY`) to test against a local copy
   socket is a file only the user's account can open, and whoever opens it is signed in on that
   computer without a key or a password. That is the same-user limit again: a program running as the
   user can already use the key or the ssh agent. Where every sign-in is confirmed by hand (a key
-  that is touched, an agent that asks), a waiting one would get around that, so none is kept.
+  that is touched, an agent that asks), a waiting one would get around that, so none is kept. None is
+  kept either for a computer behind a jump host or a proxy program (`ProxyJump`, `ProxyCommand`):
+  what the sign-in on the way asks for isn't looked at.
 
 Retired after 11.1.2 (user: "let's please stop limiting agents from talking to other projects this
 is dumb", and "please let agents manage other sessions like before"): the `reachOtherProject`

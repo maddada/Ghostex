@@ -120,9 +120,11 @@ fn sign_in(keeper: &Arc<Keeper>, login: Login, decide: &Sender<bool>) -> Option<
     let (made_with, sign_ins) = login.made_with()?;
     // A sign-in that may ask the user something is the terminal's own to make, where the question
     // can be read. So is one that just went wrong.
-    let quiet = sign_ins == SignIns::Quiet && !keeper.computer.may_ask(&made_with.login);
-    let new_one = quiet && !keeper.failed_with(&made_with);
-    let spare = keeper.take(&made_with);
+    let quiet = sign_ins == SignIns::Quiet;
+    let new_one =
+        quiet && !keeper.computer.may_ask(&made_with.login) && !keeper.failed_with(&made_with);
+    // What the agent holds isn't part of `made_with`. A spare this sign-in may not have ends here.
+    let spare = keeper.take(&made_with).filter(|_| quiet);
     if decide.send(spare.is_some() || new_one).is_err() {
         // The terminal has long begun its own.
         if let Some(spare) = spare {

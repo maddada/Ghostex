@@ -358,8 +358,7 @@ impl Keeper {
         let Some((made_with, sign_ins)) = offer.login.made_with() else {
             return;
         };
-        let may_wait = matches!(sign_ins, SignIns::Quiet | SignIns::MayAsk);
-        if !may_wait || !made_with.files_are_older_than(offer.since) {
+        if sign_ins != SignIns::Quiet || !made_with.files_are_older_than(offer.since) {
             return;
         }
         let port = self.computer.gxserver_port();

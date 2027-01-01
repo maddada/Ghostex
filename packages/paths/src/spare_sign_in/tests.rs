@@ -239,6 +239,22 @@ fn a_spare_made_with_another_ssh_config_is_not_used() {
 }
 
 #[test]
+fn a_spare_ends_when_the_agent_has_a_touched_key_by_then() {
+    let (lab, keeper) = Lab::new("added");
+    fs::write(lab.folder.join("config"), "identityagent /run/agent\n").unwrap();
+    fs::write(lab.folder.join("agent"), "ssh-ed25519 AAAA me\n").unwrap();
+    keeper.link_is_up(1);
+    ready(&lab, &keeper, 1);
+    let keys = "ssh-ed25519 AAAA me\nsk-ssh-ed25519@openssh.com AAAA me\n";
+    fs::write(lab.folder.join("agent"), keys).unwrap();
+    assert!(click(&keeper).is_none(), "the terminal's ssh asks for it");
+    soon("the spare ends", || lab.ended() == 1);
+    thread::sleep(Duration::from_millis(500));
+    assert!(!keeper.has_spare());
+    assert_eq!(lab.signed_in.load(SeqCst), 1, "no other is made");
+}
+
+#[test]
 fn an_unused_spare_ends() {
     let (lab, _) = Lab::new("unused");
     let keeper = Keeper::new(
@@ -346,28 +362,26 @@ fn the_sign_in_of_the_connect_becomes_the_spare() {
 
 #[test]
 fn nothing_that_may_ask_the_user_is_done_without_a_click() {
-    for (config, says) in [
-        ("pkcs11provider /usr/lib/token.so\n", SignIns::Asks),
-        ("proxyjump other.example\n", SignIns::MayAsk),
-        ("controlpath /home/me/.ssh/s-%C\n", SignIns::SharedByTheUser),
+    for (name, config) in [
+        ("token", "pkcs11provider /usr/lib/token.so\n"),
+        ("jump", "proxyjump other.example\n"),
+        ("proxy", "proxycommand asks %h\n"),
+        ("shared", "controlpath /home/me/.ssh/s-%C\n"),
     ] {
-        let (lab, keeper) = Lab::new(&format!("{says:?}"));
+        let (lab, keeper) = Lab::new(name);
         fs::write(lab.folder.join("config"), config).unwrap();
         keeper.link_is_up(1);
         thread::sleep(Duration::from_millis(400));
         assert!(click(&keeper).is_none(), "the terminal's ssh is left alone");
         assert_eq!(lab.signed_in.load(SeqCst), 0);
-        // The connect's own one waits only where the user doesn't confirm each of them.
+        // The connect's own one doesn't wait for a terminal either.
         let there = There(lab.clone());
         let (login, socket) = (there.login().unwrap(), there.new_socket().unwrap());
         drop(UnixListener::bind(&socket).unwrap());
         let master = Master::new(&login.ssh, socket);
         keeper.offer(login, SystemTime::now(), master);
-        if says == SignIns::MayAsk {
-            soon("it is kept", || keeper.has_spare());
-        } else {
-            soon("it ends", || lab.ended() == 1);
-        }
+        soon("it ends", || lab.ended() == 1);
+        assert!(!keeper.has_spare());
     }
     let (lab, keeper) = Lab::new("touched");
     fs::write(lab.folder.join("config"), "identityagent /run/agent\n").unwrap();
