@@ -1,39 +1,36 @@
-Ghostex puts the coding agents running on your computer in your pocket. Watch them work, answer their questions, approve their next step and start new work, wherever you are.
+When a coding agent stops to ask a question, you can answer from your phone. Ghostex shows you what the agent has done, which files it changed and what it needs from you.
 
-This app is the companion to Ghostex, the free desktop workspace for command-line coding agents such as Claude Code, Codex, OpenCode and Grok Build. It connects to Ghostex on your own Mac, Windows or Linux computer, so install Ghostex there first: ghostex.dev.
+You need Ghostex on a computer
+Install Ghostex on your Mac, Windows or Linux computer from ghostex.dev and set up a coding agent such as Claude Code, Codex or OpenCode. The agent runs on your computer, so leave it on and connected. You may need an account with the agent's provider.
 
-WATCH AND REPLY TO SESSIONS
-• Every agent session on every connected computer, grouped by project, with live status: working, done, or waiting for you.
-• A chat view of each conversation built for the phone: messages, tool calls, edited files and plans, easy to follow.
-• Answer an agent's questions and approve its next step right in the chat.
-• Send follow-ups, dictate or talk with the voice agent, and attach photos, screenshots and files.
-• Search the open and closed sessions on all your computers.
-• Share one chat through a link. The other person follows it in a browser, and you decide whether their messages are held, sent or view-only.
-• An attention list shows what is waiting for you.
+Want to look around first? Tap “Try demo experience” on the first screen to explore sample chats without a computer.
 
-OPEN A REAL TERMINAL
-• Attach to any session's terminal, drawn with Termux terminal components.
-• Extra keys for Esc, Ctrl, Tab, arrows and more, laid out for a phone.
-• Pinch to zoom, select and copy, and paste safely. External keyboards work too.
+Follow the work
+• See chats by project and spot which agents are working or waiting for you.
+• Check your Inbox for questions and requests for approval.
+• Read the commands an agent ran. Allow or deny the next step when it asks.
+• Reply with a message, photo or file. You can also dictate a reply once you set up voice input.
+• Stop an agent if it goes in the wrong direction.
 
-START NEW WORK
-• Start new agent sessions, add projects and clone repositories without walking back to your desk.
-• Find any prompt you sent before and send it again.
-• Autopilot can keep sessions moving while you are away. You choose what it is allowed to do.
+Start new work
+• Start a chat in a project and choose an agent. Pick a model when the agent offers a choice.
+• Add a project from a folder on your computer or clone a repository from GitHub.
+• Search your chats or find a prompt you sent before.
 
-SEE WHAT YOUR AGENTS BUILT
-• Web Preview opens the dev servers running on your computer, such as localhost:3000, right on the phone.
-• Read your project's Markdown and HTML docs, plans and notes, and browse the project's files.
-• Open a project's changes.
+Check the result
+• Compare designs on a Live page and send your choice back to the agent.
+• Preview a website running on your computer.
+• Browse project files, read documents and review code changes file by file.
 
-CONNECT IN ABOUT A MINUTE
-• Easy Connect: open Mobile & Remote in Ghostex on your computer and scan the code it shows. Nothing else to install.
-• Or connect with Tailscale or SSH using an address, username and password.
-• Add several computers: work, home, a build server.
+Use the terminal
+• Open a terminal on your computer from your phone.
+• Use Esc, Ctrl, Tab and arrow keys above the keyboard. Pinch to change the text size.
 
-PRIVATE BY DESIGN
-• Free. No account to create, no ads and no in-app purchases.
-• Your code and conversations travel encrypted between your phone and your own computer. The agents run there, under your own accounts.
-• Your code, prompts and conversations are never sent to us.
+Connect your phone
+1. On your computer, open the Ghostex menu and click Connect a Phone.
+2. On your phone, tap Scan the code and point the camera at the code on your computer.
+3. Compare the PIN on both screens. Click Approve on your computer only if the PINs match.
 
-Ghostex is open source. Questions, ideas and bug reports are welcome on GitHub and Discord, linked from ghostex.dev.
+You can add more than one computer. You can also connect with Tailscale or SSH.
+
+Ghostex is open source. You can read the code on GitHub and report problems from the app.

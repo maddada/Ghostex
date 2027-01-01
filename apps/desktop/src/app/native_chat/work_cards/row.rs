@@ -82,6 +82,7 @@ impl NativeChatView {
             "path",
             "command",
             "commandLines",
+            "connect",
             "autopilot",
             "reply",
             "error",

@@ -97,7 +97,8 @@ pub fn ghostex_ai_activity(store: &PresentationStore, machine: &MachineId) -> Op
 /// (`SessionRow::is_out_of_reach`), once every row is in the group that draws it.
 ///
 /// A coordinator's thread on another computer is never marked as away: a click on it connects to
-/// that computer first (native_sidebar/sessions.rs), and a faded row takes no click.
+/// that computer first (native_sidebar/sessions.rs), and a faded terminal opens only while its
+/// computer is connecting (app/row_wait.rs).
 pub(super) fn mark_rows_out_of_reach(store: &PresentationStore, plans: &mut [GroupPlan]) {
     let away: HashSet<&MachineId> = store
         .machines()

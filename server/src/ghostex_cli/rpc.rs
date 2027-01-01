@@ -759,12 +759,17 @@ fn retry_while_busy(
         }
         if !refused && repeat_safe.is_none() {
             // Ask once whether this gxserver answers a repeat from the first run. A health check
-            // that does not answer either means it is still busy: wait and ask again.
-            match fetch_gxserver_health(target, 5_000) {
+            // that does not answer either means it is still busy: wait and ask again with backoff.
+            match fetch_gxserver_health_typed(target, 5_000) {
                 Ok(Some(health)) => {
                     repeat_safe = Some(answers_repeats(&health) || reads_only(pathname))
                 }
                 Ok(None) => repeat_safe = Some(reads_only(pathname)),
+                Err(HealthFetchError::Refused(_)) if local && timed_out => {
+                    // Refused after a timeout means gxserver restarted; the lost run may already
+                    // have applied, so do not spin or retry.
+                    return outcome;
+                }
                 Err(_) => {}
             }
             if repeat_safe == Some(false) {
@@ -778,7 +783,7 @@ fn retry_while_busy(
             );
             said_busy = true;
         }
-        if refused {
+        if refused || repeat_safe.is_none() {
             std::thread::sleep(pause.min(left));
             pause = (pause * 2).min(Duration::from_secs(4));
         }
@@ -1204,11 +1209,17 @@ fn present_session_token(held: &str) -> Option<String> {
         .map(|entry| entry.token)
 }
 
-/// The target's health, waiting out a gxserver that is still starting within `timeout_ms`, as a
-/// request in its listen backlog used to.
-pub fn fetch_gxserver_health(target: &Target, timeout_ms: u64) -> CliResult<Option<Value>> {
+enum HealthFetchError {
+    Refused(String),
+    Other(String),
+}
+
+fn fetch_gxserver_health_typed(
+    target: &Target,
+    timeout_ms: u64,
+) -> Result<Option<Value>, HealthFetchError> {
     ghostex_paths::loopback_owner::check_url(&target.base_url)
-        .map_err(|error| CliError::Other(error.to_string()))?;
+        .map_err(|error| HealthFetchError::Other(error.to_string()))?;
     let outcome = crate::http_client::wait_out_server_starting(
         Instant::now() + Duration::from_millis(timeout_ms),
         |remaining| {
@@ -1233,8 +1244,21 @@ pub fn fetch_gxserver_health(target: &Target, timeout_ms: u64) -> CliResult<Opti
     match outcome {
         Ok((true, _, body)) => Ok(body),
         Ok((false, _, _)) => Ok(None),
-        Err(error) => Err(CliError::Other(error.to_string())),
+        Err(error) if refused_connection(&error) => {
+            Err(HealthFetchError::Refused(error.to_string()))
+        }
+        Err(error) => Err(HealthFetchError::Other(error.to_string())),
     }
+}
+
+/// The target's health, waiting out a gxserver that is still starting within `timeout_ms`, as a
+/// request in its listen backlog used to.
+pub fn fetch_gxserver_health(target: &Target, timeout_ms: u64) -> CliResult<Option<Value>> {
+    fetch_gxserver_health_typed(target, timeout_ms).map_err(|error| match error {
+        HealthFetchError::Refused(message) | HealthFetchError::Other(message) => {
+            CliError::Other(message)
+        }
+    })
 }
 
 fn read_connections_file() -> Option<Value> {
@@ -1979,6 +2003,7 @@ fn run_gxserver_ssh_command(
     command: &[String],
     flags: &Flags,
 ) -> Result<(String, String), SshCommandFailure> {
+    const MAX_SSH_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
     let timeout_ms = flags
         .number("sshCommandTimeoutMs")
         .map(|value| value as u64)
@@ -1999,47 +2024,74 @@ fn run_gxserver_ssh_command(
             });
         }
     };
+    // Drain stdout and stderr concurrently while waiting so >64 KiB output cannot deadlock the
+    // SSH child on a full OS pipe buffer until the timeout kills it. Keep up to
+    // MAX_SSH_OUTPUT_BYTES in memory and discard any excess so a noisy child still never blocks.
+    let stdout_handle = child.stdout.take().map(|mut reader| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader
+                .by_ref()
+                .take(MAX_SSH_OUTPUT_BYTES)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut reader| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader
+                .by_ref()
+                .take(MAX_SSH_OUTPUT_BYTES)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut reader) = child.stdout.take() {
-                    let _ = reader.read_to_string(&mut stdout);
-                }
-                if let Some(mut reader) = child.stderr.take() {
-                    let _ = reader.read_to_string(&mut stderr);
-                }
-                if status.success() {
-                    return Ok((stdout, stderr));
-                }
-                return Err(SshCommandFailure {
-                    not_found: false,
-                    stderr,
-                    stdout,
-                });
-            }
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(SshCommandFailure {
-                        not_found: false,
-                        stderr: String::new(),
-                        stdout: String::new(),
-                    });
+                    break None;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
-                return Err(SshCommandFailure {
-                    not_found: false,
-                    stderr: String::new(),
-                    stdout: String::new(),
-                });
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
             }
         }
+    };
+    // On timeout or wait failure, detach the reader threads rather than joining: a grandchild
+    // (ProxyCommand, ControlMaster, ssh-askpass) that inherited stdout/stderr keeps the pipe open
+    // after ssh is killed and would block join() indefinitely.
+    let Some(status) = status else {
+        return Err(SshCommandFailure {
+            not_found: false,
+            stderr: String::new(),
+            stdout: String::new(),
+        });
+    };
+    let stdout = stdout_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    if status.success() {
+        Ok((stdout, stderr))
+    } else {
+        Err(SshCommandFailure {
+            not_found: false,
+            stderr,
+            stdout,
+        })
     }
 }
 
