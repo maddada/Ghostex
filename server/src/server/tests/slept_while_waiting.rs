@@ -111,22 +111,26 @@ async fn message_wakes_after_sleep(params: Value) -> bool {
     )
     .unwrap();
     let _queue = chat.runs_queue();
+    let mut woken = false;
     for _ in 0..30 {
         let waiting = chat.waiting();
         assert_eq!(waiting.len(), 1);
         assert!(!waiting[0].paused);
-        if waiting[0].startup_send {
-            return true;
+        woken = waiting[0].startup_send;
+        if woken {
+            break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    false
+    crate::session_chat_queue_hold::end(&chat.project, &chat.session);
+    woken
 }
 
 /// A downgrade puts Native chats to sleep, and their waiting messages must not start them again
 /// under the version that is about to go.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_waits_in_a_chat_that_sleeps_for_a_downgrade() {
+    let _alone = super::sleep_until_compaction::PASSES.lock().await;
     assert!(!message_wakes_after_sleep(json!({ "holdQueueSeconds": 300 })).await);
     assert!(message_wakes_after_sleep(json!({})).await);
 }
@@ -134,6 +138,7 @@ async fn a_message_waits_in_a_chat_that_sleeps_for_a_downgrade() {
 #[test]
 fn the_hold_of_a_downgrade_ends_by_itself_and_with_the_next_sleep_or_wake() {
     use crate::session_chat_queue_hold::{end, held, note_sleep};
+    let _alone = super::sleep_until_compaction::PASSES.blocking_lock();
     let sleep = |params: Value| note_sleep(params.as_object().unwrap(), "P-hold", "G-hold");
     sleep(json!({ "holdQueueSeconds": 1 }));
     assert!(held("P-hold", "G-hold"));

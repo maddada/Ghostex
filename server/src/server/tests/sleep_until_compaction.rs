@@ -11,8 +11,9 @@ use crate::server::session_idle_compaction_sweep::{run_sweep, Started};
 use crate::session_chat_send_wake::stand_in::{self, Daemon};
 use std::time::Duration;
 
-/// Each pass replaces the list of chats an automatic sleep waits for, which all tests share.
-static PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Each pass replaces the list of chats an automatic sleep waits for, which all tests share, and
+/// starts nothing while any chat is held for a downgrade (slept_while_waiting.rs).
+pub(super) static PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Just before the 52 minutes at which a Native Claude chat is compacted.
 const SOON: f64 = 51.5;
