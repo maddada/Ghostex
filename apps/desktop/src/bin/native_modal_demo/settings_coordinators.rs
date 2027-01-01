@@ -41,38 +41,14 @@ pub(super) fn forward(path: &str, params: &Value) -> Result<Value, String> {
 
 /// The made-up answers of Settings > Coordinators and Settings > Autopilot; `None` for other calls.
 pub(super) fn made_up(path: &str, params: &Value) -> Option<Value> {
-    let pick = |model: &str, label: &str, effort: &str| {
-        json!({
-            "agent": "claude",
-            "agentLabel": "Claude CLI",
-            "model": model,
-            "modelLabel": label,
-            "effort": effort.to_lowercase(),
-            "effortLabel": effort,
-        })
-    };
-    let codex = |label: &str, effort: &str| {
-        let mut row = pick(&label.to_lowercase().replace(' ', "-"), label, effort);
-        row["agent"] = json!("codex");
-        row["agentLabel"] = json!("Codex CLI");
-        row
-    };
+    use crate::coordinator_control_demo::{kinds, no_room, pick};
     Some(match path {
         "/api/readCoordinatorShape" => {
             json!({ "computers": 2, "waitsForAway": true, "switchesAgent": true })
         }
         "/api/readCoordinatorSettings" => json!({
             "setup": {
-                "work": {
-                    "large": pick("opus", "Opus 5.6", "High"),
-                    "hard": pick("opus", "Opus 5.6", "Medium"),
-                    "simple": pick("sonnet", "Sonnet 5.6", "Low"),
-                },
-                "then": {
-                    "large": [codex("GPT 6.2 Sol", "High"), pick("fable", "Fable 5.2", "High")],
-                    "hard": [codex("GPT 6.2 Sol", "Medium")],
-                    "simple": [],
-                },
+                "allKinds": kinds(),
                 "lowUsage": { "choice": "switch", "otherAgent": "codex" },
             },
             "agents": [
@@ -87,12 +63,7 @@ pub(super) fn made_up(path: &str, params: &Value) -> Option<Value> {
             "keepFree": { "memoryGb": 2, "storageGb": 10 },
             "coordinators": [],
             "flowPageSeen": true,
-            "noRoom": [{
-                "agent": "claude",
-                "model": "opus",
-                "until": (chrono::Utc::now() + chrono::Duration::hours(50)).to_rfc3339(),
-                "signedOut": false,
-            }],
+            "noRoom": no_room(),
         }),
         "/api/autopilot" if params["op"] == "read" => json!({
             "config": {

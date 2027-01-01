@@ -3,6 +3,7 @@
 //! right above **Memory notes** (zero new Control Panel tabs).
 //! States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`):
 //! - `memory` (default): Standing rules (After merge, After any task finishes, Always) + Memory.
+//! - `thread-models`: Settings' kinds of work as this coordinator uses them, some changed here.
 //! - `memory-review`: Review changes diff showing plain Standing rule labels.
 
 use super::coordinator_control::{ControlPanel, PanelAction};
@@ -11,19 +12,85 @@ use gpui::{App, AppContext as _};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
+/// A saved model.
+pub(crate) fn pick(model: &str, label: &str, effort: &str) -> Value {
+    json!({
+        "agent": "claude",
+        "agentLabel": "Claude CLI",
+        "model": model,
+        "modelLabel": label,
+        "effort": effort.to_lowercase(),
+        "effortLabel": effort,
+    })
+}
+
+fn codex(label: &str, effort: &str) -> Value {
+    let mut row = pick(&label.to_lowercase().replace(' ', "-"), label, effort);
+    row["agent"] = json!("codex");
+    row["agentLabel"] = json!("Codex CLI");
+    row
+}
+
+/// The kinds of work of Settings > Coordinators: the fixed ones and two own ones.
+pub(crate) fn kinds() -> Value {
+    json!([
+        {
+            "id": "large",
+            "name": "Large and complex work",
+            "models": [pick("opus", "Opus 5.6", "High"), codex("GPT 6.2 Sol", "High"), pick("fable", "Fable 5.2", "High")],
+        },
+        { "id": "hard", "name": "Hard, focused work", "models": [pick("opus", "Opus 5.6", "Medium")] },
+        {
+            "id": "simple",
+            "name": "Simple work",
+            "models": [pick("sonnet", "Sonnet 5.6", "Low"), codex("GPT 6.2 Sol", "Low")],
+            "mostLeft": true,
+        },
+        {
+            "id": "kind-writing",
+            "name": "Writing",
+            "when": "Articles, product texts and emails",
+            "models": [pick("fable", "Fable 5.2", "High"), codex("GPT 6.2 Sol", "High")],
+        },
+        {
+            "id": "kind-review",
+            "name": "Review",
+            "when": "Checking work that is finished",
+            "models": [codex("GPT 6.2 Sol", "High"), pick("sonnet", "Sonnet 5.6", "High")],
+            "otherProvider": true,
+            "computer": "auto",
+        },
+    ])
+}
+
+/// Opus has no room for two days.
+pub(crate) fn no_room() -> Value {
+    json!([{
+        "agent": "claude",
+        "model": "opus",
+        "until": (chrono::Utc::now() + chrono::Duration::hours(50)).to_rfc3339(),
+        "signedOut": false,
+    }])
+}
+
 pub(crate) fn demo_read_payload() -> Value {
     json!({
         "revision": "demo-rev-1",
         "draft": {
             "config": {
                 "profile": "default",
-                "rules": [],
-                "fallback": {
-                    "agent": "codex",
-                    "model": "gpt-5.4",
-                    "reasoning": "high",
-                    "machine": "default"
-                },
+                "work": [
+                    { "id": "hard", "models": [codex("GPT 6.2 Sol", "High"), pick("opus", "Opus 5.6", "Medium")] },
+                    { "id": "kind-writing", "unused": true, "when": "Articles, product texts and emails" },
+                    {
+                        "id": "kind-photos",
+                        "name": "Product photos",
+                        "when": "Cutting out and naming photos of the shop",
+                        "models": [pick("sonnet", "Sonnet 5.6", "Medium")],
+                        "only": true,
+                    },
+                ],
+                "lowUsage": { "choice": "ask" },
                 "workItems": true,
                 "inboxAndPages": true,
                 "autoHeal": true,
@@ -87,9 +154,23 @@ pub(crate) fn demo_read_payload() -> Value {
                 { "id": "S1u", "name": "m7-arch", "available": true }
             ]
         },
-        "shared": { "work": "" },
+        "computerRules": [
+            { "name": "Studio", "serverId": "S1a", "rule": "always", "local": true, "offline": false },
+            { "name": "Attic box", "serverId": "S2b", "rule": "away", "local": false, "offline": false },
+        ],
+        "shared": {
+            "allKinds": kinds(),
+            "carryOn": true,
+            "lowUsage": { "choice": "switch", "otherAgent": "codex" },
+        },
+        "noRoom": no_room(),
+        "profiles": {},
+        "defaults": { "continueWorkers": true, "closeFinished": true, "sections": [] },
         "pending": {},
-        "agents": [],
+        "agents": [
+            { "agentId": "claude", "name": "Claude CLI", "icon": "claude", "models": [] },
+            { "agentId": "codex", "name": "Codex CLI", "icon": "codex", "models": [] },
+        ],
         "hardGuards": {
             "requireUiApprovalBeforeMerge": true,
             "serialHealthCheckedRestarts": true,
@@ -102,6 +183,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let host: Rc<dyn Fn(PanelAction, &mut App)> = Rc::new(|_, cx| cx.quit());
     let palette = demo.palette;
     let is_review = demo.state == "memory-review";
+    let tab = if demo.state == "thread-models" { 0 } else { 2 };
     let _ = super::open_modal_window(
         SETTINGS_MODAL_WIDTH,
         SETTINGS_MODAL_HEIGHT,
@@ -118,7 +200,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     window,
                     cx,
                 );
-                panel.set_initial_tab(2);
+                panel.set_initial_tab(tab);
                 if is_review {
                     cx.spawn(async move |view, cx| {
                         cx.background_executor()
