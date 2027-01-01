@@ -841,7 +841,7 @@ fn parse_options(args: &[String], targets_windows: bool) -> Res<Options> {
             opts.install_only = true;
             let found = fs::canonicalize(folder)
                 .map_err(|error| format!("There is no staged app at {folder}: {error}."))?;
-            // Windows resolves to the `\\\\?\\C:` form, which the installer's PowerShell can't read.
+            // Windows resolves to the `\\?\C:` form, which the installer's PowerShell can't read.
             opts.staged_app = Some(if cfg!(windows) {
                 std::path::absolute(folder)?
             } else {
