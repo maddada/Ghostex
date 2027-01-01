@@ -1544,4 +1544,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0123_session_inbox_deliveries",
         sql: include_str!("migrations/0123_session_inbox_deliveries.sql"),
     },
+    Migration {
+        id: "0125_inbox_delivery_agent_and_link",
+        sql: include_str!("migrations/0125_inbox_delivery_agent_and_link.sql"),
+    },
 ];

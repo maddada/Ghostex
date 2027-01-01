@@ -41,14 +41,14 @@ pub fn is_placed_row(message: &ChatMessage) -> bool {
     crate::transcript::inbox_deliveries::is_delivered_row(message) || is_step_line(message)
 }
 
-/// The thread a line's news came from: its title and `<project>:<session>`.
-pub(crate) fn news_sender(message: &ChatMessage) -> Option<(String, String)> {
+/// The thread a line's news came from: its title, `<project>:<session>` and its agent.
+pub(crate) fn news_sender(message: &ChatMessage) -> Option<(String, String, String)> {
     if !is_step_line(message) {
         return None;
     }
     let details = message.custom_message.as_ref()?.details.as_ref()?;
     let field = |key: &str| details[key].as_str().unwrap_or_default().to_string();
-    Some((field("thread"), field("threadRef")))
+    Some((field("thread"), field("threadRef"), field("agent")))
 }
 
 fn lines_of(state: &ChatState) -> &[Value] {
@@ -160,7 +160,9 @@ fn step_line_row(at: i64, line: &Value) -> Option<ChatRow> {
         mention_paths: None,
         custom_message: from.map(|from| CustomMessage {
             custom_type: STEP_LINE_CUSTOM_TYPE.to_string(),
-            details: Some(json!({ "thread": line["thread"], "threadRef": from })),
+            details: Some(
+                json!({ "thread": line["thread"], "threadRef": from, "agent": line["agent"] }),
+            ),
         }),
         message_number: None,
         message_ref: None,

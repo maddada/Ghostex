@@ -53,6 +53,25 @@ pub fn default_agent_by_id(agent_id: Option<&str>) -> Option<(&'static str, &'st
         .map(|(_, icon, name)| (*icon, *name))
 }
 
+/// The artwork of `id` when it is an icon's own id, or the id of an agent of the user's own
+/// (`custom-<base>-<n>-<random>`), which shows the one it is made of.
+pub(crate) fn base_agent_icon(id: &str) -> Option<&'static str> {
+    let id = crate::extras::agent_tasks::js_trim(id).to_lowercase();
+    if let Some((_, icon, _)) = AGENTS.iter().find(|(_, icon, _)| *icon == id) {
+        return Some(icon);
+    }
+    let base = id.strip_prefix("custom-")?;
+    AGENTS
+        .iter()
+        .flat_map(|(agent, icon, _)| [(*agent, *icon), (*icon, *icon)])
+        .filter(|(name, _)| {
+            base.strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+        .max_by_key(|(name, _)| name.len())
+        .map(|(_, icon)| icon)
+}
+
 /// `isSidebarAgentIcon`: narrows a wire-supplied icon string to the union the app ships artwork
 /// for.
 pub fn is_sidebar_agent_icon(candidate: Option<&str>) -> bool {
@@ -97,4 +116,21 @@ pub fn agent_icon_id(agent_label: Option<&str>) -> Option<&'static str> {
         "grok" => "grok-build",
         other => other,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_of_the_users_own_shows_the_one_it_is_made_of() {
+        assert_eq!(base_agent_icon("custom-claude-70-dl0r"), Some("claude"));
+        assert_eq!(
+            base_agent_icon("custom-claude-cloud-7-x"),
+            Some("claude-cloud")
+        );
+        assert_eq!(base_agent_icon("custom-cursor-1-x"), Some("cursor-cli"));
+        assert_eq!(base_agent_icon("factory-droid"), Some("factory-droid"));
+        assert_eq!(base_agent_icon("custom-mine-1-x"), None);
+    }
 }

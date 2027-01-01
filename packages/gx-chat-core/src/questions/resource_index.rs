@@ -29,6 +29,10 @@ pub struct ThreadRef {
     pub title: String,
     pub project_id: String,
     pub session_id: String,
+    /// The agent it runs on, by its icon or id, for its logo once it is closed. Empty from an older
+    /// gxserver.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
 }
 
 /// Newer version that replaced an older Live page (`<id>.json` `replacedBy`).
@@ -288,8 +292,10 @@ fn parse_thread_ref(value: &Value) -> Option<ThreadRef> {
     let mut title = None;
     let mut project_id = None;
     let mut session_id = None;
+    let mut agent = String::new();
     for (k, v) in obj {
         match k.as_str() {
+            "agent" => agent = v.as_str().unwrap_or_default().to_string(),
             "title" => title = Some(v.as_str()?.to_string()),
             "projectId" => project_id = Some(v.as_str()?.to_string()),
             "sessionId" => session_id = Some(v.as_str()?.to_string()),
@@ -300,6 +306,7 @@ fn parse_thread_ref(value: &Value) -> Option<ThreadRef> {
         title: title?,
         project_id: project_id?,
         session_id: session_id?,
+        agent,
     })
 }
 

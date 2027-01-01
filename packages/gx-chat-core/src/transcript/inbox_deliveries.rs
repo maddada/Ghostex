@@ -28,6 +28,9 @@
 //!
 //! CDXC:Coordinators 2027-01-01 DECISION:
 //! User, of the same thing standing in the chat and in the Inbox, picked "One place at a time" (Q4070): what they should look at or answer stands only in the Inbox while it waits, and its row comes into the chat once they dealt with it. Supersedes "Each delivery is a card of its own" of 2026-12-30 for what still waits. Then, of the chat's rows in many looks, "i want it to look different maybe put it in bubbles and also the name of the chat should only show on hover of the agent icon", and picked "Bubbles with pictures" (Q4118): every row a thread caused is a bubble with a small tail beside its agent's icon, a Live page with a small picture of itself, the check mark on the bubble's corner. Supersedes "copy same thing exactly" (the "From <thread>" line) and "no box around the icon and title" above. The coordinator's own work between two replies is one small line however many bubbles stand in it (`QuietStretch::kept`), and says no counts.
+//!
+//! CDXC:Coordinators 2027-01-01 DECISION:
+//! User, of these bubbles: "time has to be below the message here like we do for our own messages" and "this doesn't look like it's clickable". From the pages that followed they picked "Arrow at the end" (Q4158: a slightly raised bubble with a small arrow that points right when something opens in Ghostex and up when the pull request does; flat, without arrow or reaction, when there is nothing to open), "To the pull request" (Q4159: that is what a click on a pull request's bubble opens, in place of the chat) and, after "i don't like the checkmark on the top right corner", "Small check beside the time" (Q4160: what they did is its tooltip). Supersedes the check mark on the bubble's corner and the time in the bubble, above.
 //! SEE-ALSO: server/src/inbox_deliveries.rs (what is kept), apps/desktop/src/app/native_chat/inbox_delivery_card.rs
 //! and apps/mobile/app/src/chat/native/transcript/InboxDelivery.tsx (the card).
 
@@ -48,7 +51,7 @@ const CUSTOM_TYPE: &str = "ghostex-inbox-delivery";
 /// The system card's `kind`.
 pub const CARD_KIND: &str = "inbox-delivery";
 
-/// The projected row's "From <thread>" line: `{reference, title, time, card}`.
+/// The projected row's "From <thread>" line: `{reference, title, agent, time, card}`.
 pub const DELIVERED: &str = "delivered";
 
 /// Composition memo key: empty for every chat but a coordinator's.
@@ -328,6 +331,7 @@ pub fn inbox_delivery_card(message: &ChatMessage) -> Option<Value> {
         "waits": happened.is_empty() && place != "finished",
         "happened": happened,
         "page": details["page"],
+        "link": field("link"),
     }))
 }
 
@@ -349,9 +353,9 @@ pub fn with_settled_time(mut card: Value, message: &ChatMessage, context: &ChatC
 /// The row's "From <thread>" line, for a delivery, a thread's Live page and its news. The thread is named
 /// once the host's list is read ([`name_sender`]).
 pub fn delivered(message: &ChatMessage, context: &ChatContext) -> Value {
-    let (title, reference) = if let Some(details) = details(message) {
+    let (title, reference, agent) = if let Some(details) = details(message) {
         let field = |key: &str| details[key].as_str().unwrap_or_default().to_string();
-        (field("thread"), field("threadRef"))
+        (field("thread"), field("threadRef"), field("agent"))
     } else if let Some(sender) = crate::transcript::published_pages::page_sender(message)
         .or_else(|| crate::transcript::step_lines::news_sender(message))
     {
@@ -365,6 +369,7 @@ pub fn delivered(message: &ChatMessage, context: &ChatContext) -> Value {
     let mut line = json!({
         "reference": reference,
         "title": title.trim(),
+        "agent": agent,
         "time": message
             .timestamp
             .map(|at| crate::transcript::message_time::clock_label(at, context))
@@ -386,6 +391,7 @@ pub fn name_sender(line: &mut Value, session: Option<&KnownSession>, loaded: boo
     let mut card = crate::transcript::agent_message_card::sender_card(
         &title,
         session,
+        line["agent"].as_str().unwrap_or_default(),
         loaded && session.is_none(),
     );
     card["time"] = time;

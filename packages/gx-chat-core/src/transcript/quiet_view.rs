@@ -324,6 +324,10 @@ pub struct QuietStretch {
     /// has no arrow and stays shut whatever was pressed before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty: bool,
+    /// Its arrow shows at rest too: a line that says whose work it holds, which nothing else tells
+    /// can be opened (the user's pick "Arrow at the end", `inbox_deliveries.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arrow: bool,
     /// The line isn't drawn while it is shut: it holds older compactions and nothing else, and only
     /// the newest one stands in the chat ([`is_compaction`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1969,6 +1973,7 @@ fn bubble_words(line: &mut QuietStretch, own_work: bool, inputs: &Inputs) {
     }
     if own_work {
         line.open_text = OWN_WORK.to_string();
+        line.arrow = !line.empty;
         line.time.clear();
     } else if line.open_text == "Reports" {
         line.open_text = "Worked".to_string();

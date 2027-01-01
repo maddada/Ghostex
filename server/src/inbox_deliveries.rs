@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 
 use ghostex_gx_protocol::InboxDelivery;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::coordinators::{WorkAsk, WorkItem, WorkThread};
 use crate::session_needs_you::{News, StatusNote};
@@ -42,7 +43,7 @@ pub(crate) fn read_stored(
     session_id: &str,
 ) -> rusqlite::Result<Vec<InboxDelivery>> {
     let mut statement = db.prepare_cached(
-        "SELECT deliveryId, place, kind, title, thread, threadRef, pageId, outcome, answer, atMs, settledAtMs \
+        "SELECT deliveryId, place, kind, title, thread, threadRef, pageId, outcome, answer, atMs, settledAtMs, agent, link \
          FROM session_inbox_deliveries WHERE projectId = ?1 AND sessionId = ?2 \
          ORDER BY atMs DESC, deliveryId DESC LIMIT ?3",
     )?;
@@ -60,6 +61,8 @@ pub(crate) fn read_stored(
                 answer: row.get(8)?,
                 at_ms: row.get(9)?,
                 settled_at_ms: row.get(10)?,
+                agent: row.get(11)?,
+                link: row.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -73,7 +76,7 @@ pub(crate) fn digest(deliveries: &[InboxDelivery]) -> u64 {
     for it in deliveries {
         (&it.id, &it.place, &it.kind, &it.title, &it.thread).hash(&mut hasher);
         (&it.thread_ref, &it.page_id, &it.outcome, &it.answer).hash(&mut hasher);
-        (it.at_ms, it.settled_at_ms).hash(&mut hasher);
+        (it.at_ms, it.settled_at_ms, &it.agent, &it.link).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -84,16 +87,19 @@ pub(crate) fn digest(deliveries: &[InboxDelivery]) -> u64 {
 fn put(db: &Connection, key: (&str, &str), delivery: &InboxDelivery) -> rusqlite::Result<bool> {
     let changed = db
         .prepare_cached(
-            "INSERT INTO session_inbox_deliveries (projectId, sessionId, deliveryId, place, kind, title, thread, threadRef, pageId, outcome, answer, atMs, settledAtMs) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+            "INSERT INTO session_inbox_deliveries (projectId, sessionId, deliveryId, place, kind, title, thread, threadRef, pageId, outcome, answer, atMs, settledAtMs, agent, link) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
              ON CONFLICT (projectId, sessionId, deliveryId) DO UPDATE SET \
                place = excluded.place, kind = excluded.kind, title = excluded.title, \
                pageId = excluded.pageId, \
                outcome = excluded.outcome, answer = excluded.answer, atMs = excluded.atMs, \
-               settledAtMs = excluded.settledAtMs \
-             WHERE (place, kind, title, pageId, outcome, answer, atMs, settledAtMs) \
+               settledAtMs = excluded.settledAtMs, link = excluded.link, \
+               agent = CASE WHEN agent = '' THEN excluded.agent ELSE agent END \
+             WHERE (place, kind, title, pageId, outcome, answer, atMs, settledAtMs, link) \
                IS NOT (excluded.place, excluded.kind, excluded.title, excluded.pageId, \
-                       excluded.outcome, excluded.answer, excluded.atMs, excluded.settledAtMs)",
+                       excluded.outcome, excluded.answer, excluded.atMs, excluded.settledAtMs, \
+                       excluded.link) \
+               OR (agent = '' AND excluded.agent != '')",
         )?
         .execute(params![
             key.0,
@@ -109,6 +115,8 @@ fn put(db: &Connection, key: (&str, &str), delivery: &InboxDelivery) -> rusqlite
             delivery.answer,
             delivery.at_ms,
             delivery.settled_at_ms,
+            delivery.agent,
+            delivery.link,
         ])?;
     Ok(changed > 0)
 }
@@ -194,6 +202,16 @@ fn of_status(note: &StatusNote, stored: Option<&InboxDelivery>) -> Option<InboxD
                 .or(ended_before.and_then(|stored| stored.settled_at_ms))
                 .unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
         }),
+        agent: stored
+            .map(|stored| stored.agent.clone())
+            .unwrap_or_default(),
+        link: if kind == "pullRequest" {
+            (note.pull_requests.first().cloned())
+                .or_else(|| stored.map(|stored| stored.link.clone()))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -208,7 +226,10 @@ pub(crate) fn note_statuses(
     let mut added = false;
     for note in statuses {
         let before = stored.iter().find(|stored| stored.id == note.id);
-        if let Some(delivery) = of_status(note, before) {
+        if let Some(mut delivery) = of_status(note, before) {
+            if delivery.agent.is_empty() {
+                delivery.agent = agent_of(db, &delivery.thread_ref)?;
+            }
             if before != Some(&delivery) {
                 added |= put(db, key, &delivery)? && before.is_none();
             }
@@ -239,7 +260,7 @@ fn picked(ask: &WorkAsk) -> bool {
         .any(|choice| !choice.is_empty() && choice == ask.answered.trim())
 }
 
-fn of_ask(ask: &WorkAsk, thread: String, thread_ref: String) -> Option<InboxDelivery> {
+fn of_ask(ask: &WorkAsk, from: Sender) -> Option<InboxDelivery> {
     let settled_at_ms = ask.settled_at.as_deref().and_then(ms);
     let outcome = match settled_at_ms {
         None => "",
@@ -253,19 +274,85 @@ fn of_ask(ask: &WorkAsk, thread: String, thread_ref: String) -> Option<InboxDeli
         place: if ask.holds { "blocked" } else { "pings" }.to_string(),
         kind: if does { "task" } else { "question" }.to_string(),
         title: ask.text.clone(),
-        thread,
-        thread_ref,
+        thread: from.thread,
+        thread_ref: from.thread_ref,
         page_id: String::new(),
         outcome: outcome.to_string(),
         answer: clipped(&ask.answered),
         at_ms: ms(&ask.asked_at)?,
         settled_at_ms,
+        agent: from.agent,
+        link: String::new(),
     })
 }
 
-/// A thread's title as this computer knows it, and its reference: `<project>:<session>`, with its
-/// computer before it when it runs on another one.
-pub(crate) fn sender(db: &Connection, thread: &WorkThread) -> rusqlite::Result<(String, String)> {
+/// The thread something came from; empty for what the coordinator said itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Sender {
+    /// Its title as this computer knows it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread: String,
+    /// `<project>:<session>`, with its computer before it when it runs on another one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread_ref: String,
+    /// The agent it runs on ([`agent_of`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) agent: String,
+}
+
+/// The agent the thread `reference` runs on, whose logo its rows show: the icon it was started
+/// with, which an agent of the user's own has from the one it is made of, else the agent's id.
+/// Empty for a thread nothing is known of.
+///
+/// CDXC:Coordinators 2027-01-01 DECISION:
+/// User, of the robot beside a closed thread's line: "why do we show robot icon in any case at all. we always have a provider icon associated with each chat so i should literally never see the robot icon". The apps list only open chats, so the agent is kept with what the thread sent.
+pub(crate) fn agent_of(db: &Connection, reference: &str) -> rusqlite::Result<String> {
+    let parts: Vec<&str> = reference.split(':').collect();
+    let (sql, keys) = match parts.as_slice() {
+        [_, _] => (
+            "SELECT COALESCE(NULLIF(TRIM(CASE WHEN json_valid(launchSettingsJson) \
+                                              THEN json_extract(launchSettingsJson, '$.icon') END), ''), \
+                             agentId) \
+             FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+            parts,
+        ),
+        [_, _, _] => (
+            "SELECT agent FROM coordinator_remote_threads \
+             WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
+            parts,
+        ),
+        _ => return Ok(String::new()),
+    };
+    let agent: Option<Option<String>> = db
+        .prepare_cached(sql)?
+        .query_row(rusqlite::params_from_iter(keys), |row| row.get(0))
+        .optional()?;
+    Ok(agent.flatten().unwrap_or_default())
+}
+
+/// [`agent_of`] for a thread whose computer is not said, as on a Live page.
+pub(crate) fn agent_of_thread(
+    db: &Connection,
+    project: &str,
+    session: &str,
+) -> rusqlite::Result<String> {
+    let here = agent_of(db, &format!("{project}:{session}"))?;
+    if !here.is_empty() {
+        return Ok(here);
+    }
+    let elsewhere: Option<String> = db
+        .prepare_cached(
+            "SELECT agent FROM coordinator_remote_threads \
+             WHERE projectId = ?1 AND sessionId = ?2 AND agent != ''",
+        )?
+        .query_row([project, session], |row| row.get(0))
+        .optional()?;
+    Ok(elsewhere.unwrap_or_default())
+}
+
+/// Who `thread` is, for a row about what it sent.
+pub(crate) fn sender(db: &Connection, thread: &WorkThread) -> rusqlite::Result<Sender> {
     let (server, project, session) = (&thread.server_id, &thread.project_id, &thread.session_id);
     let title = |sql: &str, keys: &[&String]| {
         db.prepare_cached(sql)?
@@ -292,7 +379,11 @@ pub(crate) fn sender(db: &Connection, thread: &WorkThread) -> rusqlite::Result<(
             crate::ids::create_global_session_ref(server, project, session),
         )
     };
-    Ok((title.unwrap_or_default(), reference))
+    Ok(Sender {
+        thread: title.unwrap_or_default(),
+        agent: agent_of(db, &reference)?,
+        thread_ref: reference,
+    })
 }
 
 /// Keeps what threads asked through a coordinator's work item, as the item is saved.
@@ -306,8 +397,7 @@ pub(crate) fn note_asks(
         let Some(from) = ask.from_thread.as_ref().filter(|_| !ask.tag.is_empty()) else {
             continue;
         };
-        let (thread, thread_ref) = sender(db, from)?;
-        if let Some(delivery) = of_ask(ask, thread, thread_ref) {
+        if let Some(delivery) = of_ask(ask, sender(db, from)?) {
             added |= put(db, (project_id, session_id), &delivery)?;
         }
     }
@@ -329,7 +419,11 @@ pub(crate) fn note_approval(
     label: &str,
     at_ms: i64,
 ) -> rusqlite::Result<()> {
-    let (thread, thread_ref) = sender(db, thread)?;
+    let Sender {
+        thread,
+        thread_ref,
+        agent,
+    } = sender(db, thread)?;
     let delivery = InboxDelivery {
         id: format!("approval:{thread_ref}:{card}:{at_ms}"),
         place: "pings".to_string(),
@@ -342,6 +436,8 @@ pub(crate) fn note_approval(
         answer: clipped(label),
         at_ms,
         settled_at_ms: Some(at_ms),
+        agent,
+        link: String::new(),
     };
     put(db, (project_id, session_id), &delivery)?;
     prune(db, (project_id, session_id))

@@ -1,5 +1,5 @@
 //! What a thread sent to the Inbox, in its coordinator's chat once the user dealt with it: a bubble
-//! with its icon and title and the check mark on its corner (thread_bubble.rs). A thread's Live page
+//! with its icon and title, and the time and the check mark below it (thread_bubble.rs). A thread's Live page
 //! has the same bubble with a picture of the page once it is answered or seen (page_card.rs).
 //!
 //! CDXC:Coordinators 2026-12-30 SEE-ALSO: packages/gx-chat-core/src/transcript/inbox_deliveries.rs
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 const TITLE_LINE_HEIGHT: f32 = 21.0;
 const ICON_SIZE: f32 = 16.0;
-const CHECK_SIZE: f32 = 17.0;
+const CHECK_SIZE: f32 = 13.0;
 
 /// One card.
 pub(super) struct Delivery {
@@ -30,11 +30,12 @@ pub(super) struct Delivery {
     pub title: String,
     /// What the user did with it, over the check mark; empty while it waits and for finished work.
     pub happened: String,
-    /// When it stands in the chat, at the end of its words.
+    /// When it stands in the chat, below it.
     pub time: String,
     /// A page's picture and how wide it is to its height.
     pub picture: Option<(std::sync::Arc<gpui::Image>, f32)>,
     pub menu: Vec<Value>,
+    pub opens: thread_bubble::Opens,
 }
 
 fn icon_path(name: &str) -> &'static str {
@@ -69,7 +70,9 @@ impl NativeChatView {
             time,
             picture,
             menu,
+            opens,
         } = delivery;
+        self.delivered_timed.set(true);
         let settled = !happened.is_empty();
         let label = [tooltip.as_str(), title.as_str(), happened.as_str()]
             .into_iter()
@@ -103,22 +106,19 @@ impl NativeChatView {
             .child(words)
             .into_any_element();
         let width = picture.is_some().then(thread_bubble::picture_width);
-        let bubble = thread_bubble::frame(width, p)
+        let bubble = thread_bubble::frame(width, opens, p)
             .id(SharedString::from(format!("inbox-delivery:{key}")))
-            .role(gpui::Role::Button)
             .aria_label(SharedString::from(label))
-            .chat_cursor_pointer()
-            .hover(|style| style.bg(super::cards::card_hover_fill(p)))
-            .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
+            .when(opens != thread_bubble::Opens::Nothing, |bubble| {
+                thread_bubble::pressable(bubble, p)
+                    .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
+            })
             .children(picture.map(|(image, aspect)| thread_bubble::picture(image, aspect, p)))
-            .child(thread_bubble::words(Some(icon), words, time, p))
+            .child(thread_bubble::words(Some(icon), words, opens, p))
             .into_any_element();
         div()
             .id(SharedString::from(format!("inbox-delivery-row:{key}")))
-            .flex()
-            .items_center()
             .min_w_0()
-            .gap(px(super::cards::TITLE_ROW_GAP * s))
             .when(!menu.is_empty(), |row| {
                 row.on_hover(self.page_card_hover(&key, cx)).on_mouse_down(
                     gpui::MouseButton::Right,
@@ -128,9 +128,7 @@ impl NativeChatView {
                     }),
                 )
             })
-            .child(thread_bubble::with_check(bubble, check, p))
-            // Beside the bubble, so nothing in it moves when it comes.
-            .children(more)
+            .child(thread_bubble::with_time(&key, bubble, time, check, more, p))
             .into_any_element()
     }
 
@@ -158,7 +156,21 @@ impl NativeChatView {
             "iconPath": "titlebar/copy.svg",
             "command": {"type": "copyText", "text": title},
         }));
-        let (item, page) = (text(card, "itemId"), card["page"].clone());
+        let (item, page, link) = (
+            text(card, "itemId"),
+            card["page"].clone(),
+            text(card, "link"),
+        );
+        let opens = if !link.is_empty() {
+            thread_bubble::Opens::PullRequest
+        } else if page["url"].is_string()
+            || session.is_object()
+            || self.dock_key_of_item(&item).is_some()
+        {
+            thread_bubble::Opens::Here
+        } else {
+            thread_bubble::Opens::Nothing
+        };
         self.inbox_card(
             Delivery {
                 key: id.to_string(),
@@ -169,8 +181,18 @@ impl NativeChatView {
                 time: text(&message["delivered"], "time"),
                 picture: None,
                 menu,
+                opens,
             },
-            move |chat, _, cx| chat.open_delivery(&item, &page, &session, cx),
+            move |chat, _, cx| {
+                if link.is_empty() {
+                    chat.open_delivery(&item, &page, &session, cx);
+                } else {
+                    chat.invoke(
+                        json!({"type": "openMarkdownLink", "href": link, "external": false}),
+                        cx,
+                    );
+                }
+            },
             p,
             cx,
         )

@@ -13,7 +13,7 @@
 use serde_json::{json, Value};
 
 use crate::composer::delivery_words::MAYBE_NOT_RECEIVED;
-use crate::extras::agents::{agent_icon_id, default_agent_by_id};
+use crate::extras::agents::{agent_icon_id, base_agent_icon, default_agent_by_id};
 use crate::transcript::jsstr::js_trim;
 use crate::transcript::session_mentions::card_pill;
 
@@ -34,7 +34,24 @@ pub(crate) fn agent_icon(agent_id: &str, agent_name: &str) -> Value {
         .or_else(|| default_agent_by_id(Some(agent_name)))
         .map(|(icon, _)| icon)
         .or_else(|| agent_icon_id(Some(agent_name)))
+        .or_else(|| base_agent_icon(agent_id))
         .map_or(Value::Null, Value::from)
+}
+
+/// The artwork id of a listed session: its agent's, else the one its row draws.
+pub(crate) fn session_icon(session: &crate::event::KnownSession) -> Value {
+    match agent_icon(&session.agent_id, &session.agent_name) {
+        Value::Null => agent_icon(&session.agent_icon, ""),
+        icon => icon,
+    }
+}
+
+/// The artwork id of the other session of a message, `agentIcon` being what the session list draws.
+fn icon_of(other: &Value, agent_name: &str) -> Value {
+    match agent_icon(text(other, "agentId"), agent_name) {
+        Value::Null => agent_icon(text(other, "agentIcon"), ""),
+        icon => icon,
+    }
 }
 
 /// An agent's name as the app writes it (`claude` is "Claude"), or the name as given.
@@ -211,13 +228,17 @@ pub fn agent_cli_received_card(agent_id: &str, sender: &str) -> Value {
 pub(crate) fn sender_card(
     title: &str,
     session: Option<&crate::event::KnownSession>,
+    kept_agent: &str,
     gone: bool,
 ) -> Value {
     let (agent_id, agent_name) = session.map_or(("", ""), |session| {
         (session.agent_id.as_str(), session.agent_name.as_str())
     });
     let agent = agent_display_name(agent_id, agent_name);
-    let icon = agent_icon(agent_id, &agent);
+    let icon = match session.map_or(Value::Null, session_icon) {
+        Value::Null => agent_icon(kept_agent, ""),
+        icon => icon,
+    };
     let coordinator = session.is_some_and(|session| session.coordinator);
     let target = session.map_or(Value::Null, |session| session_target(&session.global_ref));
     let title = match js_trim(title) {
@@ -281,7 +302,7 @@ pub fn dress_received(message: &mut Value) {
             error => error,
         }
     };
-    let icon = agent_icon(text(inter, "agentId"), &agent);
+    let icon = icon_of(inter, &agent);
     let session = session_target(text(inter, "replyTo"));
     let coordinator = inter["coordinator"] == true;
     let pill = titled_pill(
@@ -565,7 +586,7 @@ fn recipient_session(recipient: &Value) -> Value {
 }
 
 fn recipient_icon(recipient: &Value) -> Value {
-    agent_icon(text(recipient, "agentId"), text(recipient, "agentName"))
+    icon_of(recipient, text(recipient, "agentName"))
 }
 
 /// What a recipient is called on the card: its `name`, which `sent_message::resolve_recipients`

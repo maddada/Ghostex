@@ -632,6 +632,7 @@ impl NativeChatView {
                 }
                 .to_string(),
                 menu,
+                opens: super::thread_bubble::Opens::Here,
             };
             return self.inbox_card(
                 delivery,

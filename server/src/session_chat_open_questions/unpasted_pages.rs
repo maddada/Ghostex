@@ -199,6 +199,7 @@ pub(super) fn unpasted_published_pages(
                     title: title.to_string(),
                     project_id: pid.to_string(),
                     session_id: sid.to_string(),
+                    agent: String::new(),
                 }
             })
         });

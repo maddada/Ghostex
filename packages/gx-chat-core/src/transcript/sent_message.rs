@@ -912,6 +912,7 @@ fn names_of(session: &KnownSession) -> KnownSession {
         title: session.title.clone(),
         agent_id: session.agent_id.clone(),
         agent_name: session.agent_name.clone(),
+        agent_icon: session.agent_icon.clone(),
         coordinator: session.coordinator,
         ..KnownSession::default()
     }
@@ -1140,6 +1141,7 @@ fn complete_received(directory: &Names, hosts: &HostDirectory, message: &mut Val
     if text(inter, "agentName").is_empty() && !session.agent_name.is_empty() {
         inter["agentName"] = session.agent_name.clone().into();
     }
+    inter["agentIcon"] = session.agent_icon.clone().into();
     inter["coordinator"] = session.coordinator.into();
     dress_received(message);
 }
@@ -1232,6 +1234,7 @@ fn name_recipient(directory: &Names, hosts: &HostDirectory, recipient: &mut Valu
     recipient["gone"] = (host.is_none() && directory.hosts_loaded(hosts)).into();
     if let Some(session) = host {
         title = session.title.clone();
+        recipient["agentIcon"] = session.agent_icon.clone().into();
         // A send addressed by bare session id still opens that session.
         if global_ref.is_empty() {
             let machine = session.global_ref.split(':').next().unwrap_or_default();

@@ -934,10 +934,7 @@ pub fn project(
                     }
             });
             if let Some(session) = found {
-                row["agentIcon"] = crate::transcript::agent_message_card::agent_icon(
-                    &session.agent_id,
-                    &session.agent_name,
-                );
+                row["agentIcon"] = crate::transcript::agent_message_card::session_icon(session);
                 row["coordinator"] = session.coordinator.into();
             }
             // The desktop popover's logo: the listed session's, else the agent gxserver names on

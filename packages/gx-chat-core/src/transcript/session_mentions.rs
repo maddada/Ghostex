@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::event::KnownSession;
-use crate::transcript::agent_message_card::{agent_icon, GO_TO_SESSION};
+use crate::transcript::agent_message_card::{session_icon, GO_TO_SESSION};
 use crate::transcript::jsstr::js_trim;
 
 /// The `kind` of a mention's reference entry.
@@ -67,7 +67,7 @@ pub fn dress_session_reference(
     reference["title"] = if missing { SESSION_GONE } else { GO_TO_SESSION }.into();
     reference["missing"] = missing.into();
     if let Some(session) = found {
-        reference["agentIcon"] = agent_icon(&session.agent_id, &session.agent_name);
+        reference["agentIcon"] = session_icon(session);
         reference["coordinator"] = session.coordinator.into();
         reference["projectId"] = session.project_id.clone().into();
         reference["sessionId"] = session.session_id.clone().into();
@@ -269,9 +269,7 @@ fn session_choice(session: &KnownSession, elsewhere: bool) -> SessionChoice {
     SessionChoice {
         title: if title.is_empty() { "Session" } else { title }.to_string(),
         global_ref: session.global_ref.clone(),
-        agent_icon: agent_icon(&session.agent_id, &session.agent_name)
-            .as_str()
-            .map(str::to_string),
+        agent_icon: session_icon(session).as_str().map(str::to_string),
         agent_name,
         coordinator: session.coordinator,
         main_coordinator: session.coordinator && session.main_coordinator,

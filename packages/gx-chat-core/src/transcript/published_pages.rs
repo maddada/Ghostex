@@ -93,6 +93,8 @@ pub struct PublishedPageMark {
     pub thread_title: String,
     /// The thread's `<project>:<session>`.
     pub thread_ref: String,
+    /// The agent the thread runs on, for its logo once it is closed.
+    pub thread_agent: String,
     pub at_ms: i64,
 }
 
@@ -106,6 +108,8 @@ pub struct AnsweredPageMark {
     pub thread_title: String,
     /// The thread's `<project>:<session>`.
     pub thread_ref: String,
+    /// The agent the thread runs on, for its logo once it is closed.
+    pub thread_agent: String,
     /// When the user answered it (`ResourceEntry::settled_at_ms`).
     pub answered_at_ms: i64,
 }
@@ -194,6 +198,7 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
             waits: entry.status == "waiting" && !dealt_with.contains(&lower_id),
             thread_title: from_thread.title.trim().to_string(),
             thread_ref: thread_ref(from_thread),
+            thread_agent: from_thread.agent.clone(),
             at_ms: entry.at_ms.unwrap_or(0),
         };
         if let Some(&slot) = seen_ids.get(&lower_id) {
@@ -270,6 +275,7 @@ pub fn answered_page_marks(state: &ChatState) -> Vec<AnsweredPageMark> {
             tags: entry.tags.clone(),
             thread_title: thread.title.trim().to_string(),
             thread_ref: thread_ref(thread),
+            thread_agent: thread.agent.clone(),
             answered_at_ms,
         });
     }
@@ -418,7 +424,7 @@ pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKe
 fn answered_page_row(mark: &AnsweredPageMark) -> ChatRow {
     page_row(
         format!("{ANSWERED_ROW_PREFIX}{}", mark.id),
-        (&mark.thread_title, &mark.thread_ref),
+        (&mark.thread_title, &mark.thread_ref, &mark.thread_agent),
         json!({ "title": mark.title, "url": mark.url, "open": "popup" }),
         mark.answered_at_ms,
     )
@@ -447,7 +453,7 @@ fn published_page_row(mark: &PublishedPageMark, effective_at: i64, moved: bool) 
     };
     page_row(
         format!("{prefix}{}", mark.id),
-        (&mark.thread_title, &mark.thread_ref),
+        (&mark.thread_title, &mark.thread_ref, &mark.thread_agent),
         page.into(),
         effective_at,
     )
@@ -457,20 +463,20 @@ fn thread_ref(thread: &crate::questions::resource_index::ThreadRef) -> String {
     format!("{}:{}", thread.project_id, thread.session_id)
 }
 
-/// The thread a published page's row came from: its title and `<project>:<session>`.
-pub(crate) fn page_sender(message: &ChatMessage) -> Option<(String, String)> {
+/// The thread a published page's row came from: its title, `<project>:<session>` and its agent.
+pub(crate) fn page_sender(message: &ChatMessage) -> Option<(String, String, String)> {
     if !is_published_page_row(message) {
         return None;
     }
     let details = message.custom_message.as_ref()?.details.as_ref()?;
     let field = |key: &str| details[key].as_str().unwrap_or_default().to_string();
-    Some((field("thread"), field("threadRef")))
+    Some((field("thread"), field("threadRef"), field("agent")))
 }
 
 /// The row of a thread's page. The line over it names the thread (`inbox_deliveries::delivered`).
 fn page_row(
     id: String,
-    (thread, thread_ref): (&str, &str),
+    (thread, thread_ref, agent): (&str, &str, &str),
     page: serde_json::Value,
     at: i64,
 ) -> ChatRow {
@@ -492,7 +498,7 @@ fn page_row(
         mention_paths: None,
         custom_message: Some(CustomMessage {
             custom_type: PUBLISHED_PAGE_CUSTOM_TYPE.to_string(),
-            details: Some(json!({ "thread": thread, "threadRef": thread_ref })),
+            details: Some(json!({ "thread": thread, "threadRef": thread_ref, "agent": agent })),
         }),
         message_number: None,
         message_ref: None,

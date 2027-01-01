@@ -11,7 +11,7 @@ use crate::document::ChatPill;
 use crate::effect::Effect;
 use crate::event::KnownSession;
 use crate::state::{ChatState, PanelsState};
-use crate::transcript::agent_message_card::{agent_icon, GO_TO_SESSION};
+use crate::transcript::agent_message_card::{session_icon, GO_TO_SESSION};
 use crate::transcript::session_mentions::card_pill;
 use crate::wire::ChatRpcMethod;
 
@@ -160,10 +160,7 @@ pub fn bar(side_chat_of: Option<&Value>, project_id: &str, directory: &[KnownSes
     };
     let gone = !directory.is_empty() && found.is_none();
     let (icon, coordinator) = found.map_or((Value::Null, false), |known| {
-        (
-            agent_icon(&known.agent_id, &known.agent_name),
-            known.coordinator,
-        )
+        (session_icon(known), known.coordinator)
     });
     let session =
         json!({ "projectId": project_id, "sessionId": session_id, "label": GO_TO_SESSION });
