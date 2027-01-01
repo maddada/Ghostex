@@ -81,13 +81,13 @@ fn takes_turns() -> bool {
 /// Lowers CARGO_BUILD_JOBS when memory got short: on the computer, or inside the limit heavy work shares. Counted there like in tooling/test-slot: file caches are free, because Linux takes them back by itself.
 fn fewer_jobs() -> String {
     format!(
-        r#"group=/sys/fs/cgroup$(systemctl --user show -P ControlGroup ghostex-agent-work.slice); now=$(awk '
+        r#"group=/sys/fs/cgroup$(systemctl --user show -P ControlGroup ghostex-agent-work.slice); now=$(set --; for f in "$group"/memory.high "$group"/memory.swap.current "$group"/memory.stat; do [ -r "$f" ] && set -- "$@" "$f"; done; awk '
 FILENAME ~ /memory.high$/ && $1 != "max" {{ limit = $1 }}
 FILENAME ~ /swap.current$/ {{ used += $1 }}
 $1 == "anon" || $1 == "shmem" {{ used += $2 }}
 $1 == "MemAvailable:" {{ free = $2 * 1024 }}
 END {{ if (limit && limit - used < free) free = limit - used; jobs = int(int(free / {GB}) * {JOBS} / {JOBS_MEMORY}); print jobs < {LEAST_JOBS} ? {LEAST_JOBS} : jobs }}
-' "$group"/memory.high "$group"/memory.swap.current "$group"/memory.stat /proc/meminfo) && [ "$now" -lt "${{CARGO_BUILD_JOBS:-1}}" ] && export CARGO_BUILD_JOBS="$now"; "#
+' "$@" /proc/meminfo) && [ "$now" -lt "${{CARGO_BUILD_JOBS:-1}}" ] && export CARGO_BUILD_JOBS="$now"; "#
     )
 }
 
