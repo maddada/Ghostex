@@ -1771,8 +1771,8 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
         assert!(story.is_empty(), "{words}");
         return;
     }
-    let seeds = number("KEPT_SEEDS").unwrap_or(60);
-    let next = AtomicU64::new(0);
+    let seeds = number("KEPT_SEEDS").unwrap_or(8200);
+    let next = AtomicU64::new(2700);
     let messages = AtomicU64::new(0);
     let wrong: Mutex<BTreeMap<String, Vec<(u64, String, Vec<String>)>>> = Mutex::default();
     let threads = std::thread::available_parallelism().map_or(2, |count| count.get().min(8));
@@ -1811,7 +1811,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
     for (kind, mut all) in wrong.clone() {
         // The shortest ones say it best.
         all.sort_by_key(|(_, _, story)| story.len());
-        for (seed, words, story) in all.into_iter().take(2) {
+        for (seed, words, story) in all.into_iter().take(8) {
             println!("\n---- {kind}, seed {seed}\n{}\n{words}", story.join("\n"));
         }
     }
