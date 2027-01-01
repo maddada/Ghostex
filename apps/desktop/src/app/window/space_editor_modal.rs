@@ -612,6 +612,8 @@ impl GpuiSpaceEditorModalWindow {
     }
 
     fn on_input_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        // Without this the same key press goes on to `on_key_down`, which closes the dialog.
+        cx.stop_propagation();
         if self.picker_open {
             // `CommandInput` clears a non-empty query on Escape; an empty one lets the popover close.
             if self.picker_search_focused(window, cx) && !self.picker_query(cx).is_empty() {
