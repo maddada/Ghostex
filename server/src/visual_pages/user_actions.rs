@@ -524,7 +524,7 @@ fn chat_logo(
     session_id: &str,
     session: &Value,
 ) -> Value {
-    use ghostex_gx_core::{agent_logo_color, colored_agent_logo, encode_uri_component};
+    use ghostex_gx_core::{colored_agent_logo, encode_uri_component};
     let coordinator = crate::coordinators::read_coordinator(db, project_id, session_id)
         .ok()
         .flatten()
@@ -539,8 +539,17 @@ fn chat_logo(
     let icon = crate::presentation::session_agent_icon(project.as_ref(), session)
         .filter(|icon| colored_agent_logo(icon).is_some())
         .unwrap_or_else(|| "acp".to_string());
-    let color = agent_logo_color(&icon).filter(|color| !matches!(*color, "#ffffff" | "#edecec"));
-    json!({ "url": colored_agent_logo(&icon), "color": color })
+    agent_logo(&icon)
+}
+
+/// The logo of the agent with this artwork id; null without artwork.
+pub(super) fn agent_logo(icon: &str) -> Value {
+    use ghostex_gx_core::{agent_logo_color, colored_agent_logo};
+    let Some(url) = colored_agent_logo(icon) else {
+        return Value::Null;
+    };
+    let color = agent_logo_color(icon).filter(|color| !matches!(*color, "#ffffff" | "#edecec"));
+    json!({ "url": url, "color": color })
 }
 
 fn local_session_hint(title: &str, state: &str) -> String {

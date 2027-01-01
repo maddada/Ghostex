@@ -544,6 +544,7 @@ gx-question.gx-q-tied>.gx-choices{display:none}
 #gx-mention .gx-m-row:hover,#gx-mention .gx-m-row.gx-m-sel{background:color-mix(in srgb,var(--gx-tip-fg) 10%,transparent)}
 #gx-mention .gx-m-ico{flex:none;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;color:color-mix(in srgb,var(--gx-tip-fg) 68%,transparent)}
 #gx-mention .gx-m-ico svg{width:14px;height:14px;display:block}
+#gx-mention .gx-m-ico i{width:14px;height:14px;background:var(--c,currentColor);-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
 #gx-mention .gx-m-ico.gx-m-boost{color:#d8a344}
 html[data-gx-theme=light] #gx-mention .gx-m-ico.gx-m-boost{color:#a96c00}
 #gx-mention .gx-m-ico.gx-m-main{color:#e2b93b}
