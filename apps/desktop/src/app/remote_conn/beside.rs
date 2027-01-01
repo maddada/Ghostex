@@ -34,8 +34,9 @@ const ANSWERS_AFTER_A_CHANGE_WITHIN: Duration = Duration::from_millis(300);
 const ANSWERS_WITHIN: Duration = Duration::from_millis(1500);
 /// The least time the old link gets to answer, however fast the new one was there.
 const OLD_LINK_ASKED_FOR: Duration = Duration::from_millis(300);
-/// How old its last answer may be when the new one is there. Longer than a few questions take, so
-/// that a slow link that misses one is kept (GitHub #361).
+/// How old its last answer may be when the new one is there. One that answered before that is asked
+/// once more and gets as long for it, so that a slow link that stalls for a while is kept (GitHub
+/// #361).
 const OLD_LINK_ANSWERED_WITHIN: Duration = Duration::from_secs(5);
 /// How long a link that was silent after a change is asked again; the watchdog has decided by then.
 const ASKED_AFTER_A_CHANGE_FOR: Duration = Duration::from_secs(60);
@@ -50,6 +51,7 @@ const REST_WITHOUT_THE_USER: Duration = Duration::from_secs(60 * 60);
 /// several times as many round trips as one answer, so an old link that works has answered by then,
 /// on a slow network too.
 pub(crate) struct OldLink {
+    local_port: u16,
     started: Instant,
     last_answer: Arc<Mutex<Option<Instant>>>,
     asked_enough: Arc<AtomicBool>,
@@ -58,6 +60,7 @@ pub(crate) struct OldLink {
 impl OldLink {
     pub(crate) fn ask(local_port: u16) -> Self {
         let link = Self {
+            local_port,
             started: Instant::now(),
             last_answer: Arc::default(),
             asked_enough: Arc::default(),
@@ -83,14 +86,28 @@ impl OldLink {
         link
     }
 
-    /// Whether it still answers. Blocks for a moment when it was hardly asked yet.
+    /// Whether it still answers. Blocks for a moment when it was hardly asked yet, and for up to
+    /// [`OLD_LINK_ANSWERED_WITHIN`] when it has answered but not lately.
     pub(crate) fn answered(self) -> bool {
         std::thread::sleep(OLD_LINK_ASKED_FOR.saturating_sub(self.started.elapsed()));
-        self.asked_enough.store(true, Ordering::SeqCst);
-        self.last_answer
+        let last_answer = *self
+            .last_answer
             .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .is_some_and(|last| last.elapsed() < OLD_LINK_ANSWERED_WITHIN)
+            .unwrap_or_else(|held| held.into_inner());
+        last_answer.is_some_and(|last| {
+            last.elapsed() < OLD_LINK_ANSWERED_WITHIN
+                || ghostex_paths::port_conflict::open_health(
+                    self.local_port,
+                    OLD_LINK_ANSWERED_WITHIN,
+                )
+                .is_some()
+        })
+    }
+}
+
+impl Drop for OldLink {
+    fn drop(&mut self) {
+        self.asked_enough.store(true, Ordering::SeqCst);
     }
 }
 
@@ -271,5 +288,52 @@ impl GhostexGpuiApp {
         let _ = std::thread::Builder::new()
             .name("ghostex-remote-sign-in".into())
             .spawn(move || gpui_sign_in_beside_remote_link(config));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link that stopped asking, with its last answer `ago`, whose computer takes `thinks` for
+    /// the next one.
+    fn link(ago: Option<Duration>, thinks: Option<Duration>) -> OldLink {
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let local_port = door.local_addr().unwrap().port();
+        if let Some(thinks) = thinks {
+            std::thread::spawn(move || {
+                use std::io::{Read as _, Write as _};
+                let (mut asked, _) = door.accept().unwrap();
+                let _ = asked.read(&mut [0; 1024]);
+                std::thread::sleep(thinks);
+                let _ = asked.write_all(
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"product\":\"gxserver\"}",
+                );
+            });
+        }
+        let before = |ago| Instant::now().checked_sub(ago).unwrap();
+        OldLink {
+            local_port,
+            started: before(Duration::from_secs(1)),
+            last_answer: Arc::new(Mutex::new(ago.map(before))),
+            asked_enough: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    #[test]
+    fn a_link_that_stalled_is_asked_once_more() {
+        let stalled = OLD_LINK_ANSWERED_WITHIN + Duration::from_secs(1);
+        // Slower than the questions before it allow.
+        let slow = ANSWERS_WITHIN + Duration::from_millis(500);
+        assert!(link(Some(stalled), Some(slow)).answered());
+        assert!(!link(Some(stalled), None).answered());
+    }
+
+    #[test]
+    fn a_link_that_never_answered_is_given_up_at_once() {
+        let asked = Instant::now();
+        assert!(!link(None, Some(Duration::ZERO)).answered());
+        assert!(link(Some(Duration::ZERO), None).answered());
+        assert!(asked.elapsed() < Duration::from_secs(1));
     }
 }

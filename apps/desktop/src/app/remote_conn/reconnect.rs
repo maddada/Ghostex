@@ -209,6 +209,14 @@ impl GhostexGpuiApp {
                         let connecting =
                             matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting);
                         if let Some(may_install) = progress.may_install {
+                            // Turned off or removed in Settings meanwhile.
+                            if !this
+                                .gx_store
+                                .remote_reconnect
+                                .is_in_flight(progress_remote_machine_id.as_str())
+                            {
+                                return false;
+                            }
                             this.gx_store
                                 .remote_reconnect
                                 .note_installing(progress_remote_machine_id.as_str());
@@ -267,7 +275,11 @@ impl GhostexGpuiApp {
                         name = saved_machine_name(&pairing_machine_id)
                     );
                 }
-                let old_link_answered = old_link.is_some_and(OldLink::answered);
+                // Only a new link that works can take the old one's place.
+                let old_link_answered = old_link.is_some_and(|old_link| {
+                    matches!(result.state, GpuiRemoteGxserverConnectState::Connected)
+                        && old_link.answered()
+                });
                 let _ = result_tx.send((result, old_link_answered));
             })
             .is_ok();
