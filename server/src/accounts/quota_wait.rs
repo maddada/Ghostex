@@ -116,6 +116,23 @@ pub(super) fn save_state(
     Ok(())
 }
 
+/// `quotaLimit` member: the agent was started again after a switch that didn't come about, so its
+/// screen no longer shows the limit it still has. Only a reply ends such a wait, or the user.
+const UNSEEN: &str = "unseen";
+
+pub(super) fn wait_unseen(mut record: Value) -> Value {
+    record[UNSEEN] = json!(true);
+    record
+}
+
+/// The record of a session that waits without its limit on screen, for its card
+/// (`next_model::card`).
+pub(super) fn unseen(project_id: &str, session_id: &str) -> Option<Value> {
+    current_cached(project_id, session_id).filter(|record| {
+        record[UNSEEN] == true && matches!(record["status"].as_str(), Some("blocked" | "waiting"))
+    })
+}
+
 /// Whether `session` is managed by `quota_wait` (agents without Claude/Codex account switching,
 /// such as Antigravity CLI).
 fn applies_to_session(project: &Value, session: &Value) -> bool {
@@ -143,7 +160,9 @@ pub(crate) fn observe(
     notice: Option<&SessionChatTerminalNotice>,
     model_label: Option<&str>,
 ) {
-    let usage_limit_notice = notice.filter(|n| n.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT);
+    // The card made from the record itself says nothing about the screen.
+    let usage_limit_notice = notice
+        .filter(|n| n.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT && !super::next_model::is_card(n));
     let cached = current_cached(project_id, session_id);
     // Fast path: nothing cached and no usage-limit notice on screen.
     if usage_limit_notice.is_none() && cached.is_none() {
@@ -187,7 +206,7 @@ pub(crate) fn observe(
             && parse_rfc3339(existing.get("resumeAt")).is_some_and(|at| at > now);
         // Keep an armed Wait-for-reset alive if no assistant reply has arrived yet and the reset
         // timer is still in the future (a terminal redraw might momentarily scroll the banner out).
-        if wait_still_future && !cleared_by_reply {
+        if (wait_still_future || existing[UNSEEN] == true) && !cleared_by_reply {
             return;
         }
         let _ = save_state(state, &repo, &session, None);

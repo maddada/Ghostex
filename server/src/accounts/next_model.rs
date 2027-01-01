@@ -120,7 +120,8 @@ impl Waiting {
         let row = endpoint::update_session_members(repo, &session, &runtime, &members)?;
         super::limit_wait::restore(&row);
         if self.quota.is_object() {
-            return super::quota_wait::save_state(state, repo, &row, Some(self.quota));
+            let record = super::quota_wait::wait_unseen(self.quota);
+            return super::quota_wait::save_state(state, repo, &row, Some(record));
         }
         endpoint::publish(state, repo, &row)
     }
@@ -135,22 +136,34 @@ const CARD_TITLE: &str = "Waiting for the usage limit to reset";
 /// while it waited, or its agent was started again. Without it nothing said why it stands still,
 /// or offered its next model.
 pub(crate) fn card(project: &str, session: &str) -> Option<SessionChatTerminalNotice> {
-    let wait = super::limit_wait::notice_wait(project, session)?;
+    let Some(wait) = super::limit_wait::notice_wait(project, session) else {
+        // An agent without saved accounts (quota_wait.rs adds its facts to the card).
+        let record = super::quota_wait::unseen(project, session)?;
+        return Some(made_card(
+            record["detectedAt"].as_str(),
+            record["evidence"].as_str(),
+        ));
+    };
     let listed = wait["exactModel"].is_string() || wait["nextModel"].is_object();
     if wait["mode"] == "afterRestart" || !(listed || wait[LISTED] == true) {
         return None;
     }
+    Some(made_card(wait["since"].as_str(), None))
+}
+
+fn made_card(since: Option<&str>, evidence: Option<&str>) -> SessionChatTerminalNotice {
     let mut notice = SessionChatTerminalNotice::new(
         SESSION_CHAT_NOTICE_USAGE_LIMIT,
         SessionChatTerminalNoticeSeverity::Warning,
         SessionChatTerminalNoticeSource::Watchdog,
         CARD_TITLE,
     )
+    .with_details(evidence.map(str::to_string))
     .with_input_blocking(false);
-    if let Some(since) = wait["since"].as_str() {
+    if let Some(since) = since {
         notice.detected_at = since.to_string();
     }
-    Some(notice)
+    notice
 }
 
 /// Whether `notice` is [`card`]: it follows from the wait, so the recovery pass must not take it
@@ -319,6 +332,11 @@ pub(super) fn next(
             model: list.exact_model,
         });
     }
+    // One model is no list: the thread keeps what it was started on, also when the default has
+    // changed since or it was started on the agent for low usage.
+    if list.models.len() < 2 {
+        return Ok(Next::Nothing);
+    }
     // Before the first reading nothing is known of the thread's own other accounts.
     if accounts.is_some_and(|accounts| {
         let mut saved = accounts.registry.accounts.iter();
@@ -340,7 +358,9 @@ pub(super) fn next(
         }
         // Only Claude changes its model and account together (model_fallback.rs).
         let Some(accounts) = accounts.filter(|accounts| {
-            accounts.provider == Provider::Claude && own_limit(accounts, model, &next.model)
+            accounts.provider == Provider::Claude
+                && !super::launch::session_uses_own_login(accounts.provider, session)
+                && own_limit(accounts, model, &next.model)
         }) else {
             continue;
         };

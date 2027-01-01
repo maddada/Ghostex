@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Several models for a kind of work.** In **Settings > Agents > Coordinators**, each kind of work can name up to six models, one below the other: **Add another model**, drag to change the order, **Remove**. A new thread starts on the first one with room. Also on the phone ([#3600](https://github.com/maddada/Ghostex/discussions/3600)).
+- **A coordinator's thread goes on when its model runs out.** Ghostex first looks for room on another account of the same agent, then goes on with the next model in the list, and the chat says so. Turn off **Go on with the next model** to pick on the thread's card instead.
+- **A thread you asked to run on one exact model stays on it.** At its limit it stops, and its card and a notification say why. Such a thread no longer changes from Fable to Opus by itself.
 - **A chat tells you when its folder can't be reached,** for example because its drive isn't connected. Ghostex names the folder, keeps your message and sends it once the folder is back.
 - **Flow shows your projects in the sidebar's order,** also when they come from several computers.
 - **Calmer looks:** the shape behind an icon in the Spaces row is a square, and the choices of a question have no background until you point at them.

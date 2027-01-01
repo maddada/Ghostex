@@ -151,3 +151,60 @@ async fn the_reason_stays_on_the_card_when_the_screen_is_gone() {
     pass(&chat);
     assert!(card(&chat).is_none());
 }
+
+/// Only a list moves a thread: with one model in Settings it keeps the one it was started on, also
+/// when the user has picked another since.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_model_in_settings_never_moves_a_thread() {
+    let chat = thread(json!({
+        "models": [{ "agent": "codex" }],
+        "carryOn": true,
+        "now": { "agent": "claude", "model": "opus[1m]" },
+    }));
+    pass(&chat);
+    let runtime = chat.stored()["runtimeSettings"].clone();
+    assert_eq!(chat.stored()["agentId"], "claude");
+    assert!(runtime["threadModels"]["left"].is_null(), "{runtime}");
+    assert!(
+        runtime["accountRecovery"]["accountWait"]["nextModel"].is_null(),
+        "{runtime}"
+    );
+}
+
+/// The same for an agent without saved accounts, whose wait lives in `quotaLimit`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_without_accounts_keeps_its_card_after_a_failed_switch() {
+    let now = chrono::Utc::now().to_rfc3339();
+    let chat = Chat::new(
+        "antigravity",
+        json!({
+            "threadModels": {
+                "models": [{ "agent": "antigravity" }, { "agent": "codex" }],
+                "carryOn": false,
+                "now": { "agent": "antigravity" },
+            },
+            "quotaLimit": { "status": "blocked", "detectedAt": now, "since": now,
+                "evidence": "Individual quota reached." },
+        }),
+    );
+    let key = (chat.project.clone(), chat.session.clone());
+    let waiting = next_model::waiting(&chat.state, &key);
+    chat.user_action(true);
+    let went = next_model::switch_from_card(&chat.state, &key, "no-such-agent", waiting).await;
+    assert_eq!(went, None);
+    // The screen of the agent that was started again says nothing of it.
+    let look = || {
+        crate::accounts::quota_wait::observe(&chat.state, &key.0, &key.1, None, None);
+        crate::session_chat_options::cached_session_chat_terminal_notice(
+            &chat.state,
+            &key.0,
+            &key.1,
+        )
+    };
+    let notice = look().unwrap();
+    assert_eq!(notice.quota_wait.unwrap()["mode"], "quotaBlocked");
+    assert_eq!(chat.runtime("/quotaLimit/status"), "blocked");
+    // The user writes to it: the wait is over.
+    chat.user_action(false);
+    assert!(look().is_none());
+}
