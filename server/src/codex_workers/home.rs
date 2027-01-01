@@ -279,7 +279,7 @@ fn share_mcp_sign_ins(base: &Path, home: &Path) {
 ///
 /// CDXC:Coordinators 2027-01-01 WHY:
 /// GitHub #3609: Codex's sandbox on Windows runs commands as two Windows users that belong to the whole computer, but keeps their passwords in each `CODEX_HOME`, and setting one folder up gives both users new passwords (openai/codex#40627). So a worker's home with a sandbox of its own broke the normal folder's, and Codex there asked for administrator approval again and again.
-/// Only once the normal folder's sandbox is ready: the service that Codex's desktop app installs refuses to set up a sandbox through a link, and then doesn't fall back to asking (codex-rs/windows-sandbox-rs `open_directory_no_reparse`, 0.179.0), so until then the worker sets up its own. Two Codex accounts' folders still take the sandbox from each other; only Codex can change that.
+/// Only once the normal folder's sandbox is ready. Setting up through a link works, but Codex then puts the folder's rights on the link and not on the folder behind it (tried with 0.179.0 on Windows 11). And the service that Codex's desktop app installs refuses a link altogether (codex-rs/windows-sandbox-rs `open_directory_no_reparse`). Until then the worker sets up its own. Two Codex accounts' folders still take the sandbox from each other; only Codex can change that.
 fn share_sandbox(base: &Path, home: &Path) {
     let ready = SANDBOX_READY.iter().all(|file| base.join(file).is_file());
     for folder in SANDBOX_FOLDERS {
