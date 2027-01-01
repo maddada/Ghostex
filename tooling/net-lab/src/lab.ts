@@ -53,6 +53,7 @@ export class Lab {
   private count = 0;
 
   private tailscaleIsSlow = false;
+  private stillUnderWayMs = 0;
 
   constructor(private readonly setup: Setup) {
     this.network = new Network(setup.built, join(setup.folder, 'network'));
@@ -310,8 +311,19 @@ export class Lab {
     spawnSync('ip', ['netns', 'exec', 'phone', 'ping', '-c', '1', '-W', '1', '100.64.0.1']);
   }
 
+  /** This round trip to the computer, over the Wi-Fi at home and over mobile data. */
+  slowLine(roundTrip: number): void {
+    // What is left for the slow cable after the Wi-Fi's 2 ms and the office's 7.5 ms each way.
+    this.network.cable('home', { delay: roundTrip / 2 - 9.5, mbit: 100 });
+    this.network.cable('cellular', { delay: roundTrip / 2 - 7.5, mbit: 20 });
+    this.stillUnderWayMs = roundTrip;
+  }
+
   /** Back on Wi-Fi for the next phone; a path that stayed on mobile data would make every slow Wi-Fi look fast. */
   private async tailscaleOnWifi(): Promise<void> {
+    // A packet that is still on its way over a slow mobile line would turn the phone back to it.
+    await Bun.sleep(this.stillUnderWayMs);
+    this.stillUnderWayMs = 0;
     await this.network.until(
       () => {
         this.tailscaleMoves();

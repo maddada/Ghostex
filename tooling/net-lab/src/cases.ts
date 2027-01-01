@@ -457,9 +457,7 @@ const onSlowLine = (one: Case, roundTrip: number): Case => ({
   ...one,
   title: `${one.title}; ${roundTrip} ms round trip`,
   run(lab, phone, sent) {
-    // What is left for the slow cable after the Wi-Fi's 2 ms and the office's 7.5 ms each way.
-    lab.network.cable('home', { delay: roundTrip / 2 - 9.5, mbit: 100 });
-    lab.network.cable('cellular', { delay: roundTrip / 2 - 7.5, mbit: 20 });
+    lab.slowLine(roundTrip);
     return one.run(lab, phone, sent);
   },
 });
