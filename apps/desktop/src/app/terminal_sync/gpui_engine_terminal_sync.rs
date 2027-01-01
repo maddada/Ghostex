@@ -1079,8 +1079,7 @@ impl GhostexGpuiApp {
                 if self.remote_project_for_terminal_target(target).is_none()
                     && crate::app::helpers::remote::editor_daemon::gpui_prompt_editor_opens_machine_editor()
                 {
-                    crate::app::helpers::remote::machine_editor_front::MachineEditorWatch::at_key()
-                        .bring_forward_when_open();
+                    crate::app::helpers::remote::machine_editor_front::MachineEditorWatch::start_at_key();
                 }
             }
             TerminalViewEvent::FocusChanged { focused } => {
