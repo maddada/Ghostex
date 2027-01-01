@@ -418,6 +418,15 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             if was_closed && params.get("unlessClosed") == Some(&Value::Bool(true)) {
                 return Err(DomainStateError::bad_request("This chat was closed.").into());
             }
+            // A start only for the compaction: the user put the chat to sleep since it was picked.
+            if params.get("keepActivity") == Some(&Value::Bool(true))
+                && !crate::agents::idle_compaction::released_by_ghostex(&require_session(
+                    repository,
+                    &read_lifecycle_params(params)?,
+                )?)
+            {
+                return Err(DomainStateError::bad_request("This chat was put to sleep.").into());
+            }
             if endpoint_path == "/api/wakeSession" {
                 let lifecycle = read_lifecycle_params(params)?;
                 crate::session_chat_queue_hold::end(&lifecycle.project_id, &lifecycle.session_id);
@@ -512,6 +521,21 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 );
                 update.insert("lifecycleState".to_string(), json!("running"));
                 update.insert("providerState".to_string(), provider_state);
+                // CDXC:SessionSleep 2027-01-01 WHY: `keepActivity` is for a start nobody asked for
+                // (agents/idle_compaction.rs). The idle release stops only a chat that is idle or
+                // finished, so nothing is stale there, and resetting it marked an unread reply read.
+                // Any other wake ends the sleep the release made, so its mark goes: after a crash
+                // the chat would otherwise still read as stopped by Ghostex.
+                let keeps_activity = params.get("keepActivity") == Some(&Value::Bool(true));
+                if !keeps_activity {
+                    let lifecycle = read_lifecycle_params(params)?;
+                    crate::agents::idle_compaction::note_stop(
+                        repository.connection(),
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                        false,
+                    );
+                }
                 let lifecycle_session = repository.update_session_for_lifecycle(&update)?;
                 crate::accounts::quota_wait::clear_on_lifecycle_change(
                     repository,
@@ -520,7 +544,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 // CDXC:SessionSleep 2026-12-12 WHY: A wake can reattach to a live agent.
                 // Resetting its activity erases its approval card until the host reports
                 // the same pending request again. Only a fresh start has stale activity.
-                let session = if provider_started {
+                let session = if provider_started && !keeps_activity {
                     apply_wake_session_activity_suppression(repository, &lifecycle_session)?
                 } else {
                     lifecycle_session
@@ -562,6 +586,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 if crate::presentation::effective_lifecycle_state(&session) != "running"
                     && !(explicit_sleep(params) && sleeping_row_still_runs(&session))
                 {
+                    if explicit_sleep(params) {
+                        note_stop(repository, params, &lifecycle);
+                    }
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({
@@ -592,6 +619,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
             crate::accounts::carry_on::clear_when_closed(repository, &session);
             crate::accounts::asleep::note_sleep(repository, &session, false);
+            note_stop(repository, params, &lifecycle);
             json!({
                 "action": action,
                 "keptAsleep": kept_asleep,
@@ -609,6 +637,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 if crate::presentation::effective_lifecycle_state(&session) != "running"
                     && !(explicit_sleep(params) && sleeping_row_still_runs(&session))
                 {
+                    if explicit_sleep(params) {
+                        note_stop(repository, params, &lifecycle);
+                    }
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({ "declined": "notRunning", "session": session }),
@@ -857,6 +888,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
             crate::accounts::carry_on::clear_when_closed(repository, &session);
             crate::accounts::asleep::note_sleep(repository, &session, !explicit_sleep(params));
+            note_stop(repository, params, &lifecycle);
             // Claude's SessionEnd hook cannot post from a pane a sleep killed; the hook-free
             // comparison counts the observer's SessionEnd for it as expected (comparison.rs).
             if endpoint_path == "/api/sleepSession" {
@@ -921,6 +953,25 @@ fn explicit_sleep(params: &Map<String, Value>) -> bool {
     !crate::session_keep_awake::sleep_trigger_is_automatic(
         params.get("sleepTrigger").and_then(Value::as_str),
     )
+}
+
+/// Keeps whether Ghostex's own idle release stopped the chat (`RELEASED_AT_KEY` in
+/// agents/idle_compaction.rs). An automatic sleep that comes too late changes nothing; the user's
+/// own, also of a chat that sleeps already, takes the mark off.
+fn note_stop(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    lifecycle: &LifecycleParams,
+) {
+    let by_release = crate::session_keep_awake::sleep_trigger_is_native_idle(
+        params.get("sleepTrigger").and_then(Value::as_str),
+    );
+    crate::agents::idle_compaction::note_stop(
+        repository.connection(),
+        &lifecycle.project_id,
+        &lifecycle.session_id,
+        by_release,
+    );
 }
 
 pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {

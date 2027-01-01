@@ -111,10 +111,7 @@ pub(crate) fn process_tree_rows_below(roots: &[i64]) -> Vec<ProcessRow> {
 /// every round: a list kept longer would show commands that ended, or miss ones that started.
 ///
 /// CDXC:ServerDaemon 2026-12-31 WHY:
-/// On Linux every tree read takes the whole `/proc` table. The five-second background round asked
-/// for one tree per Native Claude chat with a background command, so with 22 such chats and 1,500
-/// processes it read the table about 20 times in a row, a tenth of a core all day. macOS asks the
-/// system for the tree itself, so there each read stays its own; Windows reads no open files here.
+/// On Linux every tree read scans the whole process table. Doing that for each Native Claude chat with a background command repeated the same scan about 20 times every five seconds on one busy machine.
 #[derive(Default)]
 pub(crate) struct RoundProcessList {
     #[cfg(target_os = "linux")]
@@ -123,35 +120,27 @@ pub(crate) struct RoundProcessList {
     pub(crate) reads: std::cell::Cell<usize>,
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 impl RoundProcessList {
-    /// Every process at or below `root`, and whether the list was read for this call. `again`
-    /// reads a new list, which the rest of the round uses too; a `root` that is missing from the
-    /// list does the same.
-    pub(crate) fn tree_rows_below(&self, root: i64, again: bool) -> (Vec<ProcessRow>, bool) {
-        #[cfg(target_os = "linux")]
+    /// Returns the rows and whether they came from a new scan. A root missing from
+    /// the shared list may itself have started since the last scan.
+    pub(crate) fn tree_rows_below(
+        &self,
+        root: i64,
+        refresh: bool,
+    ) -> Option<(Vec<ProcessRow>, bool)> {
+        let mut list = self.list.borrow_mut();
+        let pid = u32::try_from(root).ok()?;
+        if let Some(snapshot) = list
+            .as_ref()
+            .filter(|s| !refresh && s.entries().contains_key(&pid))
         {
-            let known = self.list.borrow().clone().filter(|list| {
-                !again && u32::try_from(root).is_ok_and(|root| list.entries().contains_key(&root))
-            });
-            if let Some(list) = known {
-                return (platform::walk_rows(&list, &[root]), false);
-            }
-            #[cfg(test)]
-            self.reads.set(self.reads.get() + 1);
-            let list = crate::proc_snapshot_linux::snapshot_fresh();
-            let rows = list
-                .as_deref()
-                .map(|list| platform::walk_rows(list, &[root]))
-                .unwrap_or_default();
-            *self.list.borrow_mut() = list;
-            (rows, true)
+            return Some((platform::walk_rows(snapshot, &[root]), false));
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = again;
-            (process_tree_rows_below(&[root]), true)
-        }
+        #[cfg(test)]
+        self.reads.set(self.reads.get() + 1);
+        *list = crate::proc_snapshot_linux::snapshot_fresh();
+        Some((platform::walk_rows(list.as_deref()?, &[root]), true))
     }
 }
 

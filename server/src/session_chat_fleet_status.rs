@@ -458,10 +458,7 @@ fn refresh_fleet_status(
                 } else {
                     crate::session_details::try_read_codex_running_background_tasks(session).map(
                         |tasks| {
-                            if tasks.is_empty()
-                                || !crate::session_details::agent_job_runs_in_round(
-                                    session, &processes,
-                                )
+                            if tasks.is_empty() || !crate::session_details::agent_job_runs(session)
                             {
                                 None
                             } else {

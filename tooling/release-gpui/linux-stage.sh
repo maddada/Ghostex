@@ -120,6 +120,8 @@ done
 	echo "Linux build is missing bundled ghostex CLI" >&2
 	exit 1
 }
+release_gpui_report_repeated_data "$APP_DIR/ghostex-gpui-runtime"
+release_gpui_report_repeated_data "$APP_DIR/gxserver/bin/gxserver"
 # CDXC:RemoteScreen 2026-12-26 WHY: this step used to be skipped unless a variable no workflow set
 # was on, so no Linux package through 13.6.0 could share its screen, and nothing noticed. The remote
 # screen helper (its own GPL program) is a first-use part now: gxserver downloads the sealed one

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -316,7 +316,25 @@ fn any_job_runs(
     })
 }
 
-type OpenOutputsEntry = (Instant, Option<i64>, HashMap<String, PathBuf>);
+#[derive(Clone)]
+struct OpenOutputsEntry {
+    read_at: Instant,
+    pid: Option<i64>,
+    paths: HashMap<String, PathBuf>,
+    // Claude sometimes leaves ended commands listed. Only a new missing ID needs a fresh scan.
+    missing: HashSet<String>,
+}
+
+impl OpenOutputsEntry {
+    fn covers(&self, tasks: &[SessionChatBackgroundTask]) -> bool {
+        tasks.iter().all(|task| {
+            task.kind == "monitor"
+                || self.paths.contains_key(&task.id)
+                || self.missing.contains(&task.id)
+        })
+    }
+}
+
 type OpenOutputsCache = Mutex<HashMap<SessionKey, OpenOutputsEntry>>;
 
 fn open_outputs_cache() -> &'static OpenOutputsCache {
@@ -341,21 +359,47 @@ fn native_job_outputs(
         .and_then(Value::as_i64)
         .filter(|pid| *pid > 0)?;
     let cache = open_outputs_cache();
-    if let Some((read_at, cached_pid, paths)) =
-        cache.lock().ok().and_then(|cache| cache.get(key).cloned())
-    {
-        if read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR && cached_pid == Some(pid) {
-            return Some(paths);
-        }
+    let previous = cache.lock().ok().and_then(|cache| {
+        cache
+            .get(key)
+            .filter(|entry| {
+                entry.pid == Some(pid) && entry.read_at.elapsed() < OPEN_OUTPUTS_RETAIN_FOR
+            })
+            .cloned()
+    });
+    if let Some(entry) = previous.as_ref().filter(|entry| {
+        entry.read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR
+            && (!cfg!(target_os = "linux") || entry.covers(tasks))
+    }) {
+        return Some(entry.paths.clone());
     }
+    #[cfg(target_os = "linux")]
     let paths = match round {
-        Some(round) => find_task_output_paths_in_round(key, pid, tasks, round),
+        Some(round) => find_task_output_paths_in_round(pid, tasks, round, previous.as_ref())?,
         None => find_task_output_paths(pid),
     };
+    #[cfg(not(target_os = "linux"))]
+    let paths = {
+        let _ = round;
+        find_task_output_paths(pid)
+    };
     remember_task_folders(key, &paths);
+    let missing = tasks
+        .iter()
+        .filter(|task| task.kind != "monitor" && !paths.contains_key(&task.id))
+        .map(|task| task.id.clone())
+        .collect();
     if let Ok(mut cache) = cache.lock() {
-        cache.retain(|_, (read_at, _, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
-        cache.insert(key.clone(), (Instant::now(), Some(pid), paths.clone()));
+        cache.retain(|_, entry| entry.read_at.elapsed() < OPEN_OUTPUTS_RETAIN_FOR);
+        cache.insert(
+            key.clone(),
+            OpenOutputsEntry {
+                read_at: Instant::now(),
+                pid: Some(pid),
+                paths: paths.clone(),
+                missing,
+            },
+        );
     }
     Some(paths)
 }
@@ -396,62 +440,40 @@ fn find_task_output_paths(_agent_pid: i64) -> HashMap<String, PathBuf> {
     HashMap::new()
 }
 
-/// `find_task_output_paths` with the process list `round` shares.
-///
-/// A chat lists its commands before its processes are read, so a command that started after the
-/// round's list was made is listed but not in it, and would count as ended. So a listed command
-/// that is missing has the list read again, once: a list newer than the chat's word is believed,
-/// and the commands it lacks are remembered as ended (some end without a record and stay listed).
-#[cfg(unix)]
+/// A command may have started after another chat took the snapshot. Check a newly
+/// missing task against a fresh list before reporting it ended. A failed scan
+/// leaves the transcript authoritative.
+#[cfg(target_os = "linux")]
 fn find_task_output_paths_in_round(
-    key: &SessionKey,
-    agent_pid: i64,
+    pid: i64,
     tasks: &[SessionChatBackgroundTask],
     round: &RoundProcessList,
-) -> HashMap<String, PathBuf> {
-    static ENDED: LazyLock<Mutex<HashMap<SessionKey, HashSet<String>>>> =
-        LazyLock::new(Mutex::default);
-    let look = |again: bool| {
-        let (rows, own) = round.tree_rows_below(agent_pid, again);
+    previous: Option<&OpenOutputsEntry>,
+) -> Option<HashMap<String, PathBuf>> {
+    let look = |refresh| {
+        let (rows, fresh) = round.tree_rows_below(pid, refresh)?;
         let tree = super::background_stop::ProcessTree::from_rows(rows);
-        let paths = task_output_paths_below(&tree, agent_pid);
-        let missing: HashSet<String> = tasks
-            .iter()
-            .filter(|task| task.kind != "monitor" && !paths.contains_key(&task.id))
-            .map(|task| task.id.clone())
-            .collect();
-        (paths, missing, own)
+        Some((task_output_paths_below(&tree, pid), fresh))
     };
-    let ended = || ENDED.lock().unwrap_or_else(|error| error.into_inner());
-    let (mut paths, mut missing, own) = look(false);
-    let known = ended().get(key).cloned().unwrap_or_default();
-    if !own && !missing.is_subset(&known) {
-        (paths, missing, _) = look(true);
+    let (paths, fresh) = look(false)?;
+    if !fresh
+        && tasks.iter().any(|task| {
+            task.kind != "monitor"
+                && !paths.contains_key(&task.id)
+                && !previous.is_some_and(|entry| entry.missing.contains(&task.id))
+        })
+    {
+        return Some(look(true)?.0);
     }
-    let mut ended = ended();
-    if missing.is_empty() {
-        ended.remove(key);
-    } else {
-        if ended.len() >= TASK_FOLDER_SESSIONS && !ended.contains_key(key) {
-            ended.clear();
-        }
-        ended.insert(key.clone(), missing);
-    }
-    paths
-}
-
-#[cfg(not(unix))]
-fn find_task_output_paths_in_round(
-    _key: &SessionKey,
-    _agent_pid: i64,
-    _tasks: &[SessionChatBackgroundTask],
-    _round: &RoundProcessList,
-) -> HashMap<String, PathBuf> {
-    HashMap::new()
+    Some(paths)
 }
 
 /// How long one session's map of open task output files is reused.
 const OPEN_OUTPUTS_FRESH_FOR: Duration = Duration::from_secs(5);
+
+// Keep the last set of missing IDs across normal five-second rounds. Paths
+// still expire after five seconds, and a change of agent PID discards both.
+const OPEN_OUTPUTS_RETAIN_FOR: Duration = Duration::from_secs(30);
 
 /// The open task output files under the session's Claude, by task id.
 ///
@@ -465,18 +487,25 @@ fn open_task_outputs(
 ) -> HashMap<String, PathBuf> {
     let key = (project_id.to_string(), session_id.to_string());
     let cache = open_outputs_cache();
-    if let Some((read_at, _, paths)) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned())
-    {
-        if read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR {
-            return paths;
+    if let Some(entry) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+        if entry.read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR {
+            return entry.paths;
         }
     }
     let pid = agent_pid_for_session(home, project_id, session_id, session);
     let paths = pid.map(find_task_output_paths).unwrap_or_default();
     remember_task_folders(&key, &paths);
     if let Ok(mut cache) = cache.lock() {
-        cache.retain(|_, (read_at, _, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
-        cache.insert(key, (Instant::now(), pid, paths.clone()));
+        cache.retain(|_, entry| entry.read_at.elapsed() < OPEN_OUTPUTS_RETAIN_FOR);
+        cache.insert(
+            key,
+            OpenOutputsEntry {
+                read_at: Instant::now(),
+                pid,
+                paths: paths.clone(),
+                missing: HashSet::new(),
+            },
+        );
     }
     paths
 }
@@ -658,20 +687,33 @@ mod native_job_tests {
         };
         let own = i64::from(std::process::id());
         let chat = |name: &str| ("round-test".to_string(), name.to_string());
+        let state = serde_json::json!({"childPid": own});
+        let check = |name: &str, tasks: &[SessionChatBackgroundTask], round: &RoundProcessList| {
+            native_job_outputs(&chat(name), Some(&state), tasks, Some(round)).expect("outputs")
+        };
+        let expire = |name: &str| {
+            open_outputs_cache()
+                .lock()
+                .unwrap()
+                .get_mut(&chat(name))
+                .unwrap()
+                .read_at -= OPEN_OUTPUTS_FRESH_FOR;
+        };
         let (mut first, mut second) = (start("bround1"), start("bround2"));
         let listed = [task("bround1"), task("bround2")];
         let round = RoundProcessList::default();
         for name in ["a", "b", "c"] {
-            let found = find_task_output_paths_in_round(&chat(name), own, &listed, &round);
+            let found = check(name, &listed, &round);
             assert!(found.contains_key("bround1") && found.contains_key("bround2"));
         }
         assert_eq!(round.reads.get(), 1);
 
-        // Ended after the list was made: gone at once, and only the first look reads again.
+        // Ended after the list was made: gone on the next check, and only the first look reads again.
         first.kill().expect("kill");
         first.wait().expect("wait");
         for _ in 0..3 {
-            let found = find_task_output_paths_in_round(&chat("a"), own, &listed, &round);
+            expire("a");
+            let found = check("a", &listed, &round);
             assert!(!found.contains_key("bround1") && found.contains_key("bround2"));
         }
         assert_eq!(round.reads.get(), 2);
@@ -679,14 +721,15 @@ mod native_job_tests {
         // Started after the list was made: found, not taken for ended.
         let mut third = start("bround3");
         let listed = [task("bround1"), task("bround2"), task("bround3")];
-        let found = find_task_output_paths_in_round(&chat("a"), own, &listed, &round);
+        let found = check("a", &listed, &round);
         assert!(found.contains_key("bround3"));
         assert_eq!(round.reads.get(), 3);
 
         // The next round makes its own list, and what is known to have ended costs none.
         let next = RoundProcessList::default();
         for _ in 0..2 {
-            let found = find_task_output_paths_in_round(&chat("a"), own, &listed, &next);
+            expire("a");
+            let found = check("a", &listed, &next);
             assert!(!found.contains_key("bround1") && found.contains_key("bround3"));
         }
         assert_eq!(next.reads.get(), 1);
