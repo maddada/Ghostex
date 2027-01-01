@@ -16,7 +16,7 @@ use serde_json::Value;
 const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     // What the user named, and what every list of things to handle has.
     (&["snooze", "unsnooze"], "s"),
-    (&["dismiss", "dismiss the decision"], "d"),
+    (&["discard", "dismiss", "dismiss the decision"], "d"),
     (&["seen"], "e"),
     (&["archive"], "v"),
     (&["done", "mark done", "mark thread done"], "dn"),
@@ -452,7 +452,7 @@ mod tests {
                 "Ask for changes…",
                 "Mark answered",
                 "Snooze",
-                "Dismiss",
+                "Discard",
                 "Copy command",
                 "Show in chat",
                 "Copy reference",
@@ -462,7 +462,7 @@ mod tests {
                 "As[k] for changes…",
                 "Mark [a]nswered",
                 "[S]nooze",
-                "[D]ismiss",
+                "[D]iscard",
                 "[C]opy command",
                 "S[h]ow in chat",
                 "Cop[y] reference",

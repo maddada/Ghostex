@@ -175,6 +175,14 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "Reopen Thread",
         "rotate-clockwise",
     ),
+    // Only for a worker whose coordinator could move away (`Move Coordinator…`).
+    toggle(
+        "stayHere",
+        "Keep on This Computer",
+        "device-desktop",
+        "Let It Move with Its Coordinator",
+        "device-desktop",
+    ),
     row("copy", "Copy", "copy"),
     row("tagAs", "Tag As", "tag"),
     keyed(
@@ -196,6 +204,8 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("makeCoordinator", "Make Coordinator", COORDINATOR_ICON),
     row("postponeBy", "Postpone By", "clock"),
     keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
+    // The desktop's own (delete_chat.rs); the phone's menus don't have it.
+    confirmed(row("delete", "Delete", "trash")),
     // A spot's own.
     keyed(
         toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
@@ -400,6 +410,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             ],
             more: &[
                 "links",
+                "stayHere",
                 "moveToGroup",
                 "moveToOtherProject",
                 "sleepBelow",
@@ -561,6 +572,9 @@ pub fn session_menu_layout(spot: SessionMenuSpot) -> Vec<LayoutNode> {
     layout.push(LayoutNode::More(more));
     layout.push(LayoutNode::Separator);
     layout.extend(nodes(SHARED_AFTER));
+    if matches!(spot, SessionMenuSpot::Sidebar | SessionMenuSpot::ChatBox) {
+        layout.push(LayoutNode::Row("delete"));
+    }
     layout
 }
 

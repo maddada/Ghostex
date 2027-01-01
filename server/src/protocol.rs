@@ -680,6 +680,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | "/api/keepCoordinatorThreadHere"
         | "/api/renameRemoteSession"
         // Stable role addresses, resumable verified handoffs, and safe archive/cleanup previews
         // (GitHub #1604).
@@ -765,6 +766,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // (domain/repository/session_find.rs); ids and the rows listSessions would return.
         | "/api/findSessions"
         | "/api/removeSession"
+        | crate::session_delete::DELETE_ENDPOINT
+        | crate::session_delete::UNDO_ENDPOINT
         | "/api/readSessionText"
         /*
         CDXC:PromptSearch 2026-08-20:
@@ -1428,6 +1431,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/ghostexToolRules" => full_local(path),
         // CDXC:Connectors 2026-12-11 WHY: the user's other computers send their agents' connector calls to the main computer for connectors (connectors/main_computer/); that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, and only while this computer is the main one.
         "/api/connectorsRemote" => remote_allowed(path),
+        // An app the user let in on another computer (outside_apps/visits.rs): the handler answers
+        // only a peer.
+        crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT => remote_allowed(path),
         // A Claude account's one-year token for this computer, from the user's computer that made it
         // (accounts/long_token/receive.rs): the handler answers only a peer.
         crate::accounts::long_token::ENDPOINT => remote_allowed(path),
@@ -1593,6 +1599,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/pairedDevices"
         | "/api/removePairedDevice"
         | "/api/pairedDeviceSeen"
+        // Connecting an app outside Ghostex opens this computer to it (outside_apps/http.rs), so it
+        // stays with the paired devices.
+        | crate::outside_apps::OUTSIDE_APPS_ENDPOINT
         // CDXC:RemotePairing 2026-11-08 WHY: this computer asks another to let it connect through Easy Connect (remote_access/computer_pairing.rs); it opens a tunnel from here, so only this computer's own clients may start it.
         | "/api/pairComputer"
         | "/api/computerPairingStatus"
@@ -1631,6 +1640,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/draftFeedback" | "/api/sendFeedback" | "/api/startFeedbackAgent" => full_local(path),
         // CDXC:Feedback 2026-12-11 WHY: a follow-up posts a public comment in this user's name with the follow-up keys saved on this computer, so like sending feedback only this computer's own clients reach it.
         crate::feedback::FEEDBACK_COMMENT_ENDPOINT => full_local(path),
+        // CDXC:Feedback 2026-12-31 WHY: it lists and cancels the reports this computer still has to send, their text included.
+        crate::feedback::FEEDBACK_WAITING_ENDPOINT => full_local(path),
         // CDXC:Feedback 2026-11-21 WHY: `ghostex feedback brief` writes a report folder on this computer for an agent here (Ask Ghostex AI) to file an issue from; like the feedback calls above, only this computer's own clients reach it.
         crate::feedback::FEEDBACK_BRIEF_ENDPOINT => full_local(path),
         // CDXC:Feedback 2026-12-16 WHY: the agent list Start Agent offers; it reaches only the clients that may start the feedback agent.
@@ -1684,6 +1695,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::connected_computers::mesh::ENDPOINT
         | crate::connected_computers::mesh::REQUESTS_ENDPOINT
         | crate::connected_computers::mesh::PHONES_ENDPOINT
+        | crate::phone_net_log::ENDPOINT
         | "/api/registerConnectedComputer"
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"

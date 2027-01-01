@@ -269,7 +269,7 @@ pub(crate) fn enqueue_page_menu_call(
 /// Undo of a page's Dismiss or Snooze. Neither tells the agent anything, so they went at once.
 fn show_menu_undo(action: PendingAction, cx: &mut App) {
     let title = match action.kind {
-        PendingActionKind::PageDismiss => "Dismissed",
+        PendingActionKind::PageDismiss => "Discarded",
         PendingActionKind::PageSnooze => "Snoozed",
         _ => return,
     };

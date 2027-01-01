@@ -131,7 +131,9 @@ export interface AccountSwitchProgress {
   phase: 'switching' | 'resuming' | 'continuing' | 'success' | 'failed' | 'cancelled';
   accountReady?: boolean;
   fromAccountId: string | null;
+  fromAccountName?: string;
   toAccountId: string | null;
+  toOwnLogin?: boolean;
   updatedAt: string;
   reason?: string;
 }
@@ -167,6 +169,8 @@ export interface AgentAccountsState {
   session?: {
     provider: AccountProvider;
     accountId: string | null;
+    accountRemoved?: boolean;
+    removedAccountName?: string;
     policy: AccountPolicy;
     override: AccountPolicy | null;
     recovery?: AccountRecovery;
@@ -216,7 +220,7 @@ export type AgentAccountsRequest =
   | { operation: 'defaultAccount'; provider: AccountProvider; choice: NewSessionAccountChoice }
   | { operation: 'session'; refresh?: boolean }
   | { operation: 'sessionPolicy'; policy: AccountPolicy | null }
-  | { operation: 'select'; accountId: string | null }
+  | { operation: 'select'; accountId?: string | null; useOwnLogin?: boolean }
   | { operation: 'stopRecovery' }
   | { operation: 'helperStatus'; fresh?: boolean }
   | { operation: 'helperAction'; provider: AccountProvider; action: AccountHelperToolAction };

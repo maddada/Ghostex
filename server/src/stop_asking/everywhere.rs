@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use super::after_reply::{begin, end, still_waits, Look, GIVE_UP_AFTER, LOOK_EVERY};
 use super::endpoint::{log_raise, raise, read_session, Raised};
-use super::why::{asks_at_every_level, follows_computer};
+use super::why::{asks_at_every_level, follows_computer, project_of};
 use crate::acp::approval::{stored_session_approval_level, AcpApprovalLevel};
 use crate::audit::Actor;
 use crate::server::AppState;
@@ -35,19 +35,11 @@ pub(super) fn computer_skips(state: &AppState) -> bool {
     computer_level(&settings(state)) == PermissionLevel::SkipPermissions
 }
 
-/// Whether nothing but the computer names this chat's level. BLOCKING.
+/// Whether nothing but the computer names this chat's level. Not for one whose project can't be
+/// read. BLOCKING.
 pub(super) fn follows(state: &AppState, session: &Value) -> bool {
-    let project = session
-        .get("projectId")
-        .and_then(Value::as_str)
-        .and_then(|id| {
-            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-            crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
-                .get_project(id)
-                .ok()
-                .flatten()
-        });
-    follows_computer(session, project.as_ref(), &settings(state))
+    project_of(&state.paths, session)
+        .is_some_and(|project| follows_computer(session, Some(&project), &settings(state)))
 }
 
 /// What to do with a chat now. `host` is its running host's own answer.

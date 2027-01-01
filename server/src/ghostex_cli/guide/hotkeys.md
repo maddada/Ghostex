@@ -24,8 +24,8 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Open the Chat | `c` |  | none |  | While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent. | `inboxOpenChat` |
 | Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
 | Open Catch up | `ctrl+alt+u` | `cmd+alt+shift+u` | none |  | Go through everything waiting in the focused chat's Session Inbox, one at a time. | `openCatchUp` |
-| Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |
-| Catch up: Seen or Next | `right` |  | none |  | While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers. | `catchUpRead` |
+| Catch up: Skip | `left` |  | none |  | While Catch up is open, leave the current item in your Inbox and go on. | `catchUpLater` |
+| Catch up: Seen or Skip | `right` |  | none |  | While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers. | `catchUpRead` |
 | Catch up: Open Link | `o` |  | none |  | While Catch up is open, open the current item's link (an issue, a pull request or a page). | `catchUpOpenLink` |
 | Catch up: Full Page | `f` |  | none |  | While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back. | `catchUpFullPage` |
 | Catch up: Reply | `r` |  | none |  | While Catch up is open, reply to the current item. | `catchUpReply` |

@@ -132,11 +132,7 @@ pub(super) async fn route_sessions_http(
                 // Only gxserver makes a box session (a box create, or reopening one from history).
                 let mut params = crate::agentbox::without_client_agentbox_record(params);
                 // Guard client-supplied `acpApprovalLevel` / `acceptAllMode` / raw launch plans.
-                params = crate::acp::approval::guard_create_session_params(
-                    &params,
-                    caller.is_user_device(),
-                    true,
-                )?;
+                params = crate::acp::approval::guard_create_from(&caller, &params, true)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -190,6 +186,7 @@ pub(super) async fn route_sessions_http(
                     &project_id,
                     &session_id,
                 )?;
+                crate::server::note_made_there(&caller, &session);
                 Ok(json!({ "session": session }))
             },
         ).await,
@@ -200,11 +197,7 @@ pub(super) async fn route_sessions_http(
             body_json,
             move |repository, db, params, _| {
                 // `--path <folder>` is added as a project first (gbots/project.rs).
-                let mut placed = crate::acp::approval::guard_create_session_params(
-                    params,
-                    caller.is_user_device(),
-                    false,
-                )?;
+                let mut placed = crate::acp::approval::guard_create_from(&caller, params, false)?;
                 crate::gbots::add_create_project_path(
                     &state,
                     db,
@@ -261,7 +254,7 @@ pub(super) async fn route_sessions_http(
                     &caller,
                 )?;
                 // A named account is checked against a current usage reading (launch.rs `requested_account`).
-                if params.contains_key("account") {
+                if crate::accounts::named_by::names_account(params) {
                     state.accounts.refresh(&state.paths.home_dir, false);
                 }
                 if params
@@ -647,6 +640,14 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
+                // A chat the user deleted is in no list. One asked for by its id is still answered,
+                // and a coordinator on another computer takes a thread that is missing here for
+                // closed, so it is told once the chat is gone: until then an Undo brings it back.
+                if only_sessions.is_none()
+                    && !matches!(caller, crate::security::Principal::Peer { .. })
+                {
+                    sessions.retain(|session| !crate::session_delete::is_deleted_session(session));
+                }
                 // Opt-in: rows without the bulky texts no list caller reads (slim_payloads.rs).
                 if slim_payloads::wants(params, "slim") {
                     slim_payloads::slim_listed_sessions(&mut sessions);
@@ -755,6 +756,9 @@ pub(super) async fn route_sessions_http(
                 if changed {
                     found = repository.find_session_candidates(selector, &hooked)?;
                 }
+                found
+                    .sessions
+                    .retain(|session| !crate::session_delete::is_deleted_session(session));
                 let mut result = moved_result("sessions", Value::Array(found.sessions));
                 result["complete"] = Value::Bool(found.complete);
                 Ok(result)
@@ -793,12 +797,13 @@ pub(super) async fn route_sessions_http(
                     crate::acp::approval::global_accept_all_enabled_in_shared_settings(
                         &state.paths,
                     );
-                let params = crate::acp::approval::guard_update_session_params(
+                let mut params = crate::acp::approval::guard_update_session_params(
                     current_session.as_ref(),
                     &params,
                     caller.is_user_device(),
                     global_accept_all_enabled,
                 )?;
+                crate::accounts::named_by::keep_stored(current_session.as_ref(), &mut params);
                 let (session, project_id, session_id) = presentation_write(&state, db, |events| {
                     let session = repository.update_session(&params)?;
                     let project_id = value_text(&session, "projectId")?;
@@ -914,6 +919,16 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
+        crate::session_delete::DELETE_ENDPOINT | crate::session_delete::UNDO_ENDPOINT => {
+            super::super::session_delete_http::handle_session_delete_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readPresentationSnapshot" => {
             // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
             // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,
@@ -1565,6 +1580,7 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | crate::coordinators::stays_here::ENDPOINT
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"

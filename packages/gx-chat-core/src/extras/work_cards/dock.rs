@@ -90,6 +90,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // dock's Snoozed row (`snoozed`).
     let mut snoozed_rows: Vec<(i64, Value)> = snoozed_question_rows(state, now_ms);
     let mut answered_rows: Vec<(i64, Value)> = Vec::new();
+    let kept_ms = crate::extras::inbox_search::kept_ms(state);
     // The session's to-dos (`ghostex needs-you add`), in any agent chat. A chat with no work items
     // has read no turns for its Show in chat, so it reads them here, only while a to-do exists.
     let own_turns;
@@ -125,7 +126,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             state,
             todo_turns,
             now_ms,
-            super::recent_answers::RECENT_KEPT_MS,
+            kept_ms,
             show_in_chat,
         ));
     }
@@ -137,6 +138,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // Lines of work and threads on no item, as the Work panel lists them.
         .filter(|item| text(item, "status") != "dropped")
         .collect();
+    // What is older than Recent's day is only for the open search (`inbox_search`).
+    let (mut answered_rows, mut older_rows) =
+        crate::extras::inbox_search::split_older(answered_rows, now_ms);
     let mut later: Vec<(i64, Value)> = Vec::new();
     for item in &items {
         for ask in item["asks"].as_array().into_iter().flatten() {
@@ -144,10 +148,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // Q4684 A: recently answered asks populate the "Handled" drawer.
                 if ask["withdrawn"] != true {
                     if let Some(at) = at_ms(text(ask, "settledAt")) {
-                        if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
+                        if now_ms - at <= kept_ms {
                             let mut row = answered_ask_row(item, ask, at, now_ms);
                             row["showInChat"] = show_in_chat(turns, at, text(&row, "key"));
-                            answered_rows.push((at, row));
+                            if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+                                older_rows.push((at, row));
+                            } else {
+                                answered_rows.push((at, row));
+                            }
                         }
                     }
                 }
@@ -395,7 +403,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
                 // One gxserver moved here because its question is over says why.
                 "outcome": crate::questions::open_questions::over_because(state, &asker.id)
-                    .unwrap_or_else(|| "Dismissed".to_string()),
+                    .unwrap_or_else(|| "Discarded".to_string()),
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "at": at,
                 "open": open_resource(state, asker),
@@ -498,7 +506,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             // No green shield: that one says it was allowed.
             "askKind": "",
             "title": title,
-            "outcome": "Dismissed",
+            "outcome": "Discarded",
             "age": crate::transcript::message_time::age_label(now_ms, at),
             "at": at,
             "readOnly": super::recent_answers::read_only(&[], "", ""),
@@ -597,7 +605,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             continue;
         };
         let turn = turn_of(&turns, done_at);
-        if turn.is_none() || turn != newest_turn {
+        let newest = turn == newest_turn;
+        if turn.is_none() || (!newest && !state.extras.panels.inbox_search) {
             continue;
         }
         let key = format!(
@@ -609,7 +618,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         row["item"] = item["ref"].clone();
         row["at"] = json!(done_at);
         row["asker"] = item["threads"][0].clone();
-        done_entries.push((done_at, row));
+        if newest {
+            done_entries.push((done_at, row));
+        } else {
+            older_rows.push((done_at, row));
+        }
     }
     // What Dismiss all just took away, while it can be undone (`inbox_dismiss_all`).
     needs.retain(|(_, at, row)| !crate::extras::inbox_dismiss_all::holds(state, row, *at));
@@ -620,6 +633,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     let (mut needs, statuses, opened_statuses) =
         super::inbox_statuses::split(state, context, needs);
     let read_statuses = super::inbox_statuses::read_rows(state, context, &opened_statuses);
+    let (opened_statuses, older_statuses) =
+        crate::extras::inbox_search::split_older(opened_statuses, now_ms);
+    older_rows.extend(older_statuses);
     answered_rows.extend(opened_statuses);
     answered_rows.extend(read_statuses);
     // One older than a day sinks under the others, unless it is back as a reminder.
@@ -775,22 +791,36 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // Newest answered first, deduplicated: the last 24 hours (`recent_answers`).
     answered_rows.sort_by(|left, right| right.0.cmp(&left.0));
     let mut seen_answered = std::collections::BTreeSet::new();
+    // Past the most Recent holds, for the open search only.
+    let searching = state.extras.panels.inbox_search;
+    let answered_most = if searching {
+        usize::MAX
+    } else {
+        super::recent_answers::RECENT_MAX
+    };
     let answered_entries: Vec<(i64, Value)> = answered_rows
         .into_iter()
         .filter(|(_, row)| seen_answered.insert(text(row, "key").to_string()))
-        .take(super::recent_answers::RECENT_MAX)
+        .take(answered_most)
         .collect();
     // Combined Recent drawer: finished work items + recently handled asks/approvals/to-dos, newest first.
     let mut recent_entries: Vec<(i64, Value)> = done_entries
         .iter()
         .cloned()
-        .chain(answered_entries.iter().cloned())
+        .chain(answered_entries)
         .collect();
     recent_entries.sort_by(|left, right| right.0.cmp(&left.0));
+    if searching && recent_entries.len() > super::recent_answers::RECENT_MAX {
+        older_rows.extend(recent_entries.split_off(super::recent_answers::RECENT_MAX));
+    }
     let mut recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
     let starred = crate::questions::later::starred_page_ids(state);
     crate::extras::recent_menu::add(state, &mut recent_rows);
+    let mut older_rows: Vec<Value> = older_rows.into_iter().map(|(_, row)| row).collect();
+    if !older_rows.is_empty() {
+        crate::extras::recent_menu::add(state, &mut older_rows);
+    }
     for rows in [&mut rows, &mut statuses, &mut snoozed_rows] {
         crate::extras::inbox_sender::add(state, rows);
     }
@@ -805,6 +835,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         &mut statuses,
         &mut snoozed_rows,
         &mut recent_rows,
+        &mut older_rows,
     ] {
         crate::extras::page_menu::mark(state, rows, &starred);
         crate::extras::inbox_menu::add(rows);
@@ -882,6 +913,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         && being_built.is_null()
         // A Catch up run keeps the dock to show its end card (inbox_catch_up.rs).
         && !state.extras.panels.inbox_catch_up.open
+        && !state.extras.panels.inbox_search
     {
         return Value::Null;
     }
@@ -981,7 +1013,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // renderer from before it draws the rows with no header.
     let pings = super::inbox_pings::section(state, &rows);
     let ping_count = super::inbox_pings::unread_count(state, &rows);
-    json!({
+    let mut dock = json!({
         "rows": rows,
         "pings": pings,
         "blocked": {
@@ -1026,7 +1058,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`
         // was missing); left empty so a day of answers is not carried twice.
         "answered": [],
-    })
+    });
+    // What is older than Recent's day (`inbox_search`).
+    if searching {
+        dock["older"] = Value::Array(older_rows);
+    }
+    dock
 }
 
 /// Whether an agent is stopped on this row, so the dock is never hidden over it.
@@ -1037,7 +1074,10 @@ pub(super) fn stops_agent(row: &Value) -> bool {
     )
 }
 
-/// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.
+/// The line under Mark everything as read: what it does to which rows, and that questions stay.
+///
+/// CDXC:Inbox 2026-12-30 DECISION:
+/// User, of "Nothing is deleted: seen pages stay in Resources." underlined in this line: "please remove this text here".
 fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
@@ -1049,7 +1089,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let parts: Vec<String> = [
         (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings"))),
         (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses"))),
-        (todos > 0).then(|| format!("{} dismissed", count(todos, "to-do", "to-dos"))),
+        (todos > 0).then(|| format!("{} discarded", count(todos, "to-do", "to-dos"))),
     ]
     .into_iter()
     .flatten()
@@ -1060,12 +1100,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
         [first, second] => format!("Marks {first} and {second}."),
         [first, rest @ .., last] => format!("Marks {first}, {} and {last}.", rest.join(", ")),
     };
-    let kept = if pages > 0 {
-        " Questions stay. Nothing is deleted: seen pages stay in Resources."
-    } else {
-        " Questions stay. Nothing is deleted."
-    };
-    format!("{what}{kept}")
+    format!("{what} Questions stay.")
 }
 
 /// Whether `haystack` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>`).

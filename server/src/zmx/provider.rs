@@ -40,6 +40,7 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     observed: ObservedProviderState,
 ) -> ZmxEndpointResult<Value> {
     let lifecycle = read_lifecycle_params(params)?;
+    crate::server::note_started(&lifecycle.project_id, &lifecycle.session_id);
     let project = repository
         .get_project(&lifecycle.project_id)?
         .ok_or_else(|| {
@@ -260,6 +261,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     observed: ObservedProviderState,
 ) -> ZmxEndpointResult<(Value, ObservedProviderState)> {
     let lifecycle = read_lifecycle_params(params)?;
+    crate::server::note_started(&lifecycle.project_id, &lifecycle.session_id);
     let project = repository
         .get_project(&lifecycle.project_id)?
         .ok_or_else(|| {

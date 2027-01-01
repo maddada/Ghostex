@@ -42,17 +42,22 @@ pub(super) fn image_file_path(image: &Value) -> Option<String> {
 /// Whether the links of another computer hand out the file a chat there names `path`. Inside
 /// `folder`, the project's or the session's, that is every file, as Files' Download has it, and a
 /// relative path is taken to be there; outside it only the kinds a link serves
-/// (`ONE_FILE_EXTENSIONS` in server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` in
-/// server/src/project_docs/browser_link.rs).
+/// (`ONE_FILE_EXTENSIONS` in server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` and
+/// `downloads_only` in server/src/project_docs/browser_link.rs).
 pub(crate) fn chat_file_can_download(path: &str, folder: &str) -> bool {
     use ghostex_gx_chat_core::composer::reference_pills::{
         ReferenceKind, opens_in_browser, reference_kind,
     };
+    use ghostex_gx_chat_core::transcript::media_files::document_or_archive_noun;
     if path.is_empty() || reference_kind("", path) == ReferenceKind::Folder {
         return false;
     }
     let lowered = path.to_ascii_lowercase();
-    if opens_in_browser(path) || lowered.ends_with(".mov") || lowered.ends_with(".excalidraw") {
+    if opens_in_browser(path)
+        || lowered.ends_with(".mov")
+        || lowered.ends_with(".excalidraw")
+        || document_or_archive_noun(path).is_some()
+    {
         return true;
     }
     let path = path.replace('\\', "/");
@@ -393,5 +398,29 @@ impl FileMenuExt for gpui::Stateful<gpui::Div> {
             ),
             None => self,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chat_file_can_download;
+
+    #[test]
+    fn documents_and_archives_outside_the_project_have_a_download() {
+        for path in [
+            "/srv/out/Trip kit.zip",
+            "~/Contract.docx",
+            "C:\\out\\Setup.exe",
+        ] {
+            assert!(chat_file_can_download(path, "/srv/project"), "{path}");
+        }
+        assert!(!chat_file_can_download(
+            "/srv/out/scene.blend",
+            "/srv/project"
+        ));
+        assert!(chat_file_can_download(
+            "/srv/project/scene.blend",
+            "/srv/project"
+        ));
     }
 }

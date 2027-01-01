@@ -28,8 +28,8 @@ fn a_page_menu_choice_is_tried_again_and_says_when_it_failed() {
     for (kind, on_its_way, failed) in [
         (
             PendingActionKind::PageDismiss,
-            "Dismissing page",
-            "Page not dismissed",
+            "Discarding page",
+            "Page not discarded",
         ),
         (
             PendingActionKind::PageSnooze,

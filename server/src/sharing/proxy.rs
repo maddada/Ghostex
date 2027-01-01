@@ -43,7 +43,9 @@ use tokio::{net::TcpListener, sync::oneshot};
 
 use crate::{
     server::AppState,
-    visual_pages::{submit_outside_answers, SHARED_PAGE_CONTENT_SECURITY_POLICY},
+    visual_pages::{
+        submit_outside_answers, SHARED_PAGE_CONTENT_SECURITY_POLICY, SHARED_PAGE_SANDBOX,
+    },
 };
 
 use super::port_program::PortGuard;
@@ -53,6 +55,7 @@ const SHARE_COOKIE_NAME: &str = "__gx_share_auth";
 const BACK_SOON_RETRY_SECS: &str = "10";
 const UNLOCK_PATH: &str = "/__gx_share/unlock";
 pub(super) const ANSWERS_PATH: &str = "/__gx_share/answers";
+const SAVE_PATH: &str = "/__gx_share/save";
 /// The body of a shared page's answers: the same 1 MiB as the user's own page, so long notes are
 /// limited by the exact check against what a send can type into the agent
 /// (`submit_outside_answers`), not by this read.
@@ -340,6 +343,7 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
                         req.headers().clone(),
                         method == Method::HEAD,
                         Arc::new(move || !is_expired_or_stopped(&gate)),
+                        None,
                     )
                     .await
                     .response;
@@ -351,15 +355,18 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
                     return response;
                 }
             }
+            // Saves one file the visitor pressed Download on; it never leaves their browser.
+            if method == Method::GET && path == SAVE_PATH {
+                return crate::visual_pages::saves::shared_page(req.headers());
+            }
             if method == Method::GET && (path == "/" || path == "/index.html") {
+                let policy =
+                    format!("{SHARED_PAGE_SANDBOX}; {SHARED_PAGE_CONTENT_SECURITY_POLICY}");
                 let mut res = Response::new(Body::from(html.as_str().to_owned()));
                 *res.status_mut() = StatusCode::OK;
                 for (name, value) in [
                     (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                    (
-                        header::CONTENT_SECURITY_POLICY,
-                        SHARED_PAGE_CONTENT_SECURITY_POLICY,
-                    ),
+                    (header::CONTENT_SECURITY_POLICY, policy.as_str()),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
                     (header::REFERRER_POLICY, "no-referrer"),
                     (header::CACHE_CONTROL, "no-store"),

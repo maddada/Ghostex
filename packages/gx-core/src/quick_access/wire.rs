@@ -358,6 +358,8 @@ pub struct QuickAccessMenuItem {
     /// Asks "Are you sure?" in its own place before it runs (crate::confirm_in_place): every
     /// `danger` row here acts at once (Delete Session, Delete, Close project, Remove project).
     pub confirm: bool,
+    /// It was pressed by its key, so the menu opens with it asking.
+    pub asking: bool,
     pub disabled: bool,
     pub separator: bool,
 }

@@ -1294,6 +1294,16 @@ pub(super) fn set_native_view_asleep(native_view: *mut c_void, asleep: bool) {
     }
 }
 
+/// Lets Chromium draw a hidden page, or stops it again (cef/shell/agent_page_wake.rs). The page's
+/// window stays unmapped, so nobody sees it and it needs no other place.
+pub(super) fn set_native_view_awake_out_of_sight(
+    native_view: *mut c_void,
+    awake: bool,
+    _distance: f64,
+) {
+    set_native_view_asleep(native_view, !awake);
+}
+
 /// Not read on Linux: a Code window switch there waits out its fixed hold.
 pub(super) fn native_view_content_identity(_native_view: *mut c_void) -> u64 {
     0

@@ -603,15 +603,20 @@ impl AutopilotTab {
         // the row opens the new session's picker; Q5009 adds the fallback row). An older gxserver
         // sends no `supervisorLabels`, so its two choices stay a dropdown.
         let pickers = view["supervisorLabels"].is_object();
+        let stand_in = view["supervisor"]["standIn"]
+            .as_str()
+            .map(ghostex_i18n::tr_sent);
         let mut rows = if pickers {
             let automatic = view["supervisorLabels"]["fallback"].is_null();
             vec![
                 self.supervisor_pick_row(
                     p,
                     supervisor_picker::Slot::Supervisor,
+                    // The hint says what it uses instead of the pick, and why, only while it does; its
+                    // line keeps its height, so nothing moves when it comes or goes.
                     RowSpec::new("Supervisor model").coming(coming).held(held).description(
                         "The agent that wakes only for judgment calls. It runs commands without asking and starts on whichever of your accounts has room.",
-                    ),
+                    ).hint(stand_in.unwrap_or_else(|| "\u{a0}".to_string())),
                     window,
                     cx,
                 ),

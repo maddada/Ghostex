@@ -276,22 +276,25 @@ pub(super) fn why(
     })
 }
 
+/// The chat's project with the agents a start there takes: one without a list of its own has the
+/// global one. BLOCKING.
+pub(super) fn project_of(paths: &GxserverPaths, session: &Value) -> Option<Value> {
+    let id = session.get("projectId").and_then(Value::as_str)?;
+    let db = crate::storage::open_gxserver_database(paths).ok()?;
+    let project = crate::domain::DomainRepository::new(&db, "")
+        .get_project(id)
+        .ok()
+        .flatten()?;
+    Some(crate::agents::project_with_global_agent_list(&db, &project).unwrap_or(project))
+}
+
 /// [`why`] with the chat's project and this computer's settings read from disk. BLOCKING.
 pub(super) fn why_from_disk(
     paths: &GxserverPaths,
     session: &Value,
     prompt: &SessionChatInteractivePrompt,
 ) -> Option<ApprovalWhy> {
-    let project = session
-        .get("projectId")
-        .and_then(Value::as_str)
-        .and_then(|id| {
-            let db = crate::storage::open_gxserver_database(paths).ok()?;
-            crate::domain::DomainRepository::new(&db, "")
-                .get_project(id)
-                .ok()
-                .flatten()
-        });
+    let project = project_of(paths, session);
     let settings = crate::shared_settings_file::read_shared_settings(paths);
     let empty = Map::new();
     let settings = settings.as_ref().and_then(Value::as_object);

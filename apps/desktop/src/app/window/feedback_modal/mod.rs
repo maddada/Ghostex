@@ -7,6 +7,7 @@ mod offline_issue;
 mod render;
 mod state;
 mod username;
+mod waiting;
 
 pub(crate) use agent_pill::{FEEDBACK_AGENT_PICK_STORAGE_KEY, FeedbackAgentPick};
 #[cfg_attr(ghostex_web, allow(unused_imports))]

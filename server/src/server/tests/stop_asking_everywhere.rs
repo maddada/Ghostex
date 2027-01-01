@@ -363,3 +363,83 @@ async fn a_request_that_is_over_for_the_app_is_never_allowed() {
     }
     assert_eq!(own.held.lock().unwrap().waiting.len(), 1);
 }
+
+/// A project added after the last edit of the agents has an empty list of its own: its chats start
+/// with the agents of the global one, so an agent's own level counts there too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agents_own_level_counts_in_a_project_without_an_agent_list() {
+    let chat = Chat::new("claude", json!({ "acpApprovalLevel": "auto" }));
+    let state = chat.state.clone();
+    let (project, careful, ordinary) = {
+        let db = open_gxserver_database(&state.paths).unwrap();
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let agents = json!([
+            { "agentId": "claude", "name": "Claude", "icon": "claude", "command": "claude" },
+            { "agentId": "careful", "name": "Careful", "icon": "claude", "command": "claude",
+              "acceptAllMode": "disabled" },
+        ]);
+        db.execute(
+            "UPDATE projects SET customAgentsJson = ?1 WHERE projectId = ?2",
+            [agents.to_string(), chat.project.clone()],
+        )
+        .unwrap();
+        let folder = state.paths.app_config_dir.join("new-project");
+        std::fs::create_dir_all(&folder).unwrap();
+        let new = json!({ "name": "New", "path": folder });
+        let project = repo.create_project(new.as_object().unwrap()).unwrap();
+        assert!(project["customAgents"]
+            .as_array()
+            .is_none_or(|agents| agents.is_empty()));
+        let start = |agent: &str| {
+            let params = json!({
+                "agentId": agent, "title": agent, "lifecycleState": "running",
+                "runtimeSettings": { "nonCliMode": true },
+            });
+            let params = crate::agents::create_agent_session_params_for_project(
+                &db,
+                &project,
+                params.as_object().unwrap(),
+            )
+            .unwrap();
+            repo.create_session(&params, false).unwrap()
+        };
+        (
+            project["projectId"].as_str().unwrap().to_string(),
+            start("careful"),
+            start("claude"),
+        )
+    };
+    let id = |session: &Value| session["sessionId"].as_str().unwrap().to_string();
+    assert_ne!(
+        careful["runtimeSettings"]["acpApprovalLevel"],
+        "full-access"
+    );
+    let waiting = vec![approval("t1", "git push")];
+    let _own = host(&state, &chat.project, &chat.session, asking(waiting)).await;
+    let asks = host(&state, &project, &id(&careful), asking(vec![])).await;
+    let follows = host(&state, &project, &id(&ordinary), asking(vec![])).await;
+
+    computer(&state, "ask-everything");
+    let from = |session: &Value| {
+        let card = crate::session_chat::derive_session_chat_prompt(
+            Some("Bash"),
+            Some(&json!({ "command": "make" })),
+            Some("PermissionRequest"),
+        )
+        .unwrap()
+        .with_tool_use_id(Some("c1".to_string()));
+        crate::stop_asking::why_of(&state.paths, session, &card).map(|why| why.from)
+    };
+    let cards = (from(&careful), from(&ordinary));
+
+    computer(&state, "skip-permissions");
+    let (status, answer) = press(&chat, "t1").await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(follows.held.lock().unwrap().level, "full-access");
+    assert_eq!(
+        asks.held.lock().unwrap().level,
+        "auto",
+        "its agent asks, so it keeps its level"
+    );
+    assert_eq!(cards, (Some("agent"), Some("computer")));
+}

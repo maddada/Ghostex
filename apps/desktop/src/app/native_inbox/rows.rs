@@ -641,7 +641,7 @@ impl InboxPage {
                     DISMISS_ICON,
                     suggestion_types::DISMISS,
                     &dismiss,
-                    done_words("Dismissed", &title),
+                    done_words("Discarded", &title),
                 ),
             ] {
                 if !command.is_object() {

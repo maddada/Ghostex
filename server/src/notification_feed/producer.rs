@@ -69,6 +69,17 @@ pub(crate) fn observe_agent_activity_result(
         }
     }
     let entered_attention = result.get("enteredAttention").and_then(Value::as_bool) == Some(true);
+    if let Some(session) = result.get("session") {
+        let bell = params.get("event").and_then(Value::as_str) == Some("bell");
+        crate::outside_apps::observe_activity(
+            state,
+            previous,
+            next,
+            session,
+            entered_attention,
+            bell,
+        );
+    }
     // An unread chat Ghostex is compacting on its own keeps its row unread
     // (CDXC:Notifications 2026-11-30 in server/src/agents/idle_compaction.rs).
     let left_attention = previous == "attention"
@@ -269,6 +280,9 @@ fn record_attention_row(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    if crate::autopilot::never_asks(session) {
+        return Ok(false);
+    }
     // CDXC:Notifications 2026-12-06 DECISION (W282, server/src/worker_alerts.rs
     // `is_background_session`): Ghostex's own background sessions (the Autopilot supervisor and
     // agent-started `ghostex help ask` helpers) never write a Finished row or send a push on turn

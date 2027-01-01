@@ -75,6 +75,7 @@ fn menu_labels(row: &SessionRow, is_remote: bool, has_other_computers: bool) -> 
         grok_accounts: false,
         now_ms: 0,
         group_moves: None,
+        delete: None,
     };
     labels(&session_menu(&input))
 }

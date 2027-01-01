@@ -291,6 +291,7 @@ fn async_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
         RpcOutcome::Err { message, .. } => {
             async_controller::submit_failed(
                 &mut state.questions.async_questions,
+                &submit.key,
                 Some(message.as_str()),
                 submit.skip,
             );

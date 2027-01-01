@@ -135,18 +135,18 @@ impl InboxPage {
                 if !buttons.is_empty() {
                     buttons.push(card_divider(&colors));
                 }
-                let on = step.id.clone();
+                let (on, row) = (step.id.clone(), row.clone());
                 widths.push(40.0);
                 buttons.push(
                     card_icon_button(
                         "inbox-run-reply",
                         "titlebar/arrow-back-up.svg",
-                        "Reply",
+                        super::bar::run_reply_word(&row),
                         key_of("catchUpReply"),
                         &colors,
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_run_reply(&on, InboxWrite::Reply, window, cx)
+                        this.press_run_reply(&on, &row, window, cx)
                     }))
                     .into_any_element(),
                 );
@@ -454,7 +454,7 @@ impl InboxPage {
         if presses.is_empty()
             && let Some(command) = run_dismiss(&row)
         {
-            let label = "Dismiss";
+            let label = "Discard";
             let id = "inbox-run-dismiss";
             add(
                 card_button(id, label, None, String::new(), false, false, p),
@@ -463,7 +463,7 @@ impl InboxPage {
             );
             let on = on.clone();
             presses.push(Box::new(move |this, _, cx| {
-                let (mark, said) = (InboxMark::NotNeeded, "Dismissed".to_string());
+                let (mark, said) = (InboxMark::NotNeeded, "Discarded".to_string());
                 this.run_answer(on.clone(), mark, said, command.clone(), cx)
             }));
         }

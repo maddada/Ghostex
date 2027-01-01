@@ -87,6 +87,43 @@ impl Script {
         self.asked.borrow().iter().filter(|it| *it == step).count()
     }
 
+    /// One worker that can go, on top of a whole move.
+    fn with_worker(self) -> Self {
+        let look = json!({ "stays": null, "code": { "places": [{ "path": "/old/shop-door" }] } });
+        let pack = json!({ "moveId": "w1", "pack": { "from": place("S1a", "G5") } });
+        for (step, answer) in [
+            ("Old crewLook", look),
+            ("New crewThere", json!({ "stays": null, "have": ["a1"] })),
+            ("Old crewAhead", json!({ "places": [], "bundles": [] })),
+            ("New crewAheadThere", json!({ "have": ["b2"] })),
+            ("Old crewPack", pack),
+            ("New crewSeen", json!({ "seen": true })),
+            ("New crewStays", json!({ "stays": true })),
+        ] {
+            self.answer(step, [Ok(answer)]);
+        }
+        self
+    }
+
+    fn bring_crew(&self, titles: &[&str]) -> CrewWent {
+        let crew: Vec<Follower> = titles
+            .iter()
+            .map(|title| Follower {
+                project_id: "P1".into(),
+                session_id: format!("G-{title}"),
+                title: title.to_string(),
+                to_project: "P7".into(),
+            })
+            .collect();
+        let lead = Lead {
+            project_id: "P1",
+            session_id: "G9",
+            old_server: "S1a",
+        };
+        let names = ("the laptop", "the studio");
+        futures::executor::block_on(self.between().bring_crew(&lead, &crew, names))
+    }
+
     fn carry(&self, stop: bool) -> Result<Arrived, Stopped> {
         let trip = Trip {
             project_id: "P1".into(),
@@ -95,6 +132,7 @@ impl Script {
             from_name: "the laptop".into(),
             to_name: "the studio".into(),
             stop,
+            crew: Vec::new(),
         };
         futures::executor::block_on(self.between().carry(&trip))
     }
@@ -432,4 +470,116 @@ fn what_was_left_half_done_is_finished_when_both_are_back() {
         script.times("Old overrule") + script.times("New overrule"),
         0
     );
+}
+
+#[test]
+fn a_worker_sends_its_code_ahead_and_only_then_it_stops() {
+    let script = Script::new().with_worker();
+    let went = script.bring_crew(&["Paint"]);
+    assert_eq!(went.came, ["Paint"]);
+    assert!(went.stayed.is_empty() && !went.left);
+    let steps = [
+        "New crewSeen",
+        "Old crewLook",
+        "New crewThere",
+        "Old crewAhead",
+        "New crewAheadThere",
+        "Old crewPack",
+        "New receive",
+        "Old handOver",
+        "New open",
+        "Old mail",
+        "Old close",
+    ];
+    assert_eq!(*script.asked.borrow(), steps);
+}
+
+#[test]
+fn a_worker_that_cannot_go_is_named_and_the_others_go_on() {
+    let script = Script::new().with_worker();
+    let look = json!({ "stays": null, "code": { "places": [] } });
+    script.answer(
+        "Old crewLook",
+        [
+            Ok(json!({ "stays": "a rebase is open in shop-door" })),
+            Ok(look),
+        ],
+    );
+    let went = script.bring_crew(&["Paint", "Glue"]);
+    assert_eq!(went.came, ["Glue"]);
+    let why = "a rebase is open in shop-door".to_string();
+    assert_eq!(went.stayed, [("Paint".to_string(), why)]);
+    assert_eq!(script.times("New crewStays"), 1);
+    assert_eq!(script.times("Old crewPack"), 1);
+    // Without a folder of its own there is nothing to send ahead.
+    assert_eq!(script.times("Old crewAhead"), 0);
+}
+
+#[test]
+fn a_worker_the_new_computer_cannot_take_in_goes_on_where_it_was() {
+    let script = Script::new().with_worker();
+    script.answer("New receive", [no("invalidState", "its disk is full")]);
+    let went = script.bring_crew(&["Paint"]);
+    assert_eq!(went.stayed[0].1, "its disk is full");
+    assert_eq!(script.times("Old cancel"), 1);
+    assert_eq!(script.times("New drop"), 1);
+    assert_eq!(script.times("Old handOver"), 0);
+}
+
+#[test]
+fn a_worker_whose_answer_is_lost_is_neither_here_nor_said_to_stay() {
+    for (step, packs) in [("Old crewLook", 0), ("Old handOver", 1), ("New open", 1)] {
+        let script = Script::new().with_worker();
+        script.answer(step, [lost()]);
+        let went = script.bring_crew(&["Paint"]);
+        assert!(went.left, "{step}");
+        assert!(went.came.is_empty() && went.stayed.is_empty(), "{step}");
+        assert_eq!(script.times("New crewStays"), 0, "{step}");
+        assert_eq!(script.times("Old crewPack"), packs, "{step}");
+    }
+}
+
+#[test]
+fn a_change_in_the_last_moment_costs_a_worker_a_second_try() {
+    let script = Script::new().with_worker();
+    script.answer(
+        "Old handOver",
+        [no(CHANGED, "Something changed."), Ok(json!({ "key": "k" }))],
+    );
+    assert_eq!(script.bring_crew(&["Paint"]).came, ["Paint"]);
+    assert_eq!(script.times("Old crewPack"), 2);
+}
+
+#[test]
+fn workers_that_still_have_to_follow_are_brought_when_both_are_connected_again() {
+    let script = Script::new().with_worker();
+    let crew = |workers: Value| {
+        json!({
+            "serverId": "S2b", "computer": "the studio", "unfinished": [], "copies": [],
+            "crews": [{
+                "projectId": "P1", "sessionId": "G9", "serverId": "S1a", "workers": workers,
+            }],
+        })
+    };
+    let waits =
+        json!([{ "projectId": "P1", "sessionId": "G5", "title": "Paint", "toProject": "P7" }]);
+    let old =
+        json!({ "serverId": "S1a", "computer": "the laptop", "unfinished": [], "copies": [] });
+    script.answer("New list", [Ok(crew(waits))]);
+    script.answer("Old list", [Ok(old)]);
+    let left = futures::executor::block_on(script.between().finish_what_was_left("the laptop"));
+    assert!(!left);
+    assert_eq!(script.times("Old crewPack"), 1);
+    assert_eq!(script.times("Old close"), 1);
+}
+
+#[test]
+fn a_worker_another_app_is_bringing_is_not_said_to_stay() {
+    for step in ["Old crewLook", "Old crewPack"] {
+        let script = Script::new().with_worker();
+        script.answer(step, [no(UNDER_WAY, "It is on its way.")]);
+        let went = script.bring_crew(&["Paint"]);
+        assert!(went.left && went.stayed.is_empty(), "{step}");
+        assert_eq!(script.times("New crewStays"), 0, "{step}");
+    }
 }

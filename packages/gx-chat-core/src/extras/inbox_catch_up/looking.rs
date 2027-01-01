@@ -83,7 +83,7 @@ pub(in crate::extras) fn reopens(row: &Value) -> Option<Value> {
     let back = &row["markUnread"];
     let settled = text(row, "settledWord");
     let answered = if back["todoTag"].is_string() {
-        settled != "Dismissed"
+        settled != "Discarded"
     } else {
         settled == "Answered"
     };
@@ -183,9 +183,9 @@ pub(super) fn draw(
         "read" if is_approved(run, id) => "Approved",
         "read" => "Seen",
         "snoozed" => "Snoozed",
-        "dismissed" => "Dismissed",
+        "dismissed" => "Discarded",
         _ => match recent.map(|row| text(row, "settledWord")) {
-            Some("Dismissed") => "Dismissed",
+            Some("Discarded") => "Discarded",
             _ => "Answered",
         },
     };

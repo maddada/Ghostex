@@ -147,6 +147,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
 
     // 3. Main `/api/agentChatChannel` long-poll loop.
     let mut switch_to_cli_requested = false;
+    let mut chat_asks = false;
     let capabilities = json!([
         "acp",
         "send",
@@ -1129,6 +1130,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     );
                     ep.close_channel();
                     switch_to_cli_requested = true;
+                    chat_asks = params.get("chatAsks").and_then(Value::as_bool) == Some(true);
                     break;
                 }
                 other => {
@@ -1163,13 +1165,15 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 s.current_effort.clone(),
             )
         };
+        let mut profile = parsed.profile.clone();
+        profile.chat_asks = chat_asks;
         return exec_interactive_cli(
             spec,
             parsed.cli_command.as_deref(),
             sid.as_deref(),
             approval_level,
             read_only,
-            &parsed.profile,
+            &profile,
             Some(&cwd),
             carry_model.as_deref(),
             carry_effort.as_deref(),

@@ -736,7 +736,7 @@ impl Render for ChatOptionMenuPanel {
                 .letter(index, None)
                 .filter(|_| !self.row_is_armed(index));
             let label = if self.row_is_armed(index) {
-                ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
+                ghostex_gx_core::confirm_in_place::question(row)
             } else {
                 row["label"].as_str().unwrap_or_default()
             }

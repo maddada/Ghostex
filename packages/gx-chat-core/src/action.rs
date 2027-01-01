@@ -103,6 +103,8 @@ action_kinds! {
     InboxStatuses => "inboxStatuses",
     InboxReview => "inboxReview",
     InboxPings => "inboxPings",
+    // Search in the Inbox opened or closed, `{open}` (extras/inbox_search.rs).
+    InboxSearch => "inboxSearch",
     InboxCatchUp => "inboxCatchUp",
     // An answer given in the Inbox of every project (extras/inbox_catch_up/elsewhere.rs).
     InboxAnswer => "inboxAnswer",

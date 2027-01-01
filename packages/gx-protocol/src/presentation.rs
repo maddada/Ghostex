@@ -125,6 +125,10 @@ pub struct PresentationCapabilities {
     /// (`/api/draftWorktree`). An older one closes it at once.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub unused_drafts: bool,
+    /// The daemon has `/api/deleteSession` with its Undo (server/src/session_delete.rs). On an
+    /// older one a deleted chat could not come back, so clients offer no Delete there.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub delete_session: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
@@ -1518,6 +1522,10 @@ pub struct PresentationSession {
     /// `coordinator_remote_threads`. Absent otherwise and from an older gxserver.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_subworker: bool,
+    /// A coordinator's thread that stays when its coordinator moves to another computer
+    /// (server/src/coordinators/stays_here.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stays_on_this_computer: bool,
     /// The main session this session is a side chat of (server/src/side_chats/); a side chat is
     /// left out of every session list and shown from its main chat's Side chats pill.
     #[serde(default, skip_serializing_if = "Option::is_none")]

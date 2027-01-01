@@ -577,11 +577,11 @@ impl NativeChatView {
         self.tone_icon_button(
             gpui::SharedString::from(format!("dismiss-card:{id}")),
             "titlebar/x.svg",
-            "Dismiss",
+            "Discard",
             p,
         )
         .tooltip(|window, cx| {
-            crate::app::screenshot_mode::tooltip("Dismiss without answering").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Discard without answering").build(window, cx)
         })
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();

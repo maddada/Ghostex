@@ -183,6 +183,7 @@ fn snapshot_publishes_session_lifecycle_state_and_capability_flags() {
         Some(&json!({
             "attentionNotificationId": true,
             "awaitingAnswer": true,
+            "deleteSession": true,
             "sessionGitStatus": true,
             "sessionSettlement": true,
             "sessionSnooze": true,
@@ -457,6 +458,7 @@ fn the_git_status_capability_follows_the_sidebar_version_gate() {
             json!({
                 "attentionNotificationId": true,
                 "awaitingAnswer": true,
+                "deleteSession": true,
                 "sessionGitStatus": expected_git_status,
                 "sessionSettlement": true,
                 "sessionSnooze": true,

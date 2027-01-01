@@ -253,6 +253,8 @@ export type GxserverEndpointPath =
   | '/api/readResourceSessionOwners'
   | '/api/listSessions'
   | '/api/removeSession'
+  | '/api/deleteSession'
+  | '/api/undoDeleteSession'
   | '/api/readSessionText'
   | '/api/searchAgentPrompts'
   | '/api/readAgentPromptText'

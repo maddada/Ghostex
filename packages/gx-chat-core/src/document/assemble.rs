@@ -26,6 +26,7 @@ pub struct AssembleCache {
     )>,
     board: Option<crate::extras::coordinator_board::KeptBoard>,
     dock: Option<crate::extras::work_cards::KeptDock>,
+    inbox_past: Option<crate::extras::inbox_search::KeptPast>,
     question_list: Option<crate::questions::open_questions::KeptList>,
     turns: Option<crate::extras::work_cards::KeptTurns>,
     work: Option<crate::extras::work_cards::KeptWork>,
@@ -94,6 +95,14 @@ pub fn assemble_with(
         crate::questions::open_questions::inbox_asks(&work_dock),
     );
     document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
+    if let Some(past) = crate::extras::inbox_search::past_kept(
+        state,
+        context,
+        cache.question_list.as_ref().map(|(_, list, _)| list),
+        &mut cache.inbox_past,
+    ) {
+        document.inbox_past = ghostex_gx_protocol::Tri::Value(past);
+    }
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
     document.work_ask_tags = ghostex_gx_protocol::Tri::Value(work_ask_tags(state, cache));

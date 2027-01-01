@@ -78,8 +78,10 @@ Commands:
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
   dev <folder> [--json]                 Run a script extension's folder in place, marked Dev;
-                                        it reloads when you save (from your own terminal)
-  dev --stop <id>                       Stop running that folder
+                                        it reloads when you save (from your own terminal).
+                                        A sidebar extension has to be installed first, and keeps
+                                        what you allowed it
+  dev --stop <id>                       Stop following that folder
   logs <id> [--follow] [--json]         A script extension's console (console.log and errors)
   builtin [<id> [on|off]] [--computer <name>] [--json]
                                         Read or turn on/off a computer's CLIProxyAPI and GBots
@@ -1002,6 +1004,8 @@ pub fn feedback_usage() -> String {
   ghostex feedback send --title <text> --body <text> --github-user <name>
   ghostex feedback comment --issue <number> --body-file <file> [--github-user <name>] [--image <file>]... [--attach <file>]... [--token <key>] [--dry-run] [--json]
   ghostex feedback brief --github-user <name> [--image <file>]... [--json]
+  ghostex feedback waiting [--json]
+  ghostex feedback cancel <id> [--json]
 
 Files a Ghostex bug or feedback issue on the Ghostex GitHub through the Ghostex feedback relay,
 the same way Send Bug / Feedback does. The issue starts with "Reported by @<name>" so GitHub
@@ -1010,6 +1014,11 @@ up to five PNG, JPEG or WebP screenshots of 5 MB each with --image, and up to th
 2 MB each with --attach: .txt, .log, .md, .jsonl, .json or .zip (zip anything else); the issue
 links them under Attachments. Everything you attach is public, like the issue. --dry-run prints
 the exact request (images and files shown by size) without posting it.
+
+When a report or follow-up can't go out now (the day's reports are full, no connection), Ghostex
+keeps it and sends it by itself, also after a restart, and send says when. That is a success: don't
+send it again and don't set a timer. waiting lists what is kept and the links of what went out;
+cancel takes one back and prints its text.
 
 comment posts a follow-up on an issue you sent earlier (more detail, a new log, an answer to a
 question on the issue) as a comment there, with the same --image and --attach. It works on

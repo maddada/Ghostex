@@ -22,7 +22,7 @@ mod phones;
 mod requests;
 mod sync;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(super) use door::{moved_to, ways_to};
 pub(crate) use door::{stop_all as stop_door_tunnels, use_helpers};

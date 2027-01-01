@@ -16,7 +16,7 @@ pub(crate) fn handles(op: &str) -> bool {
 /// Who is asking, as the computer ops see it.
 #[derive(Clone, Copy)]
 pub(crate) struct ComputerCaller {
-    /// The owner's own computer or phone (not the token file, which agents share).
+    /// The owner's own computer or phone (`Asker::OwnerDevice` in ../endpoint.rs).
     pub owner_device: bool,
     /// You (any way) or Chief of Staff.
     pub may_manage: bool,

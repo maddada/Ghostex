@@ -14,7 +14,7 @@ use ghostex_settings_catalog::permission_level::PermissionLevel;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 /// The step's own state: the level picked on it, and the notice.
@@ -177,6 +177,9 @@ impl GpuiOnboardingWindow {
     /// The one-time responsibility notice for Skip permissions, drawn over the screen. Solid, so
     /// the screen's own text never shows through (AGENTS.md: floating pieces without artwork take
     /// their solid colour).
+    ///
+    /// CDXC:Onboarding 2026-12-30 DECISION:
+    /// User (Q3886, picking Option A "inline-card" after flagging the old info tooltip as massive and covering the buttons): the Skip permissions confirmation drops the (i) tooltip and shows what is still checked in Native chats and what still asks you in an inline panel inside the dialog, matching Settings > Agent Permissions, with the unlock note kept to one line by naming only this OS's prompt.
     pub(super) fn render_skip_notice(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let asking = self.permissions_step.asking;
@@ -204,6 +207,45 @@ impl GpuiOnboardingWindow {
                 this.confirm_skip_permissions(cx)
             }),
         );
+        let detail_row = |title: &'static str, body: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(p.foreground))
+                        .child(tr_text(title)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(body)),
+                )
+        };
+        let details_panel = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(12.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(hsla(p.hairline))
+            .bg(hsla(p.panel))
+            .child(detail_row(
+                "Still checked in Native chats",
+                "Delete commands go to the supervisor model first, and removing your home, system or project folder is always blocked.",
+            ))
+            .child(div().h(px(1.0)).bg(hsla(p.hairline)))
+            .child(detail_row(
+                "Still asks you",
+                "Pairing a phone or computer, Easy Connect, Collab shares, and private secret cards.",
+            ));
         let dialog = div()
             .id("onboarding-skip-notice")
             .group("onboarding-skip-notice")
@@ -211,7 +253,7 @@ impl GpuiOnboardingWindow {
             .p(px(24.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .rounded(px(10.0))
             .border_1()
             .border_color(hsla(p.hairline))
@@ -219,21 +261,10 @@ impl GpuiOnboardingWindow {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .line_height(px(24.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr_text("Turn on Skip permissions?")),
-                    )
-                    .child(ui::info_icon_shown(
-                        &p,
-                        "onboarding-skip-info",
-                        "Still checked: delete commands go to the supervisor model first, and removing your home, system or project folder is always blocked. Still asks you: pairing a phone or computer, Easy Connect, Collab shares and private secret cards. Turning this on asks for Touch ID, Windows Hello or your password once.",
-                    )),
+                    .text_size(px(17.0))
+                    .line_height(px(24.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr_text("Turn on Skip permissions?")),
             )
             .child(
                 div()
@@ -243,6 +274,14 @@ impl GpuiOnboardingWindow {
                     .child(tr_text(
                         "Agents will edit files and run commands without asking. Back up your data, and use a sandbox or Cloud Box for code you don't trust.",
                     )),
+            )
+            .child(details_panel)
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(hsla(p.muted))
+                    .child(skip_notice_presence_hint()),
             )
             .when_some(self.permissions_step.error.clone(), |this, error| {
                 this.child(
@@ -254,7 +293,7 @@ impl GpuiOnboardingWindow {
             })
             .child(
                 div()
-                    .mt(px(10.0))
+                    .mt(px(6.0))
                     .flex()
                     .justify_end()
                     .gap(px(10.0))
@@ -274,5 +313,17 @@ impl GpuiOnboardingWindow {
             .on_click(cx.listener(|this, _, _, cx| this.close_skip_notice(cx)))
             .child(dialog)
             .into_any_element()
+    }
+}
+
+/// The one-line note under the Skip permissions confirmation card, naming only this computer's
+/// unlock prompt so it stays on one line (Q3886).
+fn skip_notice_presence_hint() -> SharedString {
+    if cfg!(target_os = "windows") {
+        tr_text("Turning this on asks for Windows Hello or your password once.")
+    } else if cfg!(target_os = "macos") {
+        tr_text("Turning this on asks for Touch ID or your password once.")
+    } else {
+        tr_text("Turning this on asks for your password once.")
     }
 }

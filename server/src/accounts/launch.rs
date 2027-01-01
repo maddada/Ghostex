@@ -1,4 +1,4 @@
-use super::{helpers, model::*, store};
+use super::{apart::Stays, helpers, model::*, store};
 use crate::{
     agent_cli::answers::{self, Question},
     agents::{command_word, quote_shell_arg, reusable_account_command},
@@ -283,6 +283,62 @@ pub(crate) fn requested_account(
         super::cli::resolve_ready_account(&registry, &snapshot, provider, wanted, user_named)?;
     Ok(account.id.clone())
 }
+/// The account a session is bound to: one set to Manual (rigid), whose sessions never leave it.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct BoundAccount {
+    /// The same on every computer the account is signed in on (endpoint.rs `id_of`).
+    pub(crate) id: String,
+    /// What this computer calls it.
+    pub(crate) name: String,
+}
+
+pub(crate) fn bound_account(
+    db: &Connection,
+    project: &Value,
+    session: &Value,
+) -> Result<Option<BoundAccount>, DomainStateError> {
+    let Some(id) = session
+        .pointer("/runtimeSettings/accountId")
+        .and_then(Value::as_str)
+        .filter(|_| account_provider(project, session).is_some())
+    else {
+        return Ok(None);
+    };
+    let registry = store::read(db)?;
+    let its = registry.accounts.iter().find(|account| account.id == id);
+    let bound = its.filter(|account| account.keeps_its_sessions());
+    Ok(bound.map(|account| BoundAccount {
+        id: account.id.clone(),
+        name: account.display_name(),
+    }))
+}
+
+/// Whether the session's account keeps its chats apart on this computer (apart.rs), one that was
+/// removed from Ghostex included. Another computer may share them.
+pub(crate) fn is_kept_apart(db: &Connection, session: &Value) -> Result<bool, DomainStateError> {
+    let id = session.pointer("/runtimeSettings/accountId");
+    match id.and_then(Value::as_str) {
+        Some(id) => Ok(super::apart::kept(db)?.contains(id)),
+        None => Ok(false),
+    }
+}
+
+impl BoundAccount {
+    /// Whether a session can start on it on this computer.
+    pub(crate) fn is_ready(&self, db: &Connection) -> bool {
+        let Ok(registry) = store::read(db) else {
+            return false;
+        };
+        let Some(account) = registry.accounts.iter().find(|it| it.id == self.id) else {
+            return false;
+        };
+        let snapshot = super::runtime::current_snapshot();
+        let provider = account.provider;
+        super::cli::resolve_ready_account(&registry, &snapshot, provider, &self.id, true).is_ok()
+    }
+}
+
 /// The account provider of a launcher agent, read the way `apply_new_session` reads it: the icon family, else the agent id.
 pub(crate) fn agent_provider(agent_id: &str, icon: Option<&str>) -> Option<Provider> {
     match icon.unwrap_or(agent_id) {
@@ -545,6 +601,12 @@ pub(crate) fn apply_new_session(
     {
         return Ok(None);
     }
+    // Explicit `"accountId": null` marks a chat switched onto this computer's own login
+    // (`endpoint::select_target(None)`): later draft/no-conversation launch rebuilds keep it
+    // unbound instead of re-binding a saved account.
+    if runtime.get("accountId").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
     let registry = store::read(db)?;
     // CDXC:AgentProviders 2026-09-11 DECISION: User: use the current CLI login until an account is added to Ghostex for that provider (2026-09-09); once accounts exist, a launch without an explicit account uses the provider's Account for new sessions rule from Settings (Most limit remaining by default, see default_account.rs), which supersedes the lowest-slot choice. When that rule yields no account the launch keeps the current CLI login, so a normal CLI launch needs no account switcher.
     let snapshot = super::runtime::current_snapshot();
@@ -780,10 +842,19 @@ pub(crate) fn validate_session(
             runtime["accountSlot"].as_str().unwrap_or(""),
             runtime["accountName"].as_str().unwrap_or(""),
         );
+        let next = match super::removed_account::stays(repository.db, &registry, session) {
+            Stays::WithRemoved => "It kept its chats apart, so this chat stays with it. Add the account again in Settings > Accounts to go on with it".to_string(),
+            Stays::With(account) => format!("This conversation belongs to {account}, which keeps its chats apart. Switch to it to go on"),
+            Stays::Unclear => "This conversation belongs to an account that keeps its chats apart, so it can't go on here".to_string(),
+            Stays::No if provider == Some(Provider::Grok) => {
+                "Switch the session to another account before resuming it".to_string()
+            }
+            Stays::No => "Switch the session to another account or use this computer's login before resuming it".to_string(),
+        };
         return Err(account_refusal(
             session,
             provider,
-            &format!("{label}, which was removed from Ghostex. Switch the session to another account before resuming it"),
+            &format!("{label}, which was removed from Ghostex. {next}"),
         ));
     };
     validate_identity(&home()?, account).map_err(|_| {
@@ -1011,14 +1082,14 @@ mod tests {
             &session,
             Some(Provider::Claude),
             &format!(
-                "{}, which was removed from Ghostex. Switch the session to another account before resuming it",
+                "{}, which was removed from Ghostex. Switch the session to another account or use this computer's login before resuming it",
                 account_label("3", "Work")
             ),
         );
         assert_eq!(error.code, ACCOUNT_UNAVAILABLE);
         assert_eq!(
             error.message,
-            "“Fix login bug” (Claude) is on Claude account Work, which was removed from Ghostex. Switch the session to another account before resuming it."
+            "“Fix login bug” (Claude) is on Claude account Work, which was removed from Ghostex. Switch the session to another account or use this computer's login before resuming it."
         );
         let untitled = account_refusal(&json!({}), None, &account_label("", ""));
         assert_eq!(untitled.message, "This session is on an account.");

@@ -51,6 +51,20 @@
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
     frameAt        H [last, nowMs]  -> the frame envelope object  (last: number or null for none)
+    settle         H [events, ctx, stored, last, nowMs, along?]
+                                    -> {"lead": N, "left": N, "effects": [<effects per event>],
+                                        "frame": <envelope>|null}
+                                       (events in order as JSON texts, all under one ctx. stored is
+                                       what the host has ready for the core's reads: event texts
+                                       under readComposerBoot and readRetainedSnapshot, and records
+                                       {"<store>\u0000<suffix>": string|null}. A read answered from it
+                                       is not in the effects; the lists of the rounds that adds
+                                       follow the host's. frame is null while a read is left open.
+                                       along: the host sent this without waiting for the answer to
+                                       its last settle, so the reads that one left open are answered
+                                       from stored first. Their events' lists come first (lead of
+                                       them); left is how many of those reads are still open, the
+                                       last ones.)
     query          H [name, args]   -> the helper's answer        (args is the JSON argument array)
     nextWakeMs     H                -> number or null
     revision       H                -> number
@@ -98,7 +112,7 @@
   var wasm = null;
   var crashed = null;
   var live = new Set();
-  var HANDLE_OPS = { dispose: 1, handle: 1, frameAt: 1, query: 1, nextWakeMs: 1, revision: 1, forgetSent: 1, allocateRequestId: 1 };
+  var HANDLE_OPS = { dispose: 1, handle: 1, settle: 1, frameAt: 1, query: 1, nextWakeMs: 1, revision: 1, forgetSent: 1, allocateRequestId: 1 };
 
   function post(text) {
     window.ReactNativeWebView.postMessage(text);
@@ -179,10 +193,14 @@
       }
       case 'dispose':
         live.delete(handle);
+        delete owed[handle];
+        delete written[handle];
         wasm.gx_core_dispose(handle);
         return { value: null };
       case 'handle':
         return { raw: callText('gx_core_handle', [handle], [str(args[0]), str(args[1])]) };
+      case 'settle':
+        return settle(handle, args);
       case 'frameAt': {
         var last = typeof args[0] === 'number' ? args[0] : -1;
         var now = typeof args[1] === 'number' ? args[1] : Date.now();
@@ -219,6 +237,90 @@
       default:
         return { error: { code: 'unknownOp', message: 'No op named ' + JSON.stringify(op) + '.' } };
     }
+  }
+
+  // The events that answer `effect` from what the host sent along, as JSON texts, or null when it did not.
+  //
+  // CDXC:SessionChat 2026-12-31 WHY: a chat that opens asks for its stored settings three times in a row, and each
+  // time the host answered it over Android's main thread, there and back, while that thread mounts the chat's screen:
+  // seven such trips stood between a tap and the first text (1.4 s on an emulator, nearly none of it computing).
+  function storedAnswer(effect, stored, wrote) {
+    var events = stored[effect.type];
+    if (events !== undefined) return delete stored[effect.type], events;
+    var records = stored.records;
+    if (records === undefined) return null;
+    var known = function (key) { return wrote[recordName(key)] !== true && Object.prototype.hasOwnProperty.call(records, recordName(key)); };
+    var value = function (key) { return records[recordName(key)]; };
+    if (effect.type === 'readStorage' && known(effect.key)) {
+      return [JSON.stringify({ type: 'storageLoaded', key: effect.key, value: value(effect.key) })];
+    }
+    if (effect.type === 'readStorageBatch' && effect.keys.every(known)) {
+      var loaded = effect.keys.map(function (key) { return { key: key, value: value(key) }; });
+      return [JSON.stringify({ type: 'storageBatchLoaded', records: loaded })];
+    }
+    return null;
+  }
+
+  function recordName(key) {
+    return key.store + '\u0000' + key.suffix;
+  }
+
+  // The records the core wrote, by handle. The host sends a message along before it has carried out what the last one
+  // wrote, so what comes with it can be older: such a record is always read by the host, after the write.
+  var written = {};
+  function noteWrites(wrote, text) {
+    if (text.indexOf('"writeStorage') === -1 || text.lastIndexOf(ERROR_PREFIX, 0) === 0) return;
+    JSON.parse(text).forEach(function (effect) {
+      if (effect.type === 'writeStorage') wrote[recordName(effect.key)] = true;
+      if (effect.type === 'writeStorageBatch') effect.writes.forEach(function (write) { wrote[recordName(write.key)] = true; });
+    });
+  }
+
+  // Events in order, then the frame, in one answer: `{"effects":[<one list per event>],"frame":…}`. An effect that asks
+  // for something in `stored` is answered here, as the host would: after the round it came in, in the order of asking.
+  // Its own rounds' lists follow the host's. While something is asked for that is not here, the frame is null: what the
+  // chat shows waits for it, and the core counts a frame it made as shown. `owed` keeps what a handle's last settle
+  // left open, for one that comes along behind it.
+  var owed = {};
+  function settle(handle, args) {
+    var context = str(args[1]);
+    var stored = args[2] || {};
+    var lists = [];
+    var wrote = written[handle] = written[handle] || {};
+    var left = [];
+    var lead = [];
+    (args[5] === true && owed[handle] || []).forEach(function (effect) {
+      var answers = left.length > 0 ? null : storedAnswer(effect, stored, wrote);
+      if (answers === null) left.push(effect);
+      else lead = lead.concat(answers);
+    });
+    var events = lead.concat(args[0]);
+    var open = left.length > 0;
+    var asked = owed[handle] = left.slice();
+    for (var round = 0; events.length > 0 && round < 8; round++) {
+      var next = [];
+      for (var i = 0; i < events.length; i++) {
+        var text = callText('gx_core_handle', [handle], [str(events[i]), context]);
+        noteWrites(wrote, text);
+        if (text.indexOf('"read') === -1 || text.lastIndexOf(ERROR_PREFIX, 0) === 0) {
+          lists.push(text);
+          continue;
+        }
+        var kept = JSON.parse(text).filter(function (effect) {
+          if (typeof effect.type !== 'string' || effect.type.lastIndexOf('read', 0) !== 0) return true;
+          var answers = open ? null : storedAnswer(effect, stored, wrote);
+          if (answers === null) return asked.push(effect), (open = true);
+          next = next.concat(answers);
+          return false;
+        });
+        lists.push(JSON.stringify(kept));
+      }
+      events = next;
+    }
+    if (events.length > 0) return { error: { code: 'unsettled', message: 'The stored answers never ended.' } };
+    var last = typeof args[3] === 'number' ? args[3] : -1;
+    var frame = open ? 'null' : take(wasm.gx_core_frame_at(handle, last, typeof args[4] === 'number' ? args[4] : Date.now()));
+    return { raw: '{"lead":' + lead.length + ',"left":' + left.length + ',"effects":[' + lists.join(',') + '],"frame":' + frame + '}' };
   }
 
   function errorReply(id, error) {

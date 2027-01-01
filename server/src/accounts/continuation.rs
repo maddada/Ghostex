@@ -151,7 +151,9 @@ pub(crate) fn start(
         .get_session(&project, &id)?
         .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
     // Nothing to continue in a session with no conversation yet (agents/no_conversation.rs).
-    if source.stays_quiet() || crate::agents::session_has_no_conversation(repo.db, &session) {
+    if source.stays_quiet()
+        || super::apart::has_no_conversation(repo.db, &super::store::read(repo.db)?, &session)?
+    {
         let mut runtime = session["runtimeSettings"]
             .as_object()
             .cloned()

@@ -86,7 +86,7 @@ impl GhostexGpuiApp {
                 }
                 crate::app::window::attach_gpui_app_modal_window_to_main_window(window, parent);
                 #[cfg(target_os = "windows")]
-                crate::app::window::own_gpui_popup_window(window, parent);
+                crate::app::window::own_gpui_dialog_window(window, parent, cx);
                 let view = cx.new(|cx| {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);

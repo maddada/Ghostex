@@ -38,6 +38,7 @@ pub mod open_questions;
 pub mod other_agent;
 pub mod page_export;
 pub mod page_import;
+pub mod past_questions;
 pub mod pending_approval;
 pub mod permission_card;
 pub mod press_guard;

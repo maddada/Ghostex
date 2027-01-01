@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::records::{now_iso, sql_error, SessionKey};
 use super::stall::test_scaled;
@@ -93,6 +94,16 @@ impl WordKind {
 pub struct StandingWait {
     pub reason: String,
     pub until_ms: i64,
+}
+
+impl StandingWait {
+    fn since(at: i64, reason: &str, wait_ms: Option<i64>) -> Self {
+        let wait_ms = wait_ms.unwrap_or(DEFAULT_WAIT_MS);
+        Self {
+            reason: reason.to_string(),
+            until_ms: at + wait_ms.clamp(60_000, MAX_WAIT_MS),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,27 +230,114 @@ fn change<T>(
     let _changing = CHANGING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut all = read_all(db)?;
     let key = row_key(thread);
-    let mut words = all.remove(&key).unwrap_or_default();
+    let mut words = read_all(db)?.remove(&key).unwrap_or_default();
     let before = words.clone();
     let answer = edit(&mut words);
     if words != before {
-        if words != Words::default() {
-            all.insert(key, words);
-        }
-        db.execute(
-            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
-            rusqlite::params![
-                WORDS_KEY,
-                serde_json::to_string(&all).unwrap_or_default(),
-                now_iso()
-            ],
-        )
-        .map_err(sql_error)?;
+        write_one(db, &key, &words)?;
     }
     Ok(answer)
+}
+
+/// Writes one worker's words and leaves the others as they are, so a write that didn't take
+/// `CHANGING` (`put_words`, inside a transaction) and this one never undo each other.
+fn write_one(db: &Connection, key: &str, words: &Words) -> Result<(), DomainStateError> {
+    let path = format!("$.\"{key}\"");
+    if *words == Words::default() {
+        db.execute(
+            "UPDATE metadata SET value = json_remove(value, ?2), updatedAt = ?3
+             WHERE key = ?1 AND json_valid(value)",
+            rusqlite::params![WORDS_KEY, path, now_iso()],
+        )
+    } else {
+        db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, json_object(?4, json(?5)), ?3)
+             ON CONFLICT(key) DO UPDATE SET updatedAt = excluded.updatedAt, value =
+             CASE WHEN json_valid(value) THEN json_set(value, ?2, json(?5)) ELSE excluded.value END",
+            rusqlite::params![
+                WORDS_KEY,
+                path,
+                now_iso(),
+                key,
+                serde_json::to_string(words).unwrap_or_default(),
+            ],
+        )
+    }
+    .map(|_| ())
+    .map_err(sql_error)
+}
+
+/// How every worker stands with its coordinator, to go along when that one moves to another
+/// computer (coordinator_move/workers.rs): only the coordinator's computer knows it, so a wait
+/// left behind would never be asked about.
+pub(crate) fn words_to_take_along(db: &Connection) -> HashMap<SessionKey, Value> {
+    let mut all: HashMap<SessionKey, Words> = read_all(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(key, words)| {
+            let (project, session) = key.rsplit_once(':')?;
+            Some(((project.to_string(), session.to_string()), words))
+        })
+        .collect();
+    for thread in super::threads_told(db, TELL_COMMAND) {
+        all.entry(thread).or_default().tells = true;
+    }
+    all.into_iter()
+        .map(|(thread, words)| (thread, serde_json::json!(words)))
+        .collect()
+}
+
+/// Writes down what came along for `thread`, instead of anything older there. Runs in the write
+/// that links it, so it must not wait for `CHANGING`. Answers whether the worker knows the command.
+pub(crate) fn put_words(
+    db: &Connection,
+    thread: &SessionKey,
+    came: Option<&Value>,
+) -> Result<bool, DomainStateError> {
+    let words: Words = came
+        .and_then(|words| serde_json::from_value(words.clone()).ok())
+        .unwrap_or_default();
+    write_one(db, &row_key(thread), &words)?;
+    Ok(words.tells)
+}
+
+/// The worker known as `from` followed its coordinator to this computer as `thread`. What it waits
+/// for goes on; a job it left running ended with the move, and it was told so. `unsent` is what it
+/// said that never got here (server/coordinator_remote_note.rs); answers what of that its
+/// coordinator has to read.
+pub(crate) fn words_follow(
+    db: &Connection,
+    from: &SessionKey,
+    thread: &SessionKey,
+    unsent: &[Value],
+) -> Result<Vec<String>, DomainStateError> {
+    let mut words = read_all(db)?.remove(&row_key(from)).unwrap_or_default();
+    if std::mem::take(&mut words.job_wait) {
+        words.wait = None;
+    }
+    words.tells = false;
+    let mut to_read = Vec::new();
+    for entry in unsent {
+        let body = &entry["body"];
+        let (Some(kind), Some(note)) = (
+            body["kind"].as_str().and_then(WordKind::parse),
+            body["note"].as_str(),
+        ) else {
+            continue;
+        };
+        words.wait = None;
+        words.asked_at_ms = None;
+        if kind.wakes() {
+            to_read.push(super::word_report_body(kind, note));
+        } else {
+            let at = entry["at"].as_i64().unwrap_or_default();
+            words.wait = Some(StandingWait::since(at, note, body["waitMs"].as_i64()));
+        }
+    }
+    write_one(db, &row_key(from), &Words::default())?;
+    write_one(db, &row_key(thread), &words)?;
+    Ok(to_read)
 }
 
 /// The worker said something that was sent, queued or noted: a message of `kind`, or a wait for
@@ -257,13 +355,7 @@ pub fn note_word(
         words.unsent = false;
         words.asked_at_ms = None;
         words.job_wait = false;
-        words.wait = (kind == WordKind::Waiting).then(|| StandingWait {
-            reason: text.to_string(),
-            until_ms: now
-                + wait_ms
-                    .unwrap_or(DEFAULT_WAIT_MS)
-                    .clamp(60_000, MAX_WAIT_MS),
-        });
+        words.wait = (kind == WordKind::Waiting).then(|| StandingWait::since(now, text, wait_ms));
     })
 }
 
@@ -389,24 +481,17 @@ pub fn standing_wait(db: &Connection, thread: &SessionKey, now: i64) -> Option<S
         .wait
 }
 
-/// Forgets the threads that are not open any more.
-pub fn keep_words_of(db: &Connection, open: &HashSet<SessionKey>) {
+/// Forgets the threads that are not open any more. `open` is asked after the words were read, so
+/// one linked meanwhile keeps its own.
+pub fn keep_words_of(db: &Connection, open: impl FnOnce() -> Option<HashSet<SessionKey>>) {
     let _changing = CHANGING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Ok(mut all) = read_all(db) else { return };
-    let before = all.len();
+    let Ok(all) = read_all(db) else { return };
+    let Some(open) = open() else { return };
     let open: HashSet<String> = open.iter().map(row_key).collect();
-    all.retain(|key, _| open.contains(key));
-    if all.len() != before {
-        let _ = db.execute(
-            "UPDATE metadata SET value = ?2, updatedAt = ?3 WHERE key = ?1",
-            rusqlite::params![
-                WORDS_KEY,
-                serde_json::to_string(&all).unwrap_or_default(),
-                now_iso()
-            ],
-        );
+    for key in all.keys().filter(|key| !open.contains(*key)) {
+        let _ = write_one(db, key, &Words::default());
     }
 }
 
@@ -543,6 +628,85 @@ mod tests {
             job_runs: false,
         };
         assert_eq!(Words::default().turn_ended(done, 0), TurnEnd::Told);
+    }
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT, updatedAt TEXT)",
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn a_wait_goes_on_where_its_worker_went() {
+        let (old, new) = (database(), database());
+        let worker = ("P1".to_string(), "G1".to_string());
+        let hour = 60 * 60_000;
+        note_word(&old, &worker, WordKind::Waiting, "the paint", Some(hour), 0).unwrap();
+        note_remote_tells(
+            &old,
+            &("S3".to_string(), "P3".to_string(), "G3".to_string()),
+        );
+        let mut along = words_to_take_along(&old);
+        assert_eq!(along.len(), 2);
+
+        // It stays: the coordinator there keeps it under its computer, and asks when it is over.
+        let there = remote_words_key(&("S1".to_string(), "P1".to_string(), "G1".to_string()));
+        put_words(&new, &there, along.remove(&worker).as_ref()).unwrap();
+        let wait = standing_wait(&new, &there, hour - 1).expect("it waits");
+        assert_eq!((wait.reason.as_str(), wait.until_ms), ("the paint", hour));
+        assert_eq!(
+            words_now(&new, hour).overdue.get(&there),
+            Some(&Overdue::WaitOver)
+        );
+
+        // It follows: under its new chat, once.
+        let here = ("P9".to_string(), "G9".to_string());
+        assert!(words_follow(&new, &there, &here, &[]).unwrap().is_empty());
+        assert!(standing_wait(&new, &there, 0).is_none());
+        assert_eq!(standing_wait(&new, &here, 0), Some(wait));
+
+        // Nothing came with the next one: what was there before is not its own.
+        assert!(!put_words(&new, &here, None).unwrap());
+        assert!(standing_wait(&new, &here, 0).is_none());
+    }
+
+    #[test]
+    fn a_wait_for_a_job_that_ended_with_the_move_ends_too() {
+        let db = database();
+        let (from, here) = (
+            ("S1:P1".to_string(), "G1".to_string()),
+            ("P9".to_string(), "G9".to_string()),
+        );
+        let left = TurnLeft {
+            other_word: false,
+            job_runs: true,
+        };
+        note_turn_ended(&db, &from, left, 0).unwrap();
+        assert!(standing_wait(&db, &from, 1).is_some());
+        words_follow(&db, &from, &here, &[]).unwrap();
+        assert!(standing_wait(&db, &here, 1).is_none());
+    }
+
+    #[test]
+    fn what_could_not_be_sent_before_a_move_is_read_after_it() {
+        let db = database();
+        let (from, here) = (
+            ("S1:P1".to_string(), "G1".to_string()),
+            ("P9".to_string(), "G9".to_string()),
+        );
+        let said = |at: i64, kind: &str, note: &str| {
+            serde_json::json!({
+                "at": at, "body": { "kind": kind, "note": note, "waitMs": 120_000 },
+            })
+        };
+        let unsent = [said(5, "question", "A or B?"), said(9, "waiting", "paint")];
+        let read = words_follow(&db, &from, &here, &unsent).unwrap();
+        assert!(read.len() == 1 && read[0].contains("A or B?"), "{read:?}");
+        let wait = standing_wait(&db, &here, 10).expect("it waits");
+        assert_eq!((wait.reason.as_str(), wait.until_ms), ("paint", 120_009));
     }
 
     #[test]

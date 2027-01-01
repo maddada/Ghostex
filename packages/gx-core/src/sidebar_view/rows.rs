@@ -562,6 +562,7 @@ pub(crate) fn session_row(
             .filter(|last| !last.text.is_empty())
             .map(|last| (last.text.clone(), last.at)),
         started_by_coordinator: session.started_by_coordinator,
+        stays_on_this_computer: session.stays_on_this_computer,
         coordinator_parent: resolve_coordinator_parent(context.store, &key, session),
         is_lead: session.is_lead,
         lead_linked: session.coordinator_session_id.is_none()
