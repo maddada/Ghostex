@@ -31,6 +31,7 @@ impl GhostexGpuiApp {
             }
             _ => icon,
         };
+        let icon = self.icon_or_waiting(session, icon, appearance);
         // CDXC:Coordinators 2026-11-25 WHY: the crown is what names a coordinator, and a user who did not know it could not tell the coordinator from its workers, so it says so in the sidebar's tooltip (a gold one says main coordinator, CDXC:Coordinators 2026-11-12), plus what a click does while it folds threads. Chief of Staff's crown and a clock keep their own meaning.
         let is_coord = super::threads::is_coordinator(session);
         // A GBot's chat wears no crown (icons.rs): the flower says who opened it, an agent's logo
@@ -181,6 +182,34 @@ impl GhostexGpuiApp {
             decorations.push(composer_draft_dot(scale).into_any_element());
         }
         decorations
+    }
+}
+
+impl GhostexGpuiApp {
+    /// `icon`, or the turning ring while the click on the row waits for its computer
+    /// (app/row_wait.rs), in the same place and no bigger.
+    pub(crate) fn icon_or_waiting(
+        &self,
+        session: &NativeSidebarSession,
+        icon: AnyElement,
+        appearance: &SidebarAppearance,
+    ) -> AnyElement {
+        self.waiting_ring(&session.session_id, appearance)
+            .unwrap_or(icon)
+    }
+
+    pub(super) fn waiting_ring(
+        &self,
+        row_id: &str,
+        appearance: &SidebarAppearance,
+    ) -> Option<AnyElement> {
+        (self.row_waiting_for_its_computer() == Some(row_id)).then(|| {
+            super::machine_notice::spinning_loader(
+                format!("session-waits-{row_id}"),
+                13.0 * appearance.scale,
+                appearance.chrome_icon,
+            )
+        })
     }
 }
 

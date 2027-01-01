@@ -183,6 +183,7 @@ pub(crate) mod render;
 #[cfg(not(ghostex_web))]
 pub(crate) mod reopen_open_reading;
 pub(crate) mod row_open;
+pub(crate) mod row_wait;
 pub(crate) mod scrollbar_system;
 pub(crate) mod security_upgrade_modal_lifecycle;
 pub(crate) mod session_chat;

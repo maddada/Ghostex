@@ -91,12 +91,21 @@ fn get(login: &Login, path: &str) -> Result<Value, String> {
 
 /// What claude.ai says about the login's way to a GitHub repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RepoAccess {
+pub(crate) enum RepoAccess {
     Readable,
-    /// The account has no GitHub connected, or Claude's GitHub app is not on the repository.
-    NotReadable,
+    /// The account has no GitHub connected.
+    NoGithub,
+    /// Claude's GitHub app is not on the repository.
+    NoApp,
     /// claude.ai did not say.
     Unknown,
+}
+
+/// A debug build's own answers about repositories, so the connect card can be tried without a
+/// real Claude login.
+fn repo_access_api() -> String {
+    let own = cfg!(debug_assertions).then(|| std::env::var("GHOSTEX_CLAUDE_REPO_ACCESS_URL").ok());
+    own.flatten().unwrap_or_else(|| API.to_string())
 }
 
 /// The question Claude Code asks before `--cloud` clones a repository.
@@ -104,7 +113,8 @@ pub(super) fn repo_access(login: &Login, repo: &str) -> RepoAccess {
     for token in &login.tokens {
         let answer = crate::http_agent::agent()
             .get(format!(
-                "{API}/api/oauth/organizations/{}/code/repos/{repo}",
+                "{}/api/oauth/organizations/{}/code/repos/{repo}",
+                repo_access_api(),
                 login.organization
             ))
             .header("Authorization", format!("Bearer {token}"))
@@ -133,15 +143,18 @@ pub(super) fn repo_access(login: &Login, repo: &str) -> RepoAccess {
 }
 
 fn parse_repo_access(status: u16, body: &str) -> RepoAccess {
-    if body.contains("github_not_connected") || body.contains("github_app_not_installed") {
-        return RepoAccess::NotReadable;
+    if body.contains("github_not_connected") {
+        return RepoAccess::NoGithub;
+    }
+    if body.contains("github_app_not_installed") {
+        return RepoAccess::NoApp;
     }
     let installed = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|answer| answer["status"]["app_installed"].as_bool());
     match installed {
         Some(true) if status == 200 => RepoAccess::Readable,
-        Some(false) => RepoAccess::NotReadable,
+        Some(false) => RepoAccess::NoApp,
         _ => RepoAccess::Unknown,
     }
 }
@@ -467,11 +480,11 @@ mod tests {
         assert_eq!(parse_repo_access(500, yes), RepoAccess::Unknown);
         assert_eq!(
             parse_repo_access(200, r#"{"status":{"app_installed":false}}"#),
-            RepoAccess::NotReadable
+            RepoAccess::NoApp
         );
         assert_eq!(
             parse_repo_access(401, r#"{"error":{"message":"github_not_connected"}}"#),
-            RepoAccess::NotReadable
+            RepoAccess::NoGithub
         );
         for (status, body) in [(200, "{}"), (200, "<html>"), (401, ""), (503, "")] {
             assert_eq!(parse_repo_access(status, body), RepoAccess::Unknown);
