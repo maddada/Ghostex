@@ -317,6 +317,11 @@ pub(super) fn handle(
             text("sessionId"),
             text("sendRequestId"),
         );
+        // Sent here after the chat was handed off, it is in the record of the one that got it.
+        let send = (!send.send_request_id.is_empty())
+            .then(|| crate::session_chat_send::taken_by_successor(state, &send))
+            .flatten()
+            .unwrap_or(send);
         // A chat closed right after Enter and opened again asks while its message is still being
         // typed: "not sent" there would hand the words back for a second send.
         let held = match locked().get(&key) {

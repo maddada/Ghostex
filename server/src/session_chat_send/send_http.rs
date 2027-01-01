@@ -184,6 +184,25 @@ pub(crate) fn resolve_handoff_send_body(
     })
 }
 
+/// The key a message went under that was sent to this chat after it was handed off, and so to its
+/// successor. `None` for one the successor never had.
+pub(crate) fn taken_by_successor(
+    state: &AppState,
+    asked: &crate::session_chat_send_requests::SendRequestKey,
+) -> Option<crate::session_chat_send_requests::SendRequestKey> {
+    let body = json!({ "params": { "projectId": asked.project_id, "sessionId": asked.session_id,
+        "sendRequestId": asked.send_request_id } });
+    let (body, route) = resolve_handoff_send_body(state, &body, false).ok()?;
+    route?;
+    let named = |name: &str| body["params"][name].as_str().unwrap_or_default();
+    let key = crate::session_chat_send_requests::SendRequestKey::new(
+        named("projectId"),
+        named("sessionId"),
+        &asked.send_request_id,
+    );
+    crate::session_chat_send_requests::was_attempted(&state.paths, &key).then_some(key)
+}
+
 /// Stamps `routedFrom` / `routedTo` / `handoffId` / `roleAddress` onto a successful send JSON
 /// response when the message was transparently forwarded to a verified successor.
 #[crate::one_copy]
@@ -1730,5 +1749,48 @@ mod redirect_tests {
             redirected("id-2").map(|_| ()).unwrap_err().code,
             "targetRetired"
         );
+    }
+
+    /// A message that went to the chat which took over is asked about in the old one: the answer
+    /// comes from where it was taken.
+    #[tokio::test]
+    async fn a_message_taken_after_the_handoff_is_found_at_the_successor() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let state = crate::server::tests::helpers::test_app_state(paths.clone());
+        let server_id = state.metadata.server_id.clone();
+        let db = open_gxserver_database(&paths).expect("database");
+        let repository = DomainRepository::new(&db, server_id.as_str());
+        let project = json!({ "name": "Shop", "path": temp.path() });
+        let project = repository
+            .create_project(project.as_object().expect("params"))
+            .expect("project");
+        let project_id = project["projectId"].as_str().expect("projectId");
+        let next = json!({ "projectId": project_id, "kind": "agent", "agentId": "claude",
+            "title": "Next", "lifecycleState": "running",
+            "providerState": { "lifecycleState": "exists" } });
+        let next = repository
+            .create_session(next.as_object().expect("params"), false)
+            .expect("session");
+        let next_id = next["sessionId"].as_str().expect("sessionId");
+        db.execute(
+            "INSERT INTO role_handoffs (handoffId, roleKind, sourceServerId, sourceProjectId, \
+             sourceSessionId, sourceGlobalRef, targetServerId, targetProjectId, targetSessionId, \
+             state, createdAt, updatedAt, committedAt) \
+             VALUES ('H1', 'coordinator', ?1, 'P1', 'G1', 'S7k:P1:G1', ?1, ?2, ?3, 'committed', \
+             't', 't', 't')",
+            rusqlite::params![server_id, project_id, next_id],
+        )
+        .expect("handoff");
+        let asked = |id: &str| taken_by_successor(&state, &SendRequestKey::new("P1", "G1", id));
+        assert!(asked("id-1").is_none(), "nobody had it");
+        let key = SendRequestKey::new(project_id, next_id, "id-1");
+        let Ok(Begin::Send(attempt)) = begin(&paths, &key, "/api/sendSessionChatMessage", &[])
+        else {
+            panic!("the first attempt goes");
+        };
+        attempt.settle(Outcome::Sent(json!({ "queued": true })));
+        assert!(asked("id-1") == Some(key));
+        assert!(asked("id-2").is_none());
     }
 }

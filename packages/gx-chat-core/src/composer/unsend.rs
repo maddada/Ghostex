@@ -1326,13 +1326,15 @@ fn settle_rpc(
                 .is_some_and(|version| crate::composer::send::is_consumed(state, &version));
         let refused = matches!(outcome, RpcOutcome::Err { .. }) && !lost;
         // It is not there, or nobody can say: this device has it and sends it.
+        let mut effects = Vec::new();
         if !waits && !arrived && !refused && keep_left_over(state, context) {
-            return crate::session::computer::kept_go_first(state, context);
+            effects = crate::session::computer::kept_go_first(state, context);
         }
+        // Another one may be all that this device could send.
         let unsend = &mut state.composer.unsend;
         let Some(at) = (unsend.left_over.iter()).position(|left| left.request == Some(request_id))
         else {
-            return Vec::new();
+            return effects;
         };
         if waits || lost {
             unsend.left_over[at].request = None;
@@ -1340,14 +1342,14 @@ fn settle_rpc(
                 .core
                 .timers
                 .arm_once(CHECK_TIMER, context.now_ms, CHECK_RETRY_MS);
-            return Vec::new();
+            return effects;
         }
         let left = unsend.left_over.remove(at).kept;
         // An older gxserver can't say what became of a message that had already left. It most
         // likely went, and its bubble is still in the chat: handing the words back would invite a
         // second send. One that was still waiting out its Unsend never left.
         if matches!(outcome, RpcOutcome::Err { .. }) && left.until_ms == 0 {
-            return Vec::new();
+            return effects;
         }
         let sent = matches!(outcome, RpcOutcome::Ok { result } if result["sent"] == true)
             || left
@@ -1360,12 +1362,13 @@ fn settle_rpc(
             }
             // Sent again unchanged, it is the same message to the computer, which may have it after
             // all: a restart there cut it off, or it is still on its way.
+            hand_to_box(state, &left.id, &left.text);
             state.composer.failed_send = Some(crate::state::FailedSend {
                 text: left.text.clone(),
                 mode: SubmissionMode::Send,
                 send_request_id: left.id,
             });
-            let mut effects = give_back(state, "", left.text);
+            effects.extend(give_back(state, "", left.text));
             if matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true) {
                 effects.push(Effect::Toast {
                     level: "error".to_string(),
@@ -1378,8 +1381,11 @@ fn settle_rpc(
         // them still waits to come back.
         if crate::questions::box_answers::is_answers(&left.text) {
             let version = left.version.as_ref();
-            return crate::questions::box_answers::sent(state, context, &left.text, version);
+            effects.extend(crate::questions::box_answers::sent(
+                state, context, &left.text, version,
+            ));
         }
+        return effects;
     }
     if let Some(at) = (state.composer.unsend.unasked.iter()).position(|id| *id == request_id) {
         state.composer.unsend.unasked.remove(at);
@@ -1714,10 +1720,11 @@ fn sync_record(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
 /// The record is written before the draft it takes over from is marked as sent: with the app closed
 /// between the two writes, the message was neither in the chat box nor on the record. In both,
 /// it is only on its way (`draft_sync::sent_before_closing`). And it is written before the computer
-/// is asked to take a message back: one that still waited there would go again, as a new one.
+/// is asked to take a message back: one that still waited there would go again, as a new one. And
+/// before another computer lets go of one it holds, which then has its words no longer.
 pub(crate) fn record_first(effects: &mut Vec<Effect>) {
     let writes = |store: &str, effect: &Effect| matches!(effect, Effect::WriteStorage { key, value: Some(_), .. } if key.store == store);
-    let takes_back = |effect: &Effect| matches!(effect, Effect::SendRpc { params, .. } if params["takeBack"] == true);
+    let takes_back = |effect: &Effect| matches!(effect, Effect::SendRpc { method, params, .. } if params["takeBack"] == true || *method == ChatRpcMethod::CancelHeldSessionChatSend);
     let Some(record) = (effects.iter()).position(|effect| writes(UNSEND_STORE, effect)) else {
         return;
     };
@@ -1751,17 +1758,29 @@ impl Handed {
 
 /// A message this device kept goes back to the chat box: its words stay on the record until the
 /// draft that holds them is written, so that closing the app in between does not lose them.
-pub(super) fn hand_to_box(state: &mut ChatState, id: &str, typed: &str) {
+pub(crate) fn hand_to_box(state: &mut ChatState, id: &str, typed: &str) {
     if crate::session::computer::keeps_here(state) && !typed.trim().is_empty() {
-        let handed = Handed::new(id.to_string(), masked(typed));
-        state.composer.unsend.handed.push(handed);
+        let new = Handed::new(id.to_string(), masked(typed));
+        let handed = &mut state.composer.unsend.handed;
+        handed.retain(|handed| (&handed.id, &handed.text) != (&new.id, &new.text));
+        handed.push(new);
     }
+}
+
+/// Somebody else took the words of this message, so they do not come to this chat box.
+pub(crate) fn not_handed(state: &mut ChatState, id: &str) {
+    let handed = &mut state.composer.unsend.handed;
+    handed.retain(|handed| handed.id != id);
 }
 
 fn settle_handed(state: &mut ChatState, event: &Event) {
     if state.composer.unsend.handed.is_empty() {
         return;
     }
+    // Sent again already.
+    let mut handed = std::mem::take(&mut state.composer.unsend.handed);
+    handed.retain(|handed| !crate::session::computer::goes_under(state, &handed.id));
+    state.composer.unsend.handed = handed;
     match event {
         Event::Action(action) if action.kind == ActionKind::RestoreSubmission => {
             let text = masked(text_of(action));
@@ -1772,7 +1791,9 @@ fn settle_handed(state: &mut ChatState, event: &Event) {
         Event::StorageWritten { key, error: None }
             if *key == crate::composer::storage::draft_key(&state.identity.session_key) =>
         {
-            state.composer.unsend.handed.retain(|handed| !handed.in_box);
+            let text = masked(&state.composer.text);
+            let handed = &mut state.composer.unsend.handed;
+            handed.retain(|handed| !handed.in_box && !text.contains(&handed.text));
         }
         _ => {}
     }
@@ -1879,6 +1900,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
     }
     for kept in stored {
         if kept.boxed {
+            crate::session::computer::was_taken_back(state, context, &kept.id);
             if !masked(&state.composer.text).contains(&kept.text) {
                 effects.push(crate::composer::send::submission_failed(
                     SubmissionMode::Send,

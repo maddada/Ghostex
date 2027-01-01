@@ -2434,6 +2434,83 @@ fn a_message_goes_after_the_ones_another_computer_holds() {
     assert_eq!(phone.ids(Send), ["id-2"]);
 }
 
+/// The other computer gave the message to the agent a moment before Cancel, and the phone's list did
+/// not know yet: the chat's computer is asked, and the person hears that it was too late.
+#[test]
+fn a_cancel_after_another_computer_sent_the_message_says_so() {
+    let held =
+        || json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let taken_back = |there: bool| {
+        let mut phone = Phone::keeping();
+        phone.away_for_long();
+        phone.send("hello", "id-1");
+        phone.held = vec![held()];
+        phone.answer(
+            Hold,
+            RpcOutcome::Ok {
+                result: json!({ "held": held() }),
+            },
+        );
+        if there {
+            phone.offline(false);
+        }
+        phone.press("removeQueue", "hello");
+        assert_eq!(phone.boxed, ["hello"]);
+        phone.held.clear();
+        phone.answer(
+            Unhold,
+            RpcOutcome::Ok {
+                result: json!({ "cancelled": false }),
+            },
+        );
+        phone
+    };
+    let mut phone = taken_back(true);
+    assert!(phone.toasts.is_empty());
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.says_of_it(json!({ "waiting": false, "sent": true }));
+    assert_eq!(
+        phone.toasts,
+        ["Too late: Windows PC already has this message."]
+    );
+    // Nobody can be asked yet: it is said at once, and the computer refuses the message later on.
+    let mut phone = taken_back(false);
+    assert_eq!(
+        phone.toasts,
+        ["Couldn't ask Windows PC. The agent may already have this message."]
+    );
+    phone.offline(false);
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.says_of_it(json!({ "waiting": false, "sent": false, "takenBack": true }));
+    assert_eq!(phone.toasts.len(), 1);
+}
+
+/// Another computer holds the first message and can't reach the chat's computer itself, while the
+/// phone can: a new message does not wait for that one for hours.
+#[test]
+fn a_new_message_waits_only_a_moment_for_the_ones_another_computer_holds() {
+    let held =
+        || json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("hello", "id-1");
+    phone.held = vec![held()];
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held() }),
+        },
+    );
+    phone.offline(false);
+    for _ in 0..8 {
+        phone.wait(5_000.0);
+    }
+    phone.send("second", "id-2");
+    phone.ok(Save);
+    assert_eq!(phone.ids(Send), ["id-2"]);
+    assert_eq!(phone.called(Hold), 1);
+}
+
 /// The app was suspended for more than a day with the call out. The computer may have taken it then
 /// and have forgotten its id since.
 #[test]

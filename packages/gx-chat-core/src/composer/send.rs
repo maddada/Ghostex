@@ -674,7 +674,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // Behind the messages still held for the computer, also once it is back: they go first. So do
     // the ones this device keeps.
     let waits_its_turn = crate::session::computer::keeps_earlier(state)
-        || crate::session::computer::holds_earlier(state)
+        || crate::session::computer::held_ahead(state, context)
             && state
                 .composer
                 .submitting
@@ -682,7 +682,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
                 .is_some_and(|submission| !submission.past_held);
     let away = crate::session::computer::holds_sends(state)
         && !crate::session::computer::may_try(state, context);
-    if holds_head(state, phase) && (away || waits_its_turn) {
+    if holds_head(state, phase) && (away || waits_its_turn || too_old(state, context)) {
         return hold_head(state, context);
     }
     if matches!(

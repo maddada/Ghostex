@@ -29,7 +29,8 @@ const SESSION_KEY: &str = "remote-pc:project-1:session-1";
 const KEPT_FOR: f64 = 24.0 * HOUR - 5.0 * MINUTE;
 /// How long gxserver remembers an id.
 const LEDGER: f64 = 24.0 * HOUR;
-const MAY_HAVE_IT: &str = "may already have this message";
+/// The person hears that the agent has a message they took back, or may have it.
+const TOLD: [&str; 2] = ["may already have this message", "already has this message"];
 
 struct Rng(u64);
 
@@ -1542,7 +1543,7 @@ impl World {
         let rows = self.rows();
         let field = (self.app.as_ref()).map_or_else(String::new, |app| app.field.clone());
         let agent = self.computer.agent.clone();
-        let may_have = self.toasts.iter().any(|toast| toast.contains(MAY_HAVE_IT));
+        let told = (self.toasts.iter()).any(|toast| TOLD.iter().any(|word| toast.contains(word)));
         self.tell(format!("at the end the chat box holds {field:?}"));
         let mut last: Option<(usize, &Message)> = None;
         for message in &self.messages {
@@ -1582,9 +1583,7 @@ impl World {
                     assert!(
                         !message.boxed
                             || message.closed_on_cancel
-                            // Another computer's word on its own hold is not one on the message.
-                            || message.cancelled && self.holder.is_some()
-                            || (message.cancelled || unknown || old) && may_have,
+                            || (message.cancelled || unknown || old) && told,
                         "IN BOTH: the agent has {text:?}, and it was handed back without a word"
                     );
                     assert_eq!(agent[at].images, message.images, "PICTURES: of {text:?}");

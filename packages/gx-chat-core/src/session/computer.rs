@@ -113,6 +113,8 @@ pub struct HeldMessage {
     /// Its delivery is running now.
     pub sending: bool,
     pub send_request_id: Option<String>,
+    /// A call with it had left for the chat's computer before it was held, which may have it.
+    pub tried: bool,
 }
 
 /// A `holdSessionChatSend` call in flight.
@@ -126,6 +128,8 @@ struct Hold {
     unsent: UnsentSend,
     /// It went to the computer itself already, past what is held.
     past_held: bool,
+    /// The computer itself said meanwhile that it has it ([`arrived`]).
+    arrived: bool,
 }
 
 /// How many times the list of held messages has to come without a message before it counts as not
@@ -143,6 +147,8 @@ struct Cancel {
     send_request_id: Option<String>,
     /// It came back unsent, and these words of it go back to the chat box.
     returned: Option<String>,
+    /// The reader took it back, and has its words.
+    pressed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -554,6 +560,13 @@ fn held_go_first(state: &ChatState, context: &ChatContext) -> Option<f64> {
     Some(since + BEHIND_HELD_MS).filter(|until| context.now_ms < *until)
 }
 
+/// Whether a new message waits behind the ones another computer holds.
+pub(crate) fn held_ahead(state: &ChatState, context: &ChatContext) -> bool {
+    holds_earlier(state)
+        && (state.session.computer.held_still_since_ms.is_none()
+            || held_go_first(state, context).is_some())
+}
+
 /// The messages this device keeps: they go once the computer can be reached, and after a day they
 /// are the chat box's again.
 fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
@@ -639,6 +652,7 @@ pub(crate) fn hold(
         held_at_ms: context.now_millis(),
         sending: false,
         send_request_id: unsent.send_request_id.clone(),
+        tried: unsent.uncertain,
     });
     computer.checking_since_ms = None;
     computer.holds.push(Hold {
@@ -646,6 +660,7 @@ pub(crate) fn hold(
         local_id,
         unsent,
         past_held,
+        arrived: false,
     });
     state.core.timers.cancel(TIMER_CHECK);
     changed_rows(state);
@@ -726,6 +741,9 @@ pub(crate) fn holding(state: &ChatState) -> impl Iterator<Item = &UnsentSend> {
 /// The computer itself has the message after all: nothing needs to hold it for it any more.
 pub(crate) fn arrived(state: &mut ChatState, send_request_id: &str) -> Vec<Effect> {
     unwanted(state, Some(send_request_id));
+    for hold in &mut state.session.computer.holds {
+        hold.arrived |= hold.unsent.send_request_id.as_deref() == Some(send_request_id);
+    }
     let held = &mut state.session.computer.held;
     let Some(at) = held
         .iter()
@@ -739,7 +757,13 @@ pub(crate) fn arrived(state: &mut ChatState, send_request_id: &str) -> Vec<Effec
     if held.id.starts_with(&format!("{HELD_PREFIX}local-")) {
         return Vec::new();
     }
-    vec![cancel_call(state, held.id, held.send_request_id, None)]
+    vec![cancel_call(
+        state,
+        held.id,
+        held.send_request_id,
+        None,
+        false,
+    )]
 }
 
 /// The hold of a message got no answer, so the computer that was asked may have it: its list is
@@ -757,6 +781,15 @@ fn doubt_hold(state: &mut ChatState, context: &ChatContext, id: Option<&str>, re
         revoked,
     });
     arm_poll(state, context);
+}
+
+/// The app was closed while the words of this message went back to the chat box: another computer
+/// that holds it still is to let it go, and the chat's own is to refuse it.
+pub(crate) fn was_taken_back(state: &mut ChatState, context: &ChatContext, id: &str) {
+    if !id.is_empty() {
+        doubt_hold(state, context, Some(id), true);
+        crate::composer::arrived::refuse_later(state, id);
+    }
 }
 
 /// The app was closed while another computer was asked to hold the message: it may do so.
@@ -816,12 +849,24 @@ pub fn cancel(state: &mut ChatState, id: &str) -> Vec<Effect> {
     changed_rows(state);
     let send_id = held.send_request_id;
     let mut effects = vec![restore(state, held.text, send_id.clone())];
+    if held.tried {
+        effects.extend(took_back(state, send_id.as_deref()));
+    }
     // A hold still on its way to gxserver is cancelled once it answers (`settle`).
     if held.id.starts_with(&format!("{HELD_PREFIX}local-")) {
         return effects;
     }
-    effects.push(cancel_call(state, held.id, send_id, None));
+    effects.push(cancel_call(state, held.id, send_id, None, true));
     effects
+}
+
+/// The reader has the words of a message back that may reach the agent all the same.
+fn took_back(state: &mut ChatState, id: Option<&str>) -> Vec<Effect> {
+    match id {
+        // Unless it goes again already.
+        Some(id) if !goes_under(state, id) => crate::composer::arrived::take_back(state, id),
+        _ => Vec::new(),
+    }
 }
 
 /// Whether `outcome` came from the computer that holds messages, so it says nothing about whether
@@ -846,6 +891,7 @@ fn cancel_call(
     held_id: String,
     send_request_id: Option<String>,
     returned: Option<String>,
+    pressed: bool,
 ) -> Effect {
     let request_id = state.core.allocate_request_id();
     let params = json!({ "id": held_id });
@@ -854,6 +900,7 @@ fn cancel_call(
         held_id,
         send_request_id,
         returned,
+        pressed,
     });
     Effect::SendRpc {
         request_id,
@@ -865,6 +912,8 @@ fn cancel_call(
 /// The text goes back to the chat box, the way a refused send's does. A first copy may have reached
 /// the computer: sent again unchanged, it is the same message.
 fn restore(state: &mut ChatState, text: String, send_request_id: Option<String>) -> Effect {
+    let id = send_request_id.as_deref().unwrap_or_default();
+    crate::composer::unsend::hand_to_box(state, id, &text);
     state.composer.failed_send = send_request_id.map(|send_request_id| FailedSend {
         text: text.clone(),
         mode: SubmissionMode::Send,
@@ -1099,10 +1148,16 @@ fn settle_call(
         match outcome {
             // Without a text another device of the user took the words first.
             RpcOutcome::Ok { result } if cancel.returned.is_some() => {
+                let id = cancel.send_request_id.as_deref().unwrap_or_default();
+                crate::composer::unsend::not_handed(state, id);
                 if let Some(text) = result["text"].as_str() {
                     let text = text.to_string();
                     return vec![restore(state, text, cancel.send_request_id)];
                 }
+            }
+            // It is not on hold any more, so it went, or goes now.
+            RpcOutcome::Ok { .. } if cancel.pressed && !taken_off => {
+                return took_back(state, cancel.send_request_id.as_deref());
             }
             // It may be on hold still, or again once the delivery that runs now has failed.
             RpcOutcome::Err { code, .. }
@@ -1118,6 +1173,9 @@ fn settle_call(
                 if let Some(text) = cancel.returned {
                     return vec![restore(state, text, cancel.send_request_id)];
                 }
+                if cancel.pressed {
+                    return took_back(state, cancel.send_request_id.as_deref());
+                }
             }
             _ => {}
         }
@@ -1129,14 +1187,19 @@ fn settle_call(
 fn settle_hold(
     state: &mut ChatState,
     context: &ChatContext,
-    hold: Hold,
+    mut hold: Hold,
     outcome: &RpcOutcome,
 ) -> Vec<Effect> {
+    if let RpcOutcome::Err { code, .. } = outcome {
+        // That computer may have taken it all the same, and give it to the agent.
+        hold.unsent.uncertain |= unanswered(code.as_deref());
+    }
     let computer = &mut state.session.computer;
     let still_shown = (computer.held.iter()).position(|held| held.id == hold.local_id);
     match (outcome, still_shown) {
         (RpcOutcome::Ok { result }, Some(index)) => {
-            if let Some(held) = held_of(&result["held"]) {
+            if let Some(mut held) = held_of(&result["held"]) {
+                held.tried = hold.unsent.uncertain;
                 // The same message from before, which its cancel took off meanwhile.
                 if computer.taken_off.contains(&held.id) {
                     computer.held.remove(index);
@@ -1157,9 +1220,10 @@ fn settle_hold(
                 return Vec::new();
             }
             let send_id = hold.unsent.send_request_id;
+            let pressed = !hold.arrived;
             result["held"]["id"]
                 .as_str()
-                .map(|id| vec![cancel_call(state, id.to_string(), send_id, None)])
+                .map(|id| vec![cancel_call(state, id.to_string(), send_id, None, pressed)])
                 .unwrap_or_default()
         }
         (RpcOutcome::Err { code, .. }, None) => {
@@ -1173,7 +1237,11 @@ fn settle_hold(
                 return Vec::new();
             }
             doubt_hold(state, context, id, true);
-            read_held(state)
+            let mut effects = read_held(state);
+            if !hold.arrived {
+                effects.extend(took_back(state, id));
+            }
+            effects
         }
         (RpcOutcome::Err { message, code, .. }, Some(index)) => {
             computer.held.remove(index);
@@ -1227,6 +1295,7 @@ fn held_of(value: &Value) -> Option<HeldMessage> {
         held_at_ms: value["heldAtMs"].as_i64().unwrap_or_default(),
         sending: value["sending"] == true,
         send_request_id: value["sendRequestId"].as_str().map(str::to_string),
+        tried: false,
     })
 }
 
@@ -1238,10 +1307,12 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
     // Doubtful ones that stay on this list.
     let mut there = Vec::new();
     for row in result["sends"].as_array().into_iter().flatten() {
-        let Some(message) = held_of(row) else {
+        let Some(mut message) = held_of(row) else {
             continue;
         };
         let computer = &state.session.computer;
+        let mut known = computer.held.iter();
+        message.tried = known.any(|held| held.id == message.id && held.tried);
         if computer.taken_off.contains(&message.id) {
             continue;
         }
@@ -1266,6 +1337,7 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
                         message.id,
                         message.send_request_id,
                         None,
+                        false,
                     ));
                     continue;
                 }
@@ -1277,11 +1349,15 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
                 state
                     .core
                     .fail(reason.to_string(), Some("heldReturned".to_string()));
+                // That computer forgets them with this call.
+                let id = message.send_request_id.as_deref().unwrap_or_default();
+                crate::composer::unsend::hand_to_box(state, id, &message.text);
                 effects.push(cancel_call(
                     state,
                     message.id,
                     message.send_request_id,
                     Some(message.text),
+                    false,
                 ));
             }
             None => {
@@ -1296,7 +1372,7 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
                     let revoked = at.is_some_and(|at| unsure.remove(at).revoked);
                     if revoked && !goes_under(state, id) {
                         let send_id = message.send_request_id;
-                        effects.push(cancel_call(state, message.id, send_id, None));
+                        effects.push(cancel_call(state, message.id, send_id, None, true));
                         continue;
                     }
                     // Its hold got no answer, or an earlier run of this chat never read it.

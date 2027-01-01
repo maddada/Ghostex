@@ -610,7 +610,8 @@ pub(crate) fn restore_unsent(
         send_request_id: kept.send_request_id,
         interrupt: kept.interrupt,
         away: kept.away,
-        uncertain: kept.uncertain,
+        // Another computer that was asked for it may have given it to the agent since.
+        uncertain: kept.uncertain || kept.asked,
         paused: kept.paused,
         waits: kept.waits,
     });
@@ -768,7 +769,8 @@ pub(super) fn give_to_box(
     let mut effects =
         crate::session::computer::revoke_hold(state, unsent.send_request_id.as_deref());
     let typed = crate::extras::reply_cards::for_editing(state, unsent.typed);
-    crate::composer::unsend::hand_to_box(state, &unsent.echo.id, &typed);
+    let id = unsent.send_request_id.as_ref().unwrap_or(&unsent.echo.id);
+    crate::composer::unsend::hand_to_box(state, id, &typed);
     if unsent.away {
         // Sent again unchanged, it is the same message to the computer.
         state.composer.failed_send =

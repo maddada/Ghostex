@@ -60,6 +60,8 @@ struct Ask {
     takes_back: bool,
     /// Its row is gone, and the computer has not heard yet that the message was taken back.
     gone: bool,
+    /// The reader has its words back and does not know yet whether that was too late.
+    tell: bool,
 }
 
 /// This file's part of the chat state.
@@ -146,9 +148,41 @@ fn position(state: &mut ChatState, id: &str) -> usize {
             denied: false,
             takes_back: false,
             gone: false,
+            tell: false,
         });
         asks.len() - 1
     })
+}
+
+/// The reader took back a message that the computer may have or still get: one that another computer
+/// holds and did not give back, or that left once before it was held. The computer refuses it from
+/// here on, and says whether that was too late.
+pub(crate) fn take_back(state: &mut ChatState, id: &str) -> Vec<Effect> {
+    let reachable = computer::reachable(state);
+    let at = position(state, id);
+    let ask = &mut state.composer.arrivals.asks[at];
+    let known = std::mem::replace(&mut ask.gone, true);
+    ask.tell |= reachable;
+    if reachable || known {
+        return Vec::new();
+    }
+    vec![could_not_ask(state)]
+}
+
+/// The same for one that was taken back before the app was closed: the reader has its words, and
+/// hears only when it was too late.
+pub(crate) fn refuse_later(state: &mut ChatState, id: &str) {
+    let at = position(state, id);
+    let ask = &mut state.composer.arrivals.asks[at];
+    ask.gone = true;
+    ask.tell = true;
+}
+
+fn could_not_ask(state: &ChatState) -> Effect {
+    toast(format!(
+        "Couldn't ask {}. The agent may already have this message.",
+        computer::name(state)
+    ))
 }
 
 /// Asks about every message that may have arrived, once its computer can be reached.
@@ -240,10 +274,7 @@ fn grant(
                 gone: true,
                 ..ask
             }));
-            effects.push(toast(format!(
-                "Couldn't ask {}. The agent may already have this message.",
-                computer::name(state)
-            )));
+            effects.push(could_not_ask(state));
         }
     }
     effects
@@ -255,6 +286,13 @@ fn another_id(state: &mut ChatState, id: &str) {
     if (failed.as_ref()).is_some_and(|failed| failed.send_request_id == id) {
         *failed = None;
     }
+}
+
+fn too_late(state: &ChatState) -> Effect {
+    toast(format!(
+        "Too late: {} already has this message.",
+        computer::name(state)
+    ))
 }
 
 fn toast(message: String) -> Effect {
@@ -318,9 +356,17 @@ fn answered(
         if let Some(ms) = again {
             ask.again_at_ms = context.now_ms + ms;
         } else {
+            let tell = ask.tell;
             forget(state, Some(&id));
             if taken_back {
                 another_id(state, &id);
+            } else if tell {
+                let sent = matches!(outcome, RpcOutcome::Ok { result } if result["sent"] == true);
+                return vec![if sent {
+                    too_late(state)
+                } else {
+                    toast(MAY_HAVE_IT.to_string())
+                }];
             }
         }
         return Vec::new();
@@ -329,10 +375,7 @@ fn answered(
         RpcOutcome::Ok { result } if result["sent"] == true => {
             let mut effects = arrived(state, context, &id);
             if wish.is_some() {
-                effects.push(toast(format!(
-                    "Too late: {} already has this message.",
-                    computer::name(state)
-                )));
+                effects.push(too_late(state));
             }
             effects
         }

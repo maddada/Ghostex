@@ -371,6 +371,8 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
             .into_iter()
             .collect();
     if press == Press::Edit {
+        let id = submission.send_request_id.as_deref().unwrap_or_default();
+        crate::composer::unsend::hand_to_box(state, id, submission.typed_text());
         effects.push(crate::composer::send::submission_failed(
             submission.mode,
             submission.typed_text(),
