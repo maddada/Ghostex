@@ -277,7 +277,11 @@ mod tests {
         assert_eq!(steps[0]["is"], "done");
         assert_eq!(steps[1]["is"], "now");
         assert_eq!(steps[2]["is"], Value::Null);
-        assert!(crate::visual_pages::parts::page::build(&page, std::path::Path::new("/")).is_ok());
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join("page.json");
+        std::fs::write(&file, page.to_string()).expect("written");
+        let built = crate::ghostex_cli::visual_page_build::page_of_parts(&file.to_string_lossy());
+        assert!(built.is_ok_and(|page| page.is_some()));
     }
 
     #[test]
