@@ -15,9 +15,11 @@ use serde_json::{json, Value};
 use super::idle_wait::IdleWaitReason;
 use super::live::{classify_thread_live, thread_live};
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{list_threads_for, SessionKey, ThreadRecord};
+use super::records::{list_threads_for, read_thread, SessionKey, ThreadRecord};
 use super::remote_stall::remote_stuck_since;
-use super::remote_threads::{list_remote_threads_for, RemoteThreadRecord};
+use super::remote_threads::{
+    list_remote_threads_for, read_remote_thread, RemoteThreadKey, RemoteThreadRecord,
+};
 use super::stall::session_stuck_since;
 use super::state::{
     thread_needs_user_approval, thread_wait_info, ThreadProgress, ThreadState, ThreadWaitKind,
@@ -128,17 +130,30 @@ pub(super) fn worker_hold(repository: &DomainRepository<'_>, key: &SessionKey) -
         };
         let state = classify_thread_live(Some(&session), ThreadProgress::of(thread), &now);
         if worker_failed(&session, state) {
-            failed |= worker_failure_is_open(thread, &items);
+            failed |= worker_failure_is_open("", &thread.project_id, &thread.session_id, &items);
         } else {
             held_up |=
                 stuck || (state == ThreadState::Waiting && thread_needs_user_approval(&session));
         }
     }
-    held_up |= remote.iter().any(|thread| {
-        thread.last_state.as_deref() == Some(ThreadState::Waiting.as_str())
-            || (thread.last_state.as_deref() == Some("unreachable") && thread.observed_working)
-            || remote_thread_stuck_since(thread).is_some()
-    });
+    for thread in &remote {
+        let waiting = thread.last_state.as_deref() == Some(ThreadState::Waiting.as_str());
+        if waiting
+            && super::remote_thread_read(&thread.key())
+                .is_some_and(|read| read["failedSince"].is_string())
+        {
+            failed |= worker_failure_is_open(
+                &thread.server_id,
+                &thread.project_id,
+                &thread.session_id,
+                &items,
+            );
+        } else {
+            held_up |= waiting
+                || (thread.last_state.as_deref() == Some("unreachable") && thread.observed_working)
+                || remote_thread_stuck_since(thread).is_some();
+        }
+    }
     let is_open = |asker: &WorkThread| {
         if asker.server_id.is_empty() {
             open.iter().any(|thread| {
@@ -174,19 +189,83 @@ pub(super) fn worker_failed(session: &Value, state: ThreadState) -> bool {
 
 /// An unassigned worker can be settled by resolving the thread. Assigned workers can also be
 /// settled by closing their items.
-pub(super) fn worker_failure_is_open(thread: &ThreadRecord, items: &[WorkItem]) -> bool {
+pub(super) fn worker_failure_is_open(
+    server_id: &str,
+    project_id: &str,
+    session_id: &str,
+    items: &[WorkItem],
+) -> bool {
     let mut assigned = items
         .iter()
         .filter(|item| {
             item.threads.iter().any(|worker| {
-                worker.server_id.is_empty()
-                    && worker.project_id == thread.project_id
-                    && worker.session_id == thread.session_id
+                worker.server_id == server_id
+                    && worker.project_id == project_id
+                    && worker.session_id == session_id
             })
         })
         .peekable();
     assigned.peek().is_none()
-        || assigned.any(|item| item.finished_at.is_none() && item.dropped_at.is_none())
+        || assigned.any(|item| {
+            item.finished_at.is_none()
+                && item.dropped_at.is_none()
+                && !(item.status == "later" && item.reason == "held")
+                && !item
+                    .waits
+                    .iter()
+                    .any(|wait| wait.over.is_empty() && wait.on == "date")
+        })
+}
+
+/// A failed worker's alert goes read when its run or its work is settled. While its computer
+/// cannot be reached, the last known failure still counts.
+pub(crate) fn worker_failure_still_open(
+    repository: &DomainRepository<'_>,
+    coordinator: &SessionKey,
+    worker: &RemoteThreadKey,
+) -> bool {
+    let db = repository.connection();
+    let (server_id, project_id, session_id) = worker;
+    let still_failed = if server_id.is_empty() {
+        read_thread(db, project_id, session_id).and_then(|thread| {
+            let Some(thread) = thread.filter(|thread| {
+                !thread.is_resolved()
+                    && thread.closed_with_coordinator_at.is_none()
+                    && thread.coordinator_key() == *coordinator
+            }) else {
+                return Ok(false);
+            };
+            repository
+                .get_session(project_id, session_id)
+                .map(|session| {
+                    session.is_some_and(|session| {
+                        let state = classify_thread_live(
+                            Some(&session),
+                            ThreadProgress::of(&thread),
+                            &super::records::now_iso(),
+                        );
+                        worker_failed(&session, state)
+                    })
+                })
+        })
+    } else {
+        read_remote_thread(db, worker).map(|thread| {
+            thread.is_some_and(|thread| {
+                thread.resolved_at.is_none()
+                    && thread.coordinator_key() == *coordinator
+                    && matches!(
+                        thread.last_state.as_deref(),
+                        Some("waiting" | "unreachable")
+                    )
+                    && super::remote_thread_read(worker)
+                        .is_none_or(|read| read["failedSince"].is_string())
+            })
+        })
+    };
+    still_failed.unwrap_or(true)
+        && list_work_items(db, coordinator)
+            .map(|items| worker_failure_is_open(server_id, project_id, session_id, &items))
+            .unwrap_or(true)
 }
 
 /// Whether a worker worked and its end has not reached the coordinator yet.

@@ -14,7 +14,7 @@ use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, read_coordinator, SessionKey};
 use super::remote_threads::{list_remote_threads_for, RemoteThreadKey};
 use super::stall::{quiet_round_ms, thread_stuck_since};
-use super::state::{ThreadProgress, ThreadState};
+use super::state::{worker_failure_since, ThreadProgress, ThreadState};
 use super::work::{list_work_items, WorkItem, WorkThread};
 use super::workers_run::{remote_thread_stuck_since, worker_failed, worker_failure_is_open};
 use crate::domain::DomainRepository;
@@ -73,19 +73,12 @@ pub(crate) fn stuck_workers_to_tell(
                         .pointer("/runtimeSettings/accountRecovery/trigger")
                         .and_then(Value::as_str)
                         == Some("accountDisabled")
-                    || !worker_failure_is_open(&thread, &items)
+                    || !worker_failure_is_open("", &thread.project_id, &thread.session_id, &items)
                 {
                     continue;
                 }
-                // Count the coordinator's own question from when the error was first reported.
-                let Some(since) = crate::accounts::api_errors::failed_turn_since(&session)
-                    .or_else(|| {
-                        thread
-                            .reported_prompt_key
-                            .as_deref()
-                            .filter(|key| key.starts_with("notice:agentExited:"))
-                            .map(|_| thread.updated_at.as_str())
-                    })
+                let Some(since) = worker_failure_since(&session)
+                    .as_deref()
                     .and_then(crate::session_status::parse_iso_ms)
                 else {
                     continue;
@@ -124,7 +117,28 @@ pub(crate) fn stuck_workers_to_tell(
         if thread.resolved_at.is_some() {
             continue;
         }
-        if let Some(since) = remote_thread_stuck_since(&thread) {
+        let since_failed = (thread.last_state.as_deref() == Some("waiting"))
+            .then(|| super::remote_thread_read(&thread.key()))
+            .flatten()
+            .and_then(|read| {
+                if read["failureAlreadyAlerts"] == true
+                    || !worker_failure_is_open(
+                        &thread.server_id,
+                        &thread.project_id,
+                        &thread.session_id,
+                        &items,
+                    )
+                {
+                    return None;
+                }
+                read["failedSince"]
+                    .as_str()
+                    .and_then(crate::session_status::parse_iso_ms)
+            });
+        let failed = since_failed.is_some();
+        let since = since_failed
+            .or_else(|| remote_thread_stuck_since(&thread).map(|since| since + quiet_round_ms()));
+        if let Some(since) = since {
             let title = if thread.title.trim().is_empty() {
                 &thread.task
             } else {
@@ -134,9 +148,9 @@ pub(crate) fn stuck_workers_to_tell(
                 StuckWorker {
                     key: thread.key(),
                     title: title.trim().to_string(),
-                    failed: false,
+                    failed,
                 },
-                since + quiet_round_ms(),
+                since,
             ));
         }
     }

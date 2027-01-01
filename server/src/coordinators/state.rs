@@ -585,7 +585,7 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
     if crate::accounts::api_errors::failed_turn_since(session).is_some() {
         return Some(ThreadWaitInfo {
             kind: ThreadWaitKind::Other,
-            summary: "It stopped on an error.".to_string(),
+            summary: crate::accounts::api_errors::failed_turn_summary(session),
             resets_at: None,
             auto_recover: false,
             needs_user: false,
@@ -1424,6 +1424,19 @@ pub fn waits_on_screen(session: &Value) -> bool {
     recorded_screen_wait(session).is_some()
 }
 
+/// When the failed turn or exited screen was seen. The screen's own timestamp does not
+/// move when another note or message reaches the worker.
+pub(super) fn worker_failure_since(session: &Value) -> Option<String> {
+    crate::accounts::api_errors::failed_turn_since(session)
+        .map(str::to_string)
+        .or_else(|| {
+            let wait = recorded_screen_wait(session)?;
+            (wait.kind == ThreadWaitKind::AgentExited)
+                .then(|| wait.name().map(str::to_string))
+                .flatten()
+        })
+}
+
 /// What a waiting thread waits on: a screen that blocks input, else its stored question or
 /// approval card, else a question read off its screen.
 /// Keys keep the `prompt:` prefix the supervisor always gave stored cards, so a thread already
@@ -1453,7 +1466,7 @@ pub fn waiting_prompt(session: &Value) -> Option<ThreadPrompt> {
                 let since = crate::accounts::api_errors::failed_turn_since(session)?;
                 Some(ThreadPrompt {
                     key: format!("failed:{since}"),
-                    summary: "It stopped on an error.".to_string(),
+                    summary: crate::accounts::api_errors::failed_turn_summary(session),
                 })
             }),
     }

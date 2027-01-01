@@ -170,7 +170,7 @@ pub(crate) fn quiet_coordinator_turn_end(
         let owed = all_done_is_owed(db, &key);
         let hold = worker_hold(repository, &key);
         let says_finished =
-            !hold.failed && (users || (owed && !hold.held_up)) && !its_ask_rang(db, &key, session);
+            (users || (owed && !hold.held_up && !hold.failed)) && !its_ask_rang(db, &key, session);
         // Still to be said: a worker that is held up may go on, and one that ended during the user's
         // turn has yet to report.
         let still_owed =

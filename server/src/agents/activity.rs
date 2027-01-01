@@ -121,6 +121,9 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     // A Terminal-based Claude chat's command turn (program_status/command_turn.rs).
     let no_model_turn_end =
         !compaction_turn_end && super::command_turns::quiet_no_model_turn_end(params, &mut update);
+    let recovered = !compaction_turn_end
+        && !no_model_turn_end
+        && crate::accounts::api_errors::turn_recovers_failure(&current, &update);
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
@@ -135,6 +138,9 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
         crate::coordinators::keep_answer_unread(&current, &mut update, client_presence);
     }
     let mut runtime_settings = object_field(&current, "runtimeSettings");
+    if recovered {
+        crate::accounts::api_errors::clear_recovered_failure(&mut runtime_settings);
+    }
     crate::coordinators::follow_unread_answer(&mut runtime_settings, &update);
     if compaction_turn_end {
         super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
@@ -467,6 +473,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             // agents/command_turns.rs).
             let no_model_turn_end = !compaction_turn_end
                 && super::command_turns::quiet_no_model_turn_end(params, &mut update);
+            let recovered = !compaction_turn_end
+                && !no_model_turn_end
+                && crate::accounts::api_errors::turn_recovers_failure(&session, &update);
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
@@ -487,6 +496,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             let activity_changed = should_persist_activity_update(&session, &update);
             if activity_changed {
                 let mut runtime_settings = object_field(&session, "runtimeSettings");
+                if recovered {
+                    crate::accounts::api_errors::clear_recovered_failure(&mut runtime_settings);
+                }
                 crate::coordinators::follow_unread_answer(&mut runtime_settings, &update);
                 runtime_settings.insert("agentActivity".to_string(), update.activity.clone());
                 if compaction_turn_end {

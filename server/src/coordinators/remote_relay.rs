@@ -228,6 +228,9 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
     ) {
         card["snoozedUntil"] = json!(back);
     }
+    let gave_up = crate::session_self_heal::gave_up_sessions()
+        .get(&thread)
+        .copied();
     peer_watches()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -241,8 +244,17 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
                     .map(str::to_string),
             },
         );
+    let failed_since = (state == ThreadState::Waiting)
+        .then(|| {
+            super::state::worker_failure_since(session)
+                .or_else(|| gave_up.and_then(super::iso_from_ms))
+        })
+        .flatten();
     json!({
         "state": state.as_str(),
+        "failedSince": failed_since,
+        "failureAlreadyAlerts": gave_up.is_some() || session.pointer("/runtimeSettings/accountRecovery/trigger")
+            .and_then(Value::as_str) == Some("accountDisabled"),
         "turnIsOver": TurnAfterCard::of(session, state).is_over(),
         "wait": wait,
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),

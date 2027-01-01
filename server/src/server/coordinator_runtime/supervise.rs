@@ -50,6 +50,7 @@ pub(super) fn supervise(
     memory: &mut SupervisorMemory,
     threads: Vec<ThreadRecord>,
 ) -> TickOutput {
+    crate::notification_feed::read_settled_worker_failures(state, repository);
     // One on its way to another computer hears nothing here; its threads wait as a closed one's do,
     // and report there once it is open.
     let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {

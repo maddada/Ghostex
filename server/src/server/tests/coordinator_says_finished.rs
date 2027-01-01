@@ -625,7 +625,7 @@ async fn a_failed_worker_holds_finished_until_its_item_is_closed() {
     assert!(!shop.turn(REPORT));
     tell(&shop);
     assert_eq!(rows(&shop, "needsInput"), (1, 1));
-    assert!(!shop.turn(MINE));
+    assert!(shop.turn(MINE));
     tell(&shop);
     assert_eq!(rows(&shop, "needsInput").1, 1);
 
@@ -633,6 +633,8 @@ async fn a_failed_worker_holds_finished_until_its_item_is_closed() {
         "UPDATE coordinator_work_items SET status = 'finished', finishedAt = ?1",
         [crate::presentation::now_iso()],
     );
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
     assert!(shop.turn(REPORT));
     assert!(!shop.turn(REPORT));
 }
@@ -652,6 +654,107 @@ async fn an_unassigned_failed_worker_can_be_resolved() {
     assert!(!shop.turn(REPORT));
     crate::coordinators::set_thread_resolved(&db, &shop.project, &shop.worker, true)
         .expect("resolved");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_successful_retry_ends_the_failure_and_can_report() {
+    let shop = Shop::new();
+    shop.setting(
+        &shop.worker,
+        "accountRecovery",
+        json!({
+            "status": "resumed",
+            "trigger": "streamError",
+            "failureNotifiedAt": "2026-12-30T12:00:00.000Z",
+        }),
+    );
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    let worker = || {
+        repository
+            .get_session(&shop.project, &shop.worker)
+            .expect("db")
+            .expect("worker")
+    };
+    let wait = crate::coordinators::waiting_prompt(&worker()).expect("failed run");
+    crate::coordinators::record_thread_report(
+        &db,
+        &shop.project,
+        &shop.worker,
+        None,
+        Some(&wait.key),
+    )
+    .expect("reported failure");
+    assert!(!shop.turn(REPORT));
+    tell(&shop);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    assert_eq!(
+        shop.activity(&shop.worker, "attention")["quietTurnEnd"],
+        true
+    );
+    assert!(crate::accounts::api_errors::failed_turn_since(&worker()).is_none());
+    assert!(crate::coordinators::waiting_prompt(&worker()).is_none());
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_worker_on_another_computer_alerts_and_can_be_resolved() {
+    let shop = Shop::new();
+    let key = (
+        format!("S{}", uuid::Uuid::new_v4().simple()),
+        "P9".to_string(),
+        "G9".to_string(),
+    );
+    shop.sql(
+        "INSERT INTO coordinator_remote_threads(serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, lastState, createdAt, updatedAt)
+         VALUES (?3, ?4, ?5, ?1, ?2, 'Mac tests', 'Mac tests', 'waiting', '2026-12-30T12:00:00.000Z', '2026-12-30T12:00:00.000Z')",
+        rusqlite::params![shop.project, shop.coordinator, key.0, key.1, key.2],
+    );
+    crate::coordinators::note_remote_threads_written();
+    let read = |since: &str| {
+        crate::coordinators::peer_read(
+            (key.1.clone(), key.2.clone()),
+            &json!({
+                "projectId": key.1,
+                "sessionId": key.2,
+                "lifecycleState": "running",
+                "runtimeSettings": {
+                    "agentName": "claude",
+                    "accountRecovery": { "failureNotifiedAt": since },
+                },
+            }),
+        )
+    };
+    let first = read("2026-12-30T12:00:00.000Z");
+    let second = read("2026-12-30T12:05:00.000Z");
+    let report_key = |read: &Value| {
+        crate::server::coordinator_remote_runtime::wait_without_prompt(None, true, Some(read))
+            .expect("failure report")
+            .0
+    };
+    assert_ne!(report_key(&first), report_key(&second));
+    crate::coordinators::note_remote_thread_read(&key, Some(first));
+    assert!(!shop.turn(REPORT));
+    tell(&shop);
+    tell(&shop);
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+    assert!(shop.turn(MINE));
+
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, shop.state.metadata.server_id.as_str());
+    crate::coordinators::record_remote_thread_progress(&db, &key, false, "finished")
+        .expect("worker finished");
+    crate::coordinators::note_remote_thread_read(&key, None);
+    crate::notification_feed::read_settled_worker_failures(&shop.state, &repository);
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
     assert!(shop.turn(REPORT));
     assert!(!shop.turn(REPORT));
 }
