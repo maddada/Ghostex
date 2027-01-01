@@ -857,14 +857,7 @@ impl SourceCodeServerReadiness {
 
 pub(crate) fn source_code_server_readiness_at(port: u16) -> SourceCodeServerReadiness {
     // CDXC:CodeEditor 2026-12-30 WHY:
-    // On Windows loopback, `TcpStream::connect_timeout(..., 1s)` blocks for the full timeout on an unbound port while Windows retransmits TCP SYN before returning WSAECONNREFUSED, adding over a second to every pre-spawn check and early poll. Check the in-process Windows listener table first and keep the loopback connect timeout at 150ms.
-    #[cfg(target_os = "windows")]
-    if let Ok(servers) =
-        crate::app::helpers::titlebar::resource_monitor::gpui_read_windows_resource_servers()
-        && !servers.iter().any(|server| server.port == port)
-    {
-        return SourceCodeServerReadiness::default();
-    }
+    // On Windows a connection to a loopback port nobody listens on is only refused after the whole timeout (Windows sends its SYN again first), which added over a second to the check before every start. A listener on this computer answers within a few milliseconds.
     let Ok(address) =
         format!("{}:{}", SOURCE_CODE_SERVER_EDITOR_HOST, port).parse::<std::net::SocketAddr>()
     else {

@@ -31,6 +31,13 @@ fn invalidate_verified_component_cache(name: &str, version: &str, platform: Opti
     }
 }
 
+/// Has the next start check `name`'s files again: one that failed may have lost some since.
+pub(crate) fn forget_verified_component(name: &str) {
+    if let Ok(mut cache) = verified_component_cache().lock() {
+        cache.retain(|entry| entry.name != name);
+    }
+}
+
 pub(crate) const CODE_GRAMMARS_COMPONENT_NAME: &str = "code-grammars";
 pub(crate) const CEF_COMPONENT_NAME: &str = "cef";
 
@@ -1000,9 +1007,10 @@ impl ComponentStore {
         if !version_path.exists() {
             return Ok(false);
         }
+        // First: a removal that stops halfway must not leave a folder that counts as checked.
+        invalidate_verified_component_cache(name, version, None);
         fs::remove_dir_all(&version_path)
             .map_err(|error| format!("Could not uninstall component {name} {version}: {error}"))?;
-        invalidate_verified_component_cache(name, version, None);
         Ok(true)
     }
 

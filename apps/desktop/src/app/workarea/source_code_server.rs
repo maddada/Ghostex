@@ -13,6 +13,7 @@ use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::source_server::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
+use crate::component_store;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
@@ -478,6 +479,9 @@ impl GhostexGpuiApp {
             return;
         }
 
+        if !matches!(&result, Ok((_, _, output)) if output.http_runtime_ready) {
+            component_store::forget_verified_component(SOURCE_CODE_SERVER_COMPONENT_NAME);
+        }
         match result {
             Ok((launched_target, settings, output))
                 if output.http_runtime_ready && output.prompt_editor_ipc_ready =>

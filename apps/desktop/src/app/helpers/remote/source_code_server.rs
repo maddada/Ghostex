@@ -6,7 +6,7 @@
 
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::Stdio,
     sync::atomic::Ordering,
@@ -45,22 +45,11 @@ const SOURCE_CODE_SERVER_REMOTE_WINDOWS_SCRIPT_END: &str = "#ghostex-code-launch
 const SOURCE_CODE_SERVER_REMOTE_NEED_UPLOAD_LINE: &str = "GHOSTEX_CODE_NEED_UPLOAD\n";
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn gpui_remote_code_server_command_for_execution_target(
-    target: &GpuiRemoteExecutionTarget,
-    command: &str,
-) -> String {
-    match target {
-        GpuiRemoteExecutionTarget::PosixHost => gpui_posix_sh_ghostex_env_remote_command(command),
-        _ => gpui_remote_command_for_execution_target(target, command),
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 /// CDXC:CodeEditor 2026-09-23 WHY:
 /// Remote preflight and payload transfer have their own bounded timeouts; charging them against editor readiness could exhaust its budget before any tunnel starts. Windows sends the launch script through unused SSH stdin so long workspace paths cannot exceed OpenSSH's command-line limit.
 ///
 /// CDXC:CodeEditor 2026-12-30 WHY:
-/// On Linux remotes the payload is already present on almost every launch, so checking it inside the launch SSH session avoids an extra SSH connection and login shell while keeping the upload-and-retry path intact when missing or stale. Local tunnel ports are derived deterministically from `remote_machine_id` (falling back linearly if busy) so Chromium keeps its HTTP disk cache, V8 bytecode cache and workbench IndexedDB across remote opens.
+/// On Linux remotes the payload is already present on almost every launch, so checking it inside the launch SSH session avoids an extra SSH connection while keeping the upload-and-retry path intact when missing or stale. Local tunnel ports are derived deterministically from `remote_machine_id` (falling back linearly if busy) so Chromium keeps its HTTP disk cache, V8 bytecode cache and workbench IndexedDB across remote opens.
 pub(crate) fn source_code_server_spawn_remote_runtime(
     target: &SourceCodeServerRuntimeTarget,
     startup_deadline: Instant,
@@ -93,12 +82,10 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             return Err(SOURCE_CODE_SERVER_REMOTE_EDITOR_MISSING_MESSAGE.into());
         }
     } else if macos_host {
-        let link = gpui_run_remote_ssh_raw(
+        let link = gpui_run_remote_ssh_in_execution_target(
             machine_config,
-            &gpui_remote_code_server_command_for_execution_target(
-                execution_target,
-                &source_code_server_remote_macos_editor_link_command(component_platform),
-            ),
+            execution_target,
+            &source_code_server_remote_macos_editor_link_command(component_platform),
             Duration::from_secs(15),
         );
         if link.exit_code == SOURCE_CODE_SERVER_REMOTE_MACOS_EDITOR_MISSING_EXIT_CODE {
@@ -155,7 +142,7 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
         ]);
         arguments.extend(gpui_remote_ssh_target_arguments(machine_config)?);
         let expected_component_key = linux_remote_payload.as_ref().map(|(_, key)| key.as_str());
-        arguments.push(gpui_remote_code_server_command_for_execution_target(
+        arguments.push(gpui_remote_command_for_execution_target(
             execution_target,
             &if native_windows {
                 format!(
@@ -239,7 +226,8 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             let (sent, received) = std::sync::mpsc::sync_channel(1);
             let reader = std::thread::spawn(move || {
                 let mut line = String::new();
-                let mut buffered = BufReader::new(stdout);
+                // Only one of two short lines is expected.
+                let mut buffered = BufReader::new(stdout.take(64));
                 let _ = buffered.read_line(&mut line);
                 let _ = sent.send(line);
             });
@@ -408,21 +396,6 @@ code_root="$ghostex_data/code-server""#
 const SOURCE_CODE_SERVER_APPLEDOUBLE_TAR_EXCLUDE: &str = "--exclude=._*";
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-/// CDXC:CodeEditor 2026-12-01 WHY (GitHub #927):
-/// A release an older Mac app uploaded carries thousands of `._name` AppleDouble files, and one of
-/// them next to argon2's native module stops code-server starting. The ready check deletes them
-/// once per installed release (recording `.ghostex-no-appledouble` so later opens do not walk all
-/// ~5,800 files over SSH), and every fresh upload deletes them and writes that marker.
-#[allow(dead_code)]
-pub(crate) fn source_code_server_remote_payload_ready_command(component_key: &str) -> String {
-    format!(
-        "set -eu\n{}\ntest -f \"$code_root/package/.ghostex-component-key\"\ntest \"$(cat \"$code_root/package/.ghostex-component-key\")\" = {}\ntest -x \"$code_root/package/lib/node\"\ntest -f \"$code_root/package/out/node/entry.js\"\ntest -f \"$code_root/package/lib/vscode/out/server-main.js\"\nif [ ! -f \"$code_root/package/.ghostex-no-appledouble\" ]; then find \"$code_root/package/\" -name '._*' -type f -exec rm -f -- {{}} + && touch \"$code_root/package/.ghostex-no-appledouble\"; fi",
-        source_code_server_remote_data_root_script(),
-        gpui_shell_single_quote(component_key),
-    )
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn source_code_server_remote_payload_upload_command(component_key: &str) -> String {
     format!(
         "set -eu\n{}\numask 077\nreleases=\"$code_root/releases\"\nmkdir -p \"$releases\"\nstage=\"$releases/.install-$$\"\nrelease=\"$releases/{}\"\npointer_stage=\"$code_root/.package-$$\"\ncleanup() {{ rm -rf -- \"$stage\"; rm -f -- \"$pointer_stage\"; }}\ntrap cleanup EXIT HUP INT TERM\nfor abandoned in \"$releases\"/.install-* \"$code_root\"/.package-*; do\n  if [ ! -e \"$abandoned\" ] && [ ! -L \"$abandoned\" ]; then continue; fi\n  abandoned_pid=${{abandoned##*-}}\n  case \"$abandoned_pid\" in ''|*[!0-9]*) continue ;; esac\n  if [ ! -d \"/proc/$abandoned_pid\" ]; then rm -rf -- \"$abandoned\"; fi\ndone\nrm -rf -- \"$stage\"\nrm -f -- \"$pointer_stage\"\nmkdir \"$stage\"\ntar -xzf - -C \"$stage\"\ntest -x \"$stage/lib/node\"\ntest -f \"$stage/out/node/entry.js\"\ntest -f \"$stage/lib/vscode/out/server-main.js\"\nprintf '%s' {} >\"$stage/.ghostex-component-key\"\nif [ -e \"$release\" ]; then\n  test -f \"$release/.ghostex-component-key\"\n  test \"$(cat \"$release/.ghostex-component-key\")\" = {}\n  test -x \"$release/lib/node\"\n  test -f \"$release/out/node/entry.js\"\n  test -f \"$release/lib/vscode/out/server-main.js\"\n  rm -rf -- \"$stage\"\nelif ! mv -T \"$stage\" \"$release\"; then\n  test -f \"$release/.ghostex-component-key\"\n  test \"$(cat \"$release/.ghostex-component-key\")\" = {}\n  test -x \"$release/lib/node\"\n  test -f \"$release/out/node/entry.js\"\n  test -f \"$release/lib/vscode/out/server-main.js\"\n  rm -rf -- \"$stage\"\nfi\nfind \"$release/\" -name '._*' -type f -exec rm -f -- {{}} +\ntouch \"$release/.ghostex-no-appledouble\"\nprevious_release=$(readlink -f \"$code_root/package\" 2>/dev/null || true)\nln -s \"releases/{}\" \"$pointer_stage\"\nmv -Tf \"$pointer_stage\" \"$code_root/package\"\nfor candidate in \"$releases\"/*; do\n  [ -d \"$candidate\" ] || continue\n  if [ \"$candidate\" = \"$release\" ] || [ \"$candidate\" = \"$previous_release\" ]; then continue; fi\n  if find \"$candidate\" -maxdepth 0 -mmin +10 -print -quit | grep -q .; then rm -rf -- \"$candidate\"; fi\ndone\ntrap - EXIT HUP INT TERM",
@@ -454,6 +427,11 @@ pub(crate) fn installed_key_path_fragment(component_key: &str) -> String {
 /// A rapid remote reopen reached the previous server through the shared port while its SSH shell was still shutting down. Hold the shared runtime lock through owned child teardown, terminate that child when SSH stdin closes, and require its own bind receipt before accepting HTTP health; the shared session socket remains stable for remote prompt-editor clients.
 /// CDXC:CodeEditor 2026-10-16 WHY:
 /// macOS has no flock(1), so `set -eu` stopped the Mac launch before Code started. Perl, which every macOS ships, takes the same flock(2) lock on the shell's fd 9; the lock belongs to the open file and so stays held through the exec into Code, as `flock 9` does on Linux.
+/// CDXC:CodeEditor 2026-12-01 WHY (GitHub #927):
+/// A release an older Mac app uploaded carries thousands of `._name` AppleDouble files, and one of
+/// them next to argon2's native module stops code-server starting. The launch deletes them once
+/// per installed release (`.ghostex-no-appledouble` remembers it, so later opens do not walk all
+/// ~5,800 files), and every upload deletes them and writes that marker.
 pub(crate) fn source_code_server_remote_launch_command(
     project_path: &Path,
     macos_host: bool,
