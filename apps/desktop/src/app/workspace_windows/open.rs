@@ -117,6 +117,41 @@ fn default_workspace_window_bounds(cx: &App) -> WindowBounds {
     WindowBounds::centered(size(px(1280.0 / cx.zoom()), px(820.0 / cx.zoom())), cx)
 }
 
+/// How long Ghostex waits before each new try to open its first window.
+const FIRST_WINDOW_RETRIES: [std::time::Duration; 4] = [
+    std::time::Duration::from_millis(300),
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+];
+
+/// Ghostex can't go on without a first window: says so in plain words and quits.
+///
+/// CDXC:PlatformSupport 2027-01-01 DECISION:
+/// The user picked "Retry, then show a plain message" for GitHub #3626: right after Windows woke or its graphics driver restarted, the graphics card refused the first window for a moment, and Ghostex closed without a word.
+fn no_first_window(error: &anyhow::Error) -> ! {
+    eprintln!("Ghostex: the first window could not be opened: {error:#}");
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+        let title = wide("Ghostex");
+        let body = wide(&ghostex_i18n::tr(
+            "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.",
+        ));
+        // SAFETY: both texts end with a zero and outlive the call, which returns when it is closed.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                body.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            )
+        };
+    }
+    std::process::exit(1)
+}
+
 /// Launch: every window open when the app last quit comes back where it was, the first one as the
 /// lead and the key window; the others open behind it without taking focus.
 pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
@@ -134,8 +169,17 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             .flatten();
         let mut options = workspace_window_options(window_bounds, display_id, cx);
         options.focus = lead;
-        let opened =
+        let mut opened =
             open_workspace_window(options, WorkspaceWindowStart::Restore { slot, lead }, cx);
+        for wait in FIRST_WINDOW_RETRIES.iter().filter(|_| lead) {
+            let Err(error) = &opened else { break };
+            eprintln!("Ghostex: the first window could not be opened, trying again: {error:#}");
+            // Nothing is on screen yet, so there is nothing this could freeze.
+            std::thread::sleep(*wait);
+            let options = workspace_window_options(window_bounds, display_id, cx);
+            opened =
+                open_workspace_window(options, WorkspaceWindowStart::Restore { slot, lead }, cx);
+        }
         #[cfg(target_os = "linux")]
         if let (Some(in_use), Ok(window)) = (in_use, &opened) {
             let _ = window.update(cx, |_, window, _| {
@@ -147,7 +191,10 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             });
         }
         if lead {
-            lead_window = Some(opened.expect("failed to open GPUI window"));
+            match opened {
+                Ok(window) => lead_window = Some(window),
+                Err(error) => no_first_window(&error),
+            }
         }
     }
     write_workspace_windows_manifest();
