@@ -240,6 +240,7 @@ pub(super) fn with_cover(html: String, cover: Cover, reader: Reader) -> String {
 {this}::before{{content:\"\";position:absolute;z-index:-1;top:0;left:0;right:0;height:var(--gx-cover-height);pointer-events:none;background:url({address}) {left}% 50%/cover no-repeat;\
 -webkit-mask-image:var(--gx-cover-fade);mask-image:var(--gx-cover-fade)}}\
 {this}[data-gx-bar=top] body>.gx-send{{background:none!important}}\
+{this}[data-gx-bar=top]:not([data-gx-scrolled]) body>.gx-send>.gx-send-count{{background:color-mix(in srgb,{colour} 78%,transparent)}}\
 {this}[data-gx-bar=top][data-gx-scrolled] body>.gx-send{{background:color-mix(in srgb,{colour} 62%,transparent)!important;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}}"
         ));
     }
