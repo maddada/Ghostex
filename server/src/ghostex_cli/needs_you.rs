@@ -335,7 +335,14 @@ fn print_answer(subcommand: &str, answer: &Value) {
             match text("outcome") {
                 "connected" => println!("{account} reads {repo} on GitHub already. Nothing was asked."),
                 "notNow" => println!("The user just said Not now to connecting GitHub. Go on without it, and say in your answer what is missing."),
-                _ => println!("{tag} asks the user to connect GitHub. {account} can't read {repo} yet. Ghostex checks by itself: \"{tag}: Done\" arrives here when it works, \"{tag}: Not now\" when they don't want it. Don't ask again. Go on with what doesn't need it, or end your turn."),
+                _ => {
+                    let why = if answer["checked"] == false {
+                        format!("Ghostex couldn't check whether it can read {repo}.")
+                    } else {
+                        format!("{account} can't read {repo} yet.")
+                    };
+                    println!("{tag} asks the user to connect GitHub. {why} Ghostex keeps looking: \"{tag}: Done\" arrives here when it works, \"{tag}: Not now\" when they don't want it. Don't ask again. Go on with what doesn't need it, or end your turn.");
+                }
             }
         }
         "add" if answer["coordinator"] == true => {

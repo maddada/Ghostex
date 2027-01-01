@@ -18,9 +18,6 @@ use crate::storage::open_gxserver_database;
 /// Sessions whose cloud start is running, so a second start of the same draft waits its turn.
 static STARTING: Mutex<Option<HashSet<(String, String)>>> = Mutex::new(None);
 
-/// The record's mark of a refused start the user has a card for (github_access.rs).
-pub(super) const ASKED_TO_CONNECT: &str = "askedToConnect";
-
 /// Whether this gxserver is starting that session right now.
 pub(super) fn is_starting(project_id: &str, session_id: &str) -> bool {
     STARTING
@@ -219,7 +216,7 @@ fn start_inner(
     let runner = runner_for(state, &db, &record)?;
     record.state = CloudState::Starting;
     record.error = None;
-    record.raw.remove(ASKED_TO_CONNECT);
+    record.raw.remove(super::github_access::ASKED_TO_CONNECT);
     record.raw.insert("task".to_string(), json!(task));
     record.raw.insert(
         "startRequestedAt".to_string(),
@@ -274,15 +271,12 @@ fn start_inner(
                         state,
                         &db,
                         &repository,
-                        &record,
+                        &mut record,
                         project_id,
                         session_id,
                     )
                 })
                 .flatten();
-            if asked.is_some() {
-                record.raw.insert(ASKED_TO_CONNECT.to_string(), json!(true));
-            }
             record.state = CloudState::Failed;
             record.error = Some(asked.unwrap_or(error));
         }

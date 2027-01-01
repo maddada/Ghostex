@@ -327,11 +327,8 @@ fn turn_news(record: &CloudRecord, reference: &str, words: &str) -> String {
 }
 
 fn failed_start_news(record: &CloudRecord) -> String {
-    if record.raw.get(super::start::ASKED_TO_CONNECT) == Some(&json!(true)) {
-        return format!(
-            "Your Claude cloud subworker could not start.\n\n{}",
-            record.error.as_deref().unwrap_or_default()
-        );
+    if let Some(news) = super::github_access::refused_news(record) {
+        return news;
     }
     format!(
         "Your Claude cloud subworker could not start.\n\n{}\n\nAsk the user with `ghostex needs-you add`, answers \"Try again\" and \"Run it here\". Don't take the part over before they answer.",

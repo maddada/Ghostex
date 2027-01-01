@@ -217,6 +217,7 @@ pub(super) fn handle(
     };
     let connection = GithubToClaude::new(&account, &repo)
         .ok_or_else(|| DomainStateError::bad_request("Write the repository as owner/name."))?;
+    let access = repository_access(&state.paths.home_dir, db, &account, &repo);
     let answer = |outcome: &str, tag: &str| {
         json!({
             "outcome": outcome,
@@ -224,9 +225,10 @@ pub(super) fn handle(
             "title": GithubToClaude::TITLE,
             "account": account_label(db, &account),
             "repo": repo,
+            "checked": access != RepoAccess::Unknown,
         })
     };
-    if repository_access(&state.paths.home_dir, db, &account, &repo) == RepoAccess::Readable {
+    if access == RepoAccess::Readable {
         return Ok(answer("connected", ""));
     }
     Ok(
