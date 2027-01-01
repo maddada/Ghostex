@@ -151,20 +151,16 @@ fn is_open(window: isize) -> bool {
 }
 
 /// The window of Windows 11's Notepad whose title names the file now. The title is the open tab's,
-/// with a star in front while it holds unsaved text, and can leave the file's ending out where
-/// Explorer hides those. The older Notepad asks before it closes.
+/// with a star in front while it holds unsaved text (it names the file's ending even where Explorer
+/// hides those). The older Notepad asks before it closes.
 fn look(name: &str) -> Option<Seen> {
     notepad_windows().into_iter().find_map(|(window, title)| {
         let unsaved = title.starts_with('*');
-        let without_ending = Path::new(name).file_stem().and_then(|stem| stem.to_str());
-        let names_file = [Some(name), without_ending]
-            .into_iter()
-            .flatten()
-            .filter_map(|name| title.trim_start_matches('*').strip_prefix(name))
-            .any(|rest| {
-                rest.strip_prefix(' ')
-                    .is_some_and(|rest| rest.starts_with(['-', '–', '—']))
-            });
+        let names_file = !name.is_empty()
+            && title
+                .trim_start_matches('*')
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
         (names_file && is_windows_11_notepad(window)).then(|| Seen {
             window,
             unsaved,
