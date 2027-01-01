@@ -53,6 +53,7 @@ fn page(id: &str, seconds: i64, asks: bool) -> PublishedPageMark {
         waits: false,
         thread_title: "Free computers for agents (build)".into(),
         thread_ref: "P1:G1".into(),
+        thread_agent: String::new(),
         at_ms: T0 + seconds * 1_000,
     }
 }
