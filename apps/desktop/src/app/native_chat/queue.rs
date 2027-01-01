@@ -629,6 +629,7 @@ impl NativeChatView {
                 let key = format!("next:{}", text(prompt, "key"));
                 let busy = prompt["busy"] == true || prompt["arriving"] == true;
                 let reason = prompt["waitReason"].as_str().unwrap_or("").trim();
+                let status = text(prompt, "nextStatus");
                 line.when(Self::queue_row_opens(prompt), |line| {
                     let id = text(prompt, "id");
                     line.chat_cursor_pointer()
@@ -649,10 +650,10 @@ impl NativeChatView {
                 ))
                 .child(queued_text(&key, prompt, true, within, p))
                 .children(picture_mark(&key, prompt, p))
-                .when(!reason.is_empty(), |line| {
+                .when(!status.is_empty(), |line| {
                     line.child(wait_mark(
                         &key,
-                        ghostex_i18n::tr_sent(&text(prompt, "waitLabel")),
+                        ghostex_i18n::tr_sent(&status),
                         ghostex_i18n::tr_sent(reason),
                         "titlebar/info-circle.svg",
                         within,

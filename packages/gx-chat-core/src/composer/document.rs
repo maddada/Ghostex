@@ -15,7 +15,7 @@ use crate::composer::policy::{
     STOP_BUTTON_COOLDOWN_MS, TOUCH_COMPOSER_PLACEHOLDER,
 };
 use crate::composer::queue::{
-    is_queue_row_busy, next_in_queue, queue_capabilities, queue_row_detail,
+    is_queue_row_busy, next_in_queue, next_status, queue_capabilities, queue_row_detail,
     queue_row_detail_markdown, queue_row_more, queue_row_pictures, queue_row_pictures_not_in_text,
     queue_row_preview, QUEUE_LONG_PRESS_MS,
 };
@@ -306,6 +306,7 @@ pub fn queue(state: &ChatState) -> Queue {
     prompts.sort_by_key(|row| row.paused == Tri::Value(true));
     if let Some(next) = next_in_queue(&prompts) {
         prompts[next].next = true;
+        prompts[next].next_status = next_status(&prompts[next]);
     }
     Queue {
         capabilities,

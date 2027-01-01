@@ -136,6 +136,10 @@ pub struct QueuedPrompt {
     /// chat box (`composer::queue::next_in_queue`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub next: bool,
+    /// Why that message waits, for its line (`composer::queue::next_status`); empty while it only
+    /// waits for the turn to end, and on every other row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next_status: String,
     /// What an entry of queued suggestions holds, one `{id, title, suggestionType: {id, word,
     /// icon}, takeBack: {label, command}}` each (`extras::suggestion_queue`); empty for a message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
