@@ -160,6 +160,7 @@ const commands: Record<string, (args: any) => unknown> = {
     const rowsOfChat = (chat: Chat) => app.readPaintedChat(machine.id, app.rustChatKey({ machine, ...chat }));
     const before = new Set(chats.filter((chat) => rowsOfChat(chat) !== null));
     const whole = new Set<Chat>();
+    if (app.chatHosts.runningRustChatHost === undefined) say('ahead.never');
     bun.setInterval(() => {
       for (const chat of chats) {
         if (open?.chat.sessionId === chat.sessionId) continue;

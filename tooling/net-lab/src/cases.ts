@@ -472,7 +472,7 @@ const tapWhileAhead = (
   behind: 'asks' | 'whole' | 'loads' | 'nothing',
   orMs: number,
   slow: (lab: Lab) => void,
-  { threeTabs = false, writes = false } = {}
+  { threeTabs = false, writes = false, waits = 0 } = {}
 ): Case => ({
   title,
   route: 'tailscale',
@@ -488,7 +488,9 @@ const tapWhileAhead = (
     const listSaved = await after(phone, 'list.painted', from);
     const listFresh = await after(phone, 'list.fresh', from);
     if (listFresh === null) return { listSaved, listFresh };
-    const until = from + listFresh + orMs;
+    // An app that never reads ahead is tapped at `orMs`, when the others usually begin; those have until `waits` for it.
+    const never = (await phone.maybe('ahead.never', 0, from)) !== null;
+    const until = from + listFresh + (never ? orMs : Math.max(orMs, waits));
     const began = await phone.maybe(`ahead.${behind}`, Math.max(0, until - Date.now()) / 1000, from);
     await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
     phone.tell('open', { chat: other, marker: answer });
@@ -1153,32 +1155,41 @@ const cases: Record<string, Case> = {
   '1b': tapWhileAhead(
     '30 ms and no limit on the speed: a chat tapped while a whole chat is read ahead',
     'whole',
-    7500,
-    () => undefined
+    2800,
+    () => undefined,
+    { waits: 7500 }
   ),
   '3a': tapWhileAhead('3 Mbit/s and 100 ms: a chat tapped while rows are read ahead', 'asks', 3100, fairWay),
   '3b': tapWhileAhead('3 Mbit/s and 100 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, fairWay),
-  '3c': tapWhileAhead('3 Mbit/s and 100 ms: a chat opened between two other tabs', 'whole', 7500, fairWay, {
+  '3c': tapWhileAhead('3 Mbit/s and 100 ms: a chat opened between two other tabs', 'nothing', 7500, fairWay, {
     threeTabs: true,
   }),
   '9f': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped 1.7 s after the list', 'nothing', 1700, slowWay),
-  '9e': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while the line is tried', 'asks', 1200, slowWay),
-  '9d': tapWhileAhead('400 kbit/s and 300 ms: three tabs and somebody who keeps writing', 'whole', 7500, slowWay, {
+  '9e': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while the line is tried', 'asks', 2500, slowWay, {
+    waits: 5000,
+  }),
+  '9d': tapWhileAhead('400 kbit/s and 300 ms: three tabs and somebody who keeps writing', 'nothing', 7500, slowWay, {
     threeTabs: true,
     writes: true,
   }),
-  '8m': tapWhileAhead('1.2 Mbit/s and 100 ms: a chat tapped while another is loaded ahead', 'loads', 1600, middlingWay),
-  '8n': tapWhileAhead('1.2 Mbit/s and 100 ms: a chat opened between two other tabs', 'whole', 7500, middlingWay, {
+  '8m': tapWhileAhead(
+    '1.2 Mbit/s and 100 ms: a chat tapped while another is loaded ahead',
+    'loads',
+    2900,
+    middlingWay,
+    { waits: 7500 }
+  ),
+  '8n': tapWhileAhead('1.2 Mbit/s and 100 ms: a chat opened between two other tabs', 'nothing', 7500, middlingWay, {
     threeTabs: true,
   }),
   '1c': tapWhileAhead(
     '30 ms and no limit on the speed: a chat opened between two other tabs',
-    'whole',
+    'nothing',
     7500,
     () => undefined,
     { threeTabs: true }
   ),
-  '9c': tapWhileAhead('400 kbit/s and 300 ms: a chat opened between two other tabs', 'whole', 7500, slowWay, {
+  '9c': tapWhileAhead('400 kbit/s and 300 ms: a chat opened between two other tabs', 'nothing', 7500, slowWay, {
     threeTabs: true,
   }),
   '9b': tapWhileAhead('400 kbit/s and 300 ms: a chat tapped while a whole chat is read ahead', 'whole', 7500, slowWay),
