@@ -13,7 +13,19 @@ use crate::util::{self, home_dir, root, sleep_ms, Res, Summary};
 
 impl Start {
     pub fn install_and_launch(&self) -> Res {
+        self.replace_and_launch()?;
+        if self.isolated.is_none() {
+            crate::up::installed();
+        }
+        Ok(())
+    }
+
+    fn replace_and_launch(&self) -> Res {
         let installed = self.installed_app_path.clone();
+        if self.is_darwin {
+            self.ensure_installed_macos_app_is_writable()
+                .inspect_err(|why| crate::up::refused(&why.to_string()))?;
+        }
         crate::up::before_install(&installed)?;
         if self.is_windows && windows::runs_in_services_session()? {
             return self.hand_off_install_to_desktop();
@@ -39,7 +51,6 @@ impl Start {
             return self.launch_windows_app();
         }
         if self.is_darwin {
-            self.ensure_installed_macos_app_is_writable()?;
             self.remove_stale_macos_app_copies();
             self.close_running_bundle(
                 &installed,

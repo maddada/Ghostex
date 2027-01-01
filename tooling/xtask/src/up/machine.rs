@@ -84,10 +84,16 @@ pub fn in_turn(program: &Path, args: &[&str]) -> Command {
     }
     let tooling = root().join("tooling");
     let mut command = crate::util::command("bash");
+    // The wait can be long and memory shorter after it, so the number of jobs is looked at again; one the user set stays.
+    let fewer = if std::env::var_os("CARGO_BUILD_JOBS").is_some() {
+        String::new()
+    } else {
+        format!("now=$(awk '/^MemAvailable:/ {{ jobs = int(($2 * 1024 / {GB} - {SPARE_MEMORY}) / {MEMORY_PER_JOB}); print jobs < 1 ? 1 : jobs }}' /proc/meminfo) && [ \"$now\" -lt \"${{CARGO_BUILD_JOBS:-1}}\" ] && export CARGO_BUILD_JOBS=\"$now\"; ")
+    };
     if takes_turns() {
         command
             .arg("-c")
-            .arg("limits=$(\"$0\" take build --pid $$ --first) && exec \"$1\" $limits \"${@:2}\"")
+            .arg(format!("limits=$(\"$0\" take build --pid $$ --first) || exit; {fewer}exec \"$1\" $limits \"${{@:2}}\""))
             .arg(tooling.join("test-slot"))
             .arg(tooling.join("agent-run.sh"));
     } else {
@@ -115,7 +121,7 @@ fn free_memory() -> Option<u64> {
     Some(kilobytes.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
 }
 
-/// Free memory plus what macOS gives back at once: files it only remembers.
+/// Free memory plus what macOS gives back at once: files it only remembers, which its speculative pages are among.
 #[cfg(target_os = "macos")]
 fn free_memory() -> Option<u64> {
     let text = crate::util::stdout_if_ok(&mut Command::new("/usr/bin/vm_stat"))?;
@@ -137,7 +143,6 @@ fn free_memory() -> Option<u64> {
     };
     Some(
         page * (pages("Pages free:")?
-            + pages("Pages speculative:").unwrap_or(0)
             + pages("Pages purgeable:").unwrap_or(0)
             + pages("File-backed pages:").unwrap_or(0)),
     )

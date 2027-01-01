@@ -82,6 +82,13 @@ fn is_setting(key: &str) -> bool {
 pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
     let folder = store::make_folder()?.join("run");
     fs::create_dir_all(&folder)?;
+    // Held until the new process can be seen, so of two started at once the second follows the first.
+    let starting = fs::File::create(store::folder().join("starting"))?;
+    starting.lock()?;
+    if is_running() {
+        println!("An update already runs. Showing it:");
+        return Ok(None);
+    }
     for name in [
         "pid",
         "result",
@@ -141,7 +148,9 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
                 Ok(())
             });
         }
-        Ok(Some(command.spawn()?))
+        let worker = command.spawn()?;
+        fs::write(file("pid"), worker.id().to_string())?;
+        Ok(Some(worker))
     }
     /*
     CDXC:Build 2027-01-01 WHY:

@@ -72,6 +72,9 @@ pub fn run(args: &[String]) -> Res<i32> {
         bail!("Run cargo up in PowerShell, in the Windows checkout.");
     }
     let opts = Options::parse(args)?;
+    if opts.back && opts.build_only {
+        bail!("--back installs the version before, so it can't go with --build-only.");
+    }
     if !opts.build_only && !opts.last {
         // Here and not only in the start: the process apart from the terminal no longer sees whose shell this was.
         start::refuse_test_shell()?;
@@ -169,7 +172,7 @@ fn build_and_install(opts: &Options) -> Res<i32> {
     }
     store::trim();
     let jobs = machine::check_room(store::has_build_output())?;
-    let ready = match rebuild::ready_to_start(false)? {
+    let ready = match rebuild::ready_to_start(false, !opts.build_only)? {
         Ok(ready) => ready,
         Err(why) => bail!("Not started: {why}"),
     };
@@ -216,14 +219,15 @@ fn build_and_install(opts: &Options) -> Res<i32> {
         machine::in_turn(&own, &["start", "--build-only"])
     };
     prepare(&mut build);
-    let (mut code, mut took) = run::build(&mut build)?;
+    let stopped = |_: &_| output.after(None);
+    let (mut code, mut took) = run::build(&mut build).inspect_err(stopped)?;
     if code != 0 && !run::replacing() {
         if let Some(why) = rebuild::kache_retry(&mut build, &run::build_log()) {
             run::say(&format!("Trying once more, {why}."));
-            (code, took) = run::build(&mut build)?;
+            (code, took) = run::build(&mut build).inspect_err(stopped)?;
         }
     }
-    output.after(took);
+    output.after(Some(took));
     if code != 0 {
         return Ok(failed(code));
     }
@@ -257,7 +261,7 @@ fn go_back() -> Res<i32> {
     let Some(previous) = store::previous() else {
         bail!("There is no version to go back to.");
     };
-    if let Err(why) = rebuild::ready_to_start(true)? {
+    if let Err(why) = rebuild::ready_to_start(true, true)? {
         bail!("Not started: {why}");
     }
     store::check_way_back(&previous)?;
@@ -276,6 +280,20 @@ fn go_back() -> Res<i32> {
         None => store::forget_installed(),
     }
     Ok(checked(&marks, &previous.name, false))
+}
+
+/// The start found that it may not change the installed app, before it touched anything.
+pub fn refused(why: &str) {
+    if util::env_trimmed(INSTALL_ENV).is_some() {
+        run::note_stop(why);
+    }
+}
+
+/// Any finished install, also a plain start's, repairs one that broke off.
+pub fn installed() {
+    if store::is_replacing() {
+        let _ = store::mark_replacing(false);
+    }
 }
 
 /// Called by the start right before it closes and replaces the installed app; does nothing for a plain start.

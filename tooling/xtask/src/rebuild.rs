@@ -111,7 +111,7 @@ pub fn run(args: &[String]) -> Res<i32> {
         println!("Rebuild refused: {}", stale_session_advice(&problem));
         return Ok(3);
     }
-    let Ready { desktop, identity } = match ready_to_start(kept_app.is_some())? {
+    let Ready { desktop, identity } = match ready_to_start(kept_app.is_some(), true)? {
         Ok(ready) => ready,
         Err(why) => {
             println!("Rebuild refused: {why}");
@@ -337,7 +337,7 @@ pub(crate) struct Ready {
 }
 
 /// Linux: the build tools (unless a kept app is installed), an app folder this user can write and a desktop to open it in. macOS: a certificate this shell can sign with. The error says what to do.
-pub(crate) fn ready_to_start(kept_app: bool) -> Res<Result<Ready, String>> {
+pub(crate) fn ready_to_start(kept_app: bool, installs: bool) -> Res<Result<Ready, String>> {
     let mut ready = Ready {
         desktop: None,
         identity: None,
@@ -360,6 +360,9 @@ pub(crate) fn ready_to_start(kept_app: bool) -> Res<Result<Ready, String>> {
                     .join(" ")
             )));
         }
+        if !installs {
+            return Ok(Ok(ready));
+        }
         let installed = crate::start::linux_installed_app_path();
         if !user_can_write(&installed) {
             return Ok(Err(format!(
@@ -373,7 +376,8 @@ pub(crate) fn ready_to_start(kept_app: bool) -> Res<Result<Ready, String>> {
             Err(why) => return Ok(Err(format!("{why}."))),
         }
     }
-    if cfg!(target_os = "macos") {
+    // A kept app has its signature.
+    if cfg!(target_os = "macos") && !kept_app {
         ready.identity = env_trimmed("GHOSTEX_GPUI_SIGN_IDENTITY").or_else(codesign::remembered);
         if let Some(identity) = ready.identity.as_deref().filter(|name| *name != "-") {
             if let Some(failure) = codesign::signing_failure(identity) {

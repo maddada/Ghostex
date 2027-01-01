@@ -16,8 +16,11 @@ use crate::{bail, gxserver, rebuild};
 /// Copies of the database kept: the one before the last install and the one before that.
 const DATABASES: usize = 2;
 /// Folders with one download per version, and how its versions are named: the browser engine, and on Windows the parts for WSL.
-const DOWNLOADS: [(&str, &str); 2] = [
+const DOWNLOADS: [(&str, &str); 5] = [
     ("apps/desktop/build/cef-cache", ""),
+    ("apps/desktop/build/cef-cache/codecs", ""),
+    ("build/runtime-artifacts/x64", "code-server-"),
+    ("build/runtime-artifacts/arm64", "code-server-"),
     ("build/runtime-artifacts", "ghostex-"),
 ];
 /// Versions of its own kept in each: other worktrees link to the first and may still build with the one before.
@@ -383,8 +386,9 @@ fn downloads() -> Vec<String> {
                 .flatten()
                 .filter_map(|entry| entry.file_name().into_string().ok())
                 .filter(move |name| {
-                    name.strip_prefix(prefix)
-                        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+                    name.strip_prefix(prefix).is_some_and(|version| {
+                        !prefix.is_empty() || version.starts_with(|c: char| c.is_ascii_digit())
+                    }) && !name.ends_with(".sha256")
                 })
                 .map(move |name| format!("{folder}/{name}"))
         })
@@ -422,8 +426,8 @@ impl BuildOutput {
         }
     }
 
-    /// Marks what is new, also after a failed build. `took` is remembered for the next run's estimate.
-    pub fn after(&self, took: Duration) {
+    /// Marks what is new, also after a failed or stopped build. `took` is remembered for the next run's estimate.
+    pub fn after(&self, took: Option<Duration>) {
         for folder in output_folders() {
             if folder.exists() && !self.folders.contains(&folder) {
                 let _ = fs::write(folder.join(MADE_HERE), "");
@@ -434,7 +438,9 @@ impl BuildOutput {
             .filter(|name| !self.downloads.contains(name))
             .collect();
         let _ = write_state(|state| {
-            state["buildSeconds"] = json!(took.as_secs());
+            if let Some(took) = took {
+                state["buildSeconds"] = json!(took.as_secs());
+            }
             let mut own = own_downloads(state);
             own.retain(|path| !new.contains(path));
             own.extend(new);
@@ -478,18 +484,32 @@ fn on_disk(about: &fs::Metadata) -> u64 {
 }
 
 /// Brings what this command made back to its limits. Never fails an update.
+/// A version is a folder, or one archive with its checksum beside it.
+fn remove_download(path: &Path) -> Res {
+    if !path.is_file() {
+        return remove(path);
+    }
+    let _ = fs::remove_file(format!("{}.sha256", path.display()));
+    Ok(fs::remove_file(path)?)
+}
+
+/// Whether another build writes there right now: it holds cargo's own lock.
+fn in_use(folder: &Path) -> bool {
+    fs::File::open(folder.join(".cargo-lock")).is_ok_and(|lock| lock.try_lock().is_err())
+}
+
 pub fn trim() {
     let _ = remove(&folder().join("previous.new"));
     let mut own = own_downloads(&state());
     for (folder, _) in DOWNLOADS {
         let of_folder: Vec<String> = own
             .iter()
-            .filter(|path| path.starts_with(folder))
+            .filter(|path| Path::new(path).parent() == Some(Path::new(folder)))
             .cloned()
             .collect();
         // The oldest come first.
         for old in of_folder.iter().rev().skip(DOWNLOADS_KEPT) {
-            if remove(&root().join(old)).is_ok() {
+            if remove_download(&root().join(old)).is_ok() {
                 own.retain(|path| path != old);
             }
         }
@@ -502,7 +522,10 @@ pub fn trim() {
         .partition(|folder| folder.join(MADE_HERE).exists());
     let total: u64 = mine.iter().map(|folder| size(folder)).sum();
     if total > OUTPUT_LIMIT {
-        let cleared = mine.iter().filter(|folder| remove(folder).is_ok()).count();
+        let cleared = mine
+            .iter()
+            .filter(|folder| !in_use(folder) && remove(folder).is_ok())
+            .count();
         if cleared > 0 {
             run::say(&format!(
                 "Cleared {} GB of old build output. The next build is a full one.",

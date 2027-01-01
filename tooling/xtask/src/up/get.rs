@@ -160,7 +160,7 @@ fn pins(commit: &str) -> Res<Vec<(String, String)>> {
         .collect())
 }
 
-/// Why a library that has to move can't, when that would lose something.
+/// Why a library can't be moved or built from: that would lose something, or put unfinished work in the app.
 fn own_work(path: &str) -> Option<String> {
     let folder = root().join(path);
     let changed = git_in(
@@ -203,9 +203,9 @@ fn own_work(path: &str) -> Option<String> {
 
 /// Stops before anything moves when a library has work of its own.
 pub fn check_libraries(news: &News) -> Res {
-    for (path, pin) in pins(&news.newest)? {
-        let at = git_in(&root().join(&path), &["rev-parse", "HEAD"]).unwrap_or_default();
-        if at == pin || path == PHONE_APP {
+    // Also one that is at the right commit: its changes would be built into the app.
+    for (path, _) in pins(&news.newest)? {
+        if path == PHONE_APP {
             continue;
         }
         if let Some(why) = own_work(&path) {
@@ -265,6 +265,28 @@ fn move_library(path: &str, pin: &str) -> Res {
     // Git skips a library that isn't registered without a word.
     git(&["submodule", "init", "--quiet", "--", path])?;
     git(&["submodule", "sync", "--quiet", "--", path])?;
+    let folder = root().join(path);
+    if git_in(&folder, &["cat-file", "-e", &format!("{pin}^{{commit}}")]).is_err() {
+        let shallow = git_in(&folder, &["rev-parse", "--is-shallow-repository"])
+            .is_ok_and(|answer| answer == "true");
+        let depth: &[&str] = if shallow { &["--depth", "1"] } else { &[] };
+        let one = [&["fetch", "--quiet"], depth, &["origin", pin]].concat();
+        // A server that doesn't hand out single commits still has it on a branch.
+        git_in(&folder, &one).or_else(|_| git_in(&folder, &["fetch", "--quiet", "origin"]))?;
+    }
+    // By hand, because `submodule update` replaces a file that is ignored here when the new version brings one of that name.
+    if let Err(why) = git_in(
+        &folder,
+        &[
+            "checkout",
+            "--quiet",
+            "--detach",
+            "--no-overwrite-ignore",
+            pin,
+        ],
+    ) {
+        bail!("{why}\nMove the files it names out of the way, then run cargo up again.");
+    }
     git(&["submodule", "update", "--quiet", "--recursive", "--", path])?;
     let at = git_in(&root().join(path), &["rev-parse", "HEAD"])?;
     if at != pin {
