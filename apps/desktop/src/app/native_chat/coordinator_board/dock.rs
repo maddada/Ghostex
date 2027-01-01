@@ -30,6 +30,7 @@ impl NativeChatView {
             self.close_board_card_menu(cx);
         }
         let fits = self.board_fits(p);
+        let way = self.glide.card_move();
         // It stays while the chat box is maximized: the box would slide sideways into its room, away
         // from the pointer that pressed Maximize (maximized.rs).
         let docked = self.board.open
@@ -45,24 +46,28 @@ impl NativeChatView {
             self.board.inbox_hold = None;
             self.list.remeasure();
             // As for Session details (`sync_session_details`): only the user's own opening and
-            // closing slides.
-            if self.board.drawn_open == Some(self.board.open) {
+            // closing slides, and one in a card that moves goes along with it.
+            if self.board.drawn_open == Some(self.board.open) && way.is_none() {
                 self.board.motion.reset();
             }
         }
         self.board.drawn_open = Some(self.board.open);
         self.note_work_button(cx);
-        if self.pane_hidden || fits != self.board.fits {
-            self.board.fits = fits;
+        let refits = std::mem::replace(&mut self.board.fits, fits) != fits;
+        if self.pane_hidden || refits && way.is_none() {
             self.board.motion.reset();
         }
-        let frame = self.board.motion.sample(
-            docked,
-            self.board_width() * p.scale,
-            0.0,
-            cx.reduce_motion(),
-            web_time::Instant::now(),
-        );
+        let width = self.board_width() * p.scale;
+        let frame = match way {
+            Some(way) => self.board.motion.carry(way.nth, way.done, docked, width),
+            None => self.board.motion.sample(
+                docked,
+                width,
+                0.0,
+                cx.reduce_motion(),
+                web_time::Instant::now(),
+            ),
+        };
         if frame.animating {
             window.request_animation_frame();
         }
@@ -96,7 +101,9 @@ impl NativeChatView {
             .child(gpui::AnyView::from(self.board_dock_host.clone()))
             .into_any_element();
         Some(if frame.animating {
-            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
+            // In a card that moves it goes with its left edge, past the card's right one.
+            let stands = self.glide.card_move().is_none();
+            crate::app::panel_motion::clip_panel_horizontally(frame, stands, column)
                 .into_any_element()
         } else {
             column

@@ -2,7 +2,7 @@
 //! it starts, sleeps or is gone. `terminals` attaches it and says what to show.
 //!
 //! CDXC:Islands 2026-12-23 WHY:
-//! A zmx session has one size, set by the terminal that said last that it is on screen, and every new size makes the agent in it draw all of its screen again. So a terminal here says so only at rest: while the strip slides or a gap is dragged it keeps the size it has, and takes the one it ended up with once. Off screen it says that it is hidden, with the messages today's window uses (terminal_sync/gpui_engine_terminal_visibility.rs), and so does today's window while this one shows Islands: the two never ask for a size at the same time.
+//! A zmx session has one size, set by the terminal that said last that it is on screen, and every new size makes the agent in it draw all of its screen again. So a terminal here says so only at rest: while the strip slides or a gap is dragged it keeps the size it has, and takes the one it ended up with once. Where its island goes to another size for good (`IslandFrame::resizes`), it takes that as the island sets off, so nothing in it shifts after the island is there. Off screen it says that it is hidden, with the messages today's window uses (terminal_sync/gpui_engine_terminal_visibility.rs), and so does today's window while this one shows Islands: the two never ask for a size at the same time.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -72,6 +72,8 @@ pub(crate) struct TerminalPane {
     on_screen: bool,
     /// The strip moves or a gap is held (`IslandsStage::busy`); never in a popup.
     busy: Rc<Cell<bool>>,
+    /// It may take its size although the strip moves (`Body::may_resize`).
+    resizes: Cell<bool>,
     /// The room the terminal has, for starting it at its size.
     room: Rc<Cell<Option<Size<Pixels>>>>,
     /// The terminal had the keyboard when it was last drawn. One that did not hears no letters.
@@ -94,6 +96,7 @@ impl TerminalPane {
             told: None,
             on_screen: false,
             busy,
+            resizes: Cell::default(),
             room: Rc::default(),
             painted_focused: Cell::default(),
             watched: Vec::new(),
@@ -103,6 +106,10 @@ impl TerminalPane {
     pub(super) fn slide_with(&mut self, busy: Rc<Cell<bool>>, cx: &mut Context<Self>) {
         self.busy = busy;
         cx.notify();
+    }
+
+    pub(super) fn may_resize(&self, may: bool) {
+        self.resizes.set(may);
     }
 
     pub(super) fn room(&self) -> Option<Size<Pixels>> {
@@ -208,7 +215,7 @@ impl TerminalPane {
 
     /// What it may do in the draw that follows: take the size of its room and say so, or neither.
     fn settle(&mut self, view: &Entity<TerminalView>, cx: &mut Context<Self>) {
-        let held = self.busy.get() || !self.on_screen;
+        let held = self.busy.get() && !self.resizes.get() || !self.on_screen;
         let tell = !held && self.claims && self.told != Some(true);
         view.update(cx, |view, _| {
             view.set_displayed(self.on_screen);

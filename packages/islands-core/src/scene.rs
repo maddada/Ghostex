@@ -32,6 +32,9 @@ use std::collections::HashMap;
 
 /// The strip never gets narrower than this.
 const VIEW_MIN: f32 = 420.0;
+/// How far ahead of a growing island its web page is laid out, in seconds: about what the page takes
+/// to draw itself, so its edge is never seen coming after the island's.
+const PAGE_AHEAD: f32 = 1.0 / 30.0;
 
 /// How islands get to their new places.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +63,10 @@ pub(crate) struct TileAnim {
     cut: Spring,
     /// The size its content is laid out at (`IslandFrame::content`).
     held: Size,
+    /// It is new and still grows out of its place, with its content at its last size.
+    new: bool,
+    /// See `IslandFrame::resizes`.
+    resizes: bool,
 }
 
 impl TileAnim {
@@ -75,6 +82,8 @@ impl TileAnim {
             above: Spring::unit(0.0, GEOM),
             cut: Spring::unit(0.0, GEOM),
             held: r.size(),
+            new: false,
+            resizes: false,
         }
     }
 
@@ -170,13 +179,36 @@ impl TileAnim {
         moving | self.opacity.step(dt) | self.focus.step(dt)
     }
 
-    /// Growing content gets its final size at once, so it is ready when the island arrives.
-    /// Shrinking content keeps its size until the island has settled, so nothing is missing at
-    /// its edge on the way. Chats are centred text and always take the final size.
-    fn hold(&mut self, kind: ContentKind) {
-        let hold = matches!(kind, ContentKind::Page | ContentKind::Terminal);
+    /// Chats are centred text and always take the final size.
+    ///
+    /// On the way to a place the island stays in (`for_good`), a terminal takes it at once as well,
+    /// and a web page has the size the island has in each frame, as while a gap is dragged.
+    /// Otherwise, while something is held and the next step may send it elsewhere, growing content
+    /// gets its final size at once and shrinking content keeps its size until the island has settled.
+    ///
+    /// CDXC:Islands 2027-01-01 WHY:
+    /// All of them used to go that second way. A terminal and a page then took their size when Fill the window was long over, and everything in them shifted once more.
+    fn hold(&mut self, kind: ContentKind, for_good: bool) {
+        let there = self.w.settled() && self.h.settled();
+        self.new &= !there;
+        self.resizes = for_good && !there && !self.new;
+        let (page, holds) = match kind {
+            ContentKind::Page => (true, true),
+            ContentKind::View => (true, false),
+            ContentKind::Terminal => (false, true),
+            ContentKind::Chat => (false, false),
+        };
+        let resizes = self.resizes;
         let one = |s: &Spring, held: f32| {
-            if !hold || s.target >= held || s.settled() {
+            if s.settled() {
+                s.target
+            } else if resizes && page {
+                let mut soon = *s;
+                if s.target > s.value {
+                    soon.step(PAGE_AHEAD);
+                }
+                soon.value.round()
+            } else if resizes || !holds || s.target >= held {
                 s.target
             } else {
                 held
@@ -436,6 +468,7 @@ impl Scene {
     fn lay_out(&mut self, how: Motion) {
         let glide = how == Motion::Glide && self.started;
         let current = self.lanes.at();
+        let for_good = self.goes_for_good();
         // While an island is picked up the others close ranks behind it, from rest: they come from
         // so far that a push would make them jump.
         let held = |d: &Drag| d.active && (d.lift.value > 0.0 || d.lifted_tile().is_none());
@@ -525,6 +558,7 @@ impl Scene {
                     );
                     let mut anim = TileAnim::at(from, 0.0);
                     anim.held = rect.size();
+                    anim.new = true;
                     anim.opacity.to(1.0);
                     anim
                 });
@@ -532,7 +566,7 @@ impl Scene {
                 if let Some(place) = layout.place(tile.id) {
                     anim.place(place, (glide && known).then_some(pace));
                 }
-                anim.hold(tile.content().kind);
+                anim.hold(tile.content().kind, for_good);
             }
             strip.layout = layout;
         }
@@ -629,10 +663,11 @@ impl Scene {
         // Fingers that stop fast ones let what is under them wake, which takes one more frame.
         moving |= self.fingers_fly();
         moving |= self.coast_arrives();
+        let for_good = self.goes_for_good();
         for tile in self.lanes.list().iter().flat_map(|l| l.tiles()) {
             if let Some(anim) = self.tiles.get_mut(&tile.id) {
                 moving |= anim.step(dt);
-                anim.hold(tile.content().kind);
+                anim.hold(tile.content().kind, for_good);
             }
         }
         self.closing.retain_mut(|c| {
@@ -665,6 +700,16 @@ impl Scene {
             || self.overview.value != 0.0
             || self.dragging()
             || self.gliding()
+    }
+
+    /// Nothing is held that could send the islands elsewhere with its next step, and they are not
+    /// small.
+    fn goes_for_good(&self) -> bool {
+        !self.swipe.on_strip()
+            && !self.swipe.on_lanes()
+            && !self.away_from_lane()
+            && self.drag.is_none()
+            && !self.resizing()
     }
 
     /// Something is held or on its way, so the lanes had better not change now. Zoomed out and at

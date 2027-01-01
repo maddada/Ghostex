@@ -352,7 +352,8 @@ impl NativeChatView {
         // the core's first document its room is kept, so the transcript arrives at its width.
         let applies = self.session_details_available() || self.awaits_first_document();
         let wanted = self.session_details.wanted && applies;
-        let pane = self.session_details.pane_bounds.get().size.width.as_f32();
+        let pane = self.whole_pane_width();
+        let way = self.glide.card_move();
         let fits = match self.session_details.air {
             Some(_) => pane >= (air::WIDTH + air::CHAT_MIN_WIDTH) * p.scale,
             None => super::coordinator_board::side_panel_fits(pane, p.scale),
@@ -367,29 +368,38 @@ impl NativeChatView {
             // The transcript re-wraps at its new width.
             self.list.remeasure();
             // It comes or goes, and not because the user opened or closed it: no slide.
-            if self.session_details.drawn_wanted == Some(self.session_details.wanted) {
+            if self.session_details.drawn_wanted == Some(self.session_details.wanted)
+                && way.is_none()
+            {
                 self.session_details.motion.reset();
             }
         }
         self.session_details.drawn_wanted = Some(self.session_details.wanted);
         // CDXC:SessionDetails 2026-10-25 DECISION:
-        // User: "please when showing the session details and hiding them let them slide in and out like we do for the sidepanel itself (this is only when the session details panel isn't floating)", and of the side panel: "doesn't resize chat until it settles". The docked column slides on the window panels' tween (panel_motion/tween.rs): its cards keep their width inside a clipping frame, fade in over the end of an opening and out over the start of a closing, and the transcript holds its text width until the slide settles (`hold_text_width_while_sliding`). A dock that comes or goes because the pane got wider or narrower, or a chat coming on screen, snaps; the floating card is unchanged.
-        if self.pane_hidden || fits != self.session_details.fits {
-            self.session_details.fits = fits;
+        // User: "please when showing the session details and hiding them let them slide in and out like we do for the sidepanel itself (this is only when the session details panel isn't floating)", and of the side panel: "doesn't resize chat until it settles". The docked column slides on the window panels' tween (panel_motion/tween.rs): its cards keep their width inside a clipping frame, fade in over the end of an opening and out over the start of a closing, and the transcript holds its text width until the slide settles (`hold_text_width_while_sliding`). A dock that comes or goes because the pane got wider or narrower, or a chat coming on screen, snaps, except in a card of Flow that moves to another width, where it goes along (`CardMove` in glide.rs, 2027-01-01); the floating card is unchanged.
+        let refits = std::mem::replace(&mut self.session_details.fits, fits) != fits;
+        if self.pane_hidden || refits && way.is_none() {
             self.session_details.motion.reset();
         }
-        let frame = self.session_details.motion.sample(
-            docked,
-            self.session_details_width() * p.scale,
-            0.0,
-            cx.reduce_motion(),
-            web_time::Instant::now(),
-        );
+        let width = self.session_details_width() * p.scale;
+        let motion = &mut self.session_details.motion;
+        let frame = match way {
+            Some(way) => motion.carry(way.nth, way.done, docked, width),
+            None => motion.sample(
+                docked,
+                width,
+                0.0,
+                cx.reduce_motion(),
+                web_time::Instant::now(),
+            ),
+        };
         if frame.animating {
             window.request_animation_frame();
         }
         let floating = wanted
             && !docked
+            // It opens once the card it hangs on is there.
+            && way.is_none()
             && pane > 0.0
             && self.session_details.served
             && self.session_details_placeable();
@@ -601,7 +611,8 @@ impl NativeChatView {
             .child(gpui::AnyView::from(self.session_details_dock_host.clone()))
             .into_any_element();
         Some(if frame.animating {
-            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
+            let stands = self.glide.card_move().is_none();
+            crate::app::panel_motion::clip_panel_horizontally(frame, stands, column)
                 .into_any_element()
         } else {
             column

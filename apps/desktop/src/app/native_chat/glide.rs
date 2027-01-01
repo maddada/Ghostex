@@ -1,4 +1,5 @@
-//! The chat's rows gliding to their new place while the sidebar opens or closes.
+//! The chat's rows gliding to their new place while the sidebar opens or closes, and in Flow while
+//! the chat's card goes to another width.
 //!
 //! The rows take their new width in the slide's first frame (`hold_text_width_while_sliding`), which
 //! moves nearly every line. Here each part of a message (a paragraph, a table, a code card) is drawn
@@ -25,6 +26,8 @@ const FADES_FROM: f32 = 0.5;
 const WAITS_FOR_WIDTH: u8 = 3;
 /// The furthest a row or part comes from, in points. What was further away starts there.
 const FURTHEST: f32 = 160.0;
+/// A card this near to the width it goes to is there.
+const AT_REST: f32 = 0.5;
 
 /// A run of a message's text, and which of its blocks.
 type Part = (u64, usize);
@@ -49,7 +52,9 @@ struct Read {
 /// CDXC:SessionChat 2026-12-28 DECISION:
 /// User: "can we please like after the sidebar settles maybe quickly animate the actual chat messages and cards inside the chat transcript basically?", and of the three ways shown as films (settling in the slide's first 160 ms, all along the slide, or once the sidebar rests) they picked all along the slide. The line about a third down the chat keeps its height, only text whose lines break anew fades in, and scrolling or typing ends it at once. With animations off or reduced there is no slide, so nothing glides.
 struct Run {
-    /// The sidebar when the run began.
+    /// Which way of the card it goes along with (`CardMove::nth`); 0 beside Classic's sidebar.
+    nth: u32,
+    /// The sidebar, or the card, when the run began.
     slide: SidebarSlide,
     /// The rows' width before, and in this frame.
     old_width: f32,
@@ -87,11 +92,25 @@ struct Run {
 
 /// The card a chat lies in in Flow.
 #[derive(Clone, Copy, PartialEq)]
-struct FlowCard {
+pub(super) struct FlowCard {
     left: f32,
-    width: f32,
+    pub(super) width: f32,
     /// What the chat is laid out for, which is the card's width at rest.
-    pane: f32,
+    pub(super) pane: f32,
+}
+
+/// The card on its way to another width.
+///
+/// CDXC:Islands 2027-01-01 WHY:
+/// User, of Fill the window and Share the window with the Work panel open beside the chat: "this needs to be better animation here for this it's just so jumpy now". The chat has its last width from the first frame, in the middle of a card that is not there yet, so the panel docked at its right edge leapt past the card's edge or into its middle, and rows that wrap anew leapt as well. Now the panel stands at the card's own edge all the way, with its width, the chat's middle and the rows going along with the card, both ways. A panel that the new width has no room for, or has room for again, slides with the card instead of popping.
+#[derive(Clone, Copy)]
+pub(super) struct CardMove {
+    /// Each new way has its own number, from 1.
+    pub(super) nth: u32,
+    /// How much of it is done, 0 to 1.
+    pub(super) done: f32,
+    wider: bool,
+    pub(super) card: FlowCard,
 }
 
 #[derive(Clone, Default)]
@@ -107,10 +126,18 @@ pub(crate) struct Glide {
     /// The edge the last glide kept in its place.
     kept: Rc<Cell<Option<Read>>>,
     /// The card in this frame, and in the last one the chat was drawn in.
+    whole: Rc<Cell<Option<FlowCard>>>,
+    whole_before: Rc<Cell<Option<FlowCard>>>,
+    /// The number of the way the card is on, and its width when that began.
+    way: Rc<Cell<Option<(u32, f32)>>>,
+    ways: Rc<Cell<u32>>,
+    /// The same card less what is docked beside the chat in it: what the rows and the chat box have.
     card: Rc<Cell<Option<FlowCard>>>,
     card_before: Rc<Cell<Option<FlowCard>>>,
-    /// The pane as last laid out, and how much wider it is in this frame.
+    /// The chat's column and the whole pane as last laid out, and how much wider each is in this
+    /// frame.
     grown: Rc<Cell<(Bounds<Pixels>, f32)>>,
+    whole_grown: Rc<Cell<(Bounds<Pixels>, f32)>>,
     /// The row being made stands at the column's right edge, as the reader's own messages do.
     at_right: Rc<Cell<bool>>,
 }
@@ -225,15 +252,63 @@ impl Glide {
     /// Flow says where the card is that this frame draws the chat in, and for which width.
     #[cfg(not(ghostex_web))]
     pub(crate) fn lies_in(&self, left: f32, width: f32, pane: f32) {
-        self.card.set(Some(FlowCard { left, width, pane }));
+        let last = self.whole.replace(Some(FlowCard { left, width, pane }));
+        let way = last
+            .filter(|_| (width - pane).abs() > AT_REST)
+            .and_then(|last| {
+                if (last.pane - pane).abs() <= AT_REST {
+                    // A new card grows out of its place, which is no way to another width.
+                    return self.way.get();
+                }
+                self.ways.set(self.ways.get() + 1);
+                Some((self.ways.get(), last.width))
+            });
+        self.way.set(way);
     }
 
-    /// The chat is about to be drawn, with the pane it had last.
-    fn enter_frame(&self, pane: Bounds<Pixels>) {
-        let grown = match (self.card.get(), self.card_before.get()) {
-            (Some(card), Some(before)) if pane.size.width > px(0.0) => card.pane - before.pane,
-            _ => 0.0,
+    /// It lies in no card of Flow any more.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn leaves_its_card(&self) {
+        self.whole.set(None);
+        self.way.set(None);
+    }
+
+    /// The card's way to another width, while it is on one.
+    pub(super) fn card_move(&self) -> Option<CardMove> {
+        let (card, (nth, from)) = (self.whole.get()?, self.way.get()?);
+        let way = card.pane - from;
+        let done = match way.abs() > AT_REST {
+            true => ((card.width - from) / way).clamp(0.0, 1.0),
+            false => 1.0,
         };
+        Some(CardMove {
+            nth,
+            done,
+            wider: way > 0.0,
+            card,
+        })
+    }
+
+    /// What of the card is the chat's own.
+    pub(super) fn chat_card(&self) -> Option<FlowCard> {
+        self.card.get()
+    }
+
+    /// The chat is about to be drawn, with the whole pane it had last.
+    fn enter_whole(&self, pane: Bounds<Pixels>) {
+        let grown = grown_by(self.whole_before.get(), self.whole.get(), pane);
+        self.whole_grown.set((pane, grown));
+    }
+
+    /// The same for its own column, with `docked` of the card beside it in this frame and `rest` once
+    /// the card is there.
+    fn enter_frame(&self, pane: Bounds<Pixels>, docked: f32, rest: f32) {
+        self.card.set(self.whole.get().map(|card| FlowCard {
+            left: card.left,
+            width: (card.width - docked).max(0.0),
+            pane: (card.pane - rest).max(0.0),
+        }));
+        let grown = grown_by(self.card_before.get(), self.card.get(), pane);
         self.grown.set((pane, grown));
     }
 
@@ -253,6 +328,14 @@ impl Glide {
     /// A chat box as wide as the transcript glides with the rows, as far as it has room beside it.
     pub(super) fn chat_box(&self, child: AnyElement) -> AnyElement {
         moved(What::ChatBox(self.clone()), child)
+    }
+}
+
+/// How much wider the pane of a card is than it was when it was laid out as `pane`.
+fn grown_by(before: Option<FlowCard>, now: Option<FlowCard>, pane: Bounds<Pixels>) -> f32 {
+    match (now, before) {
+        (Some(now), Some(before)) if pane.size.width > px(0.0) => now.pane - before.pane,
+        _ => 0.0,
     }
 }
 
@@ -408,19 +491,61 @@ impl NativeChatView {
         pane.size.width.as_f32() + grown
     }
 
-    /// Before anything asks for the width in this frame.
-    pub(super) fn note_pane_width(&self) {
+    /// The same with what is docked beside the chat in it.
+    pub(super) fn whole_pane_width(&self) -> f32 {
+        let pane = self.session_details_pane_bounds().get();
+        let (measured, grown) = self.glide.whole_grown.get();
+        let grown = if measured == pane { grown } else { 0.0 };
+        pane.size.width.as_f32() + grown
+    }
+
+    /// Before anything asks for the whole pane's width in this frame.
+    pub(super) fn note_whole_pane_width(&self) {
         if !self.config.in_flow {
-            self.glide.card.set(None);
+            self.glide.whole.set(None);
+            self.glide.way.set(None);
         }
-        self.glide.enter_frame(self.bounds.get());
+        self.glide
+            .enter_whole(self.session_details_pane_bounds().get());
+    }
+
+    /// The same for the chat's own column, once it is known what is docked beside it.
+    pub(super) fn note_pane_width(&self) {
+        let moves = self.glide.card_move().is_some();
+        let docks = [
+            self.board.motion.frame(),
+            self.session_details.motion.frame(),
+        ];
+        let docked = docks.iter().map(|dock| dock.extent).sum::<f32>();
+        let to_come = docks.iter().map(|dock| dock.remaining).sum::<f32>();
+        let rest = if moves { docked + to_come } else { docked };
+        self.glide.enter_frame(self.bounds.get(), docked, rest);
+    }
+
+    /// Parts of it go their own ways while its card moves, which a picture of it would not show.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn moves_in_parts(&self) -> bool {
+        let docks = self.docked_columns_width() > 0.0
+            || self.work_panel_open()
+            || self.session_details_wanted();
+        self.glide.running() || docks && self.glide.card_move().is_some()
     }
 
     /// Takes the glide on to this frame, after `hold_text_width_while_sliding` has said which width
     /// the rows have in it. `before` is the width they had in the last one.
     pub(super) fn sync_glide(&mut self, before: Option<f32>, window: &mut Window) {
         let glide = self.glide.clone();
-        let slide = sidebar_slide(window);
+        // Flow's cards say themselves how far along they are, also beside the sidebar.
+        let slide = match self.config.in_flow {
+            true => glide.card_move().map(|way| {
+                let slide = SidebarSlide {
+                    opening: way.wider,
+                    done: way.done,
+                };
+                (way.nth, slide)
+            }),
+            false => sidebar_slide(window).map(|slide| (0, slide)),
+        };
         if slide.is_none() {
             glide.stopped.set(false);
         }
@@ -430,13 +555,19 @@ impl NativeChatView {
         let ends = was_running && run.is_none();
         glide.ended.set(ends || glide.stop_seen.take());
         glide.card_before.set(glide.card.get());
+        glide.whole_before.set(glide.whole.get());
         if run.is_some() {
             window.request_animation_frame();
         }
     }
 
-    /// The run for this frame, while the sidebar slides.
-    fn glide_on(&self, slide: SidebarSlide, last: Option<Run>, before: Option<f32>) -> Option<Run> {
+    /// The run for this frame, while the sidebar slides or the card moves.
+    fn glide_on(
+        &self,
+        (nth, slide): (u32, SidebarSlide),
+        last: Option<Run>,
+        before: Option<f32>,
+    ) -> Option<Run> {
         let width = self.held_text_width.unwrap_or(self.frame_text_width);
         let count = self.list.item_count();
         let first_row = || {
@@ -450,7 +581,7 @@ impl NativeChatView {
         let last = last.filter(|last| count >= last.count && first_row() == last.first_row);
         let turned = last
             .as_ref()
-            .is_some_and(|last| last.slide.opening != slide.opening);
+            .is_some_and(|last| last.slide.opening != slide.opening || last.nth != nth);
         // In Flow a chat can get its new width later than the others, so each starts with its own.
         let changed = before.filter(|before| (before - width).abs() > 0.5);
         let mut run = match (last, changed) {
@@ -460,7 +591,7 @@ impl NativeChatView {
             },
             // The chat can get its new width a frame or two after the sidebar turned. Until then the
             // rows stay on their old way, as far along it as the sidebar is.
-            (Some(last), None) if last.waited < WAITS_FOR_WIDTH => {
+            (Some(last), None) if nth == 0 && last.waited < WAITS_FOR_WIDTH => {
                 return Some(Run {
                     fresh: false,
                     waited: last.waited + 1,
@@ -470,9 +601,11 @@ impl NativeChatView {
             }
             (Some(last), _) => {
                 let shown_width = last.width + (last.old_width - last.width) * (1.0 - last.done);
-                self.start_glide(slide, shown_width, width, first_row(), Some(&last))?
+                self.start_glide((nth, slide), shown_width, width, first_row(), Some(&last))?
             }
-            (None, Some(before)) => self.start_glide(slide, before, width, first_row(), None)?,
+            (None, Some(before)) => {
+                self.start_glide((nth, slide), before, width, first_row(), None)?
+            }
             (None, None) => return None,
         };
         run.count = count;
@@ -496,7 +629,7 @@ impl NativeChatView {
     /// The sidebar just started, or turned round on its way.
     fn start_glide(
         &self,
-        slide: SidebarSlide,
+        (nth, slide): (u32, SidebarSlide),
         old_width: f32,
         width: f32,
         first_row: Option<String>,
@@ -517,6 +650,7 @@ impl NativeChatView {
         let old_left = last.map_or(natural, |last| last.shown_left);
         let before = self.before_glide(last);
         Some(Run {
+            nth,
             slide,
             old_width,
             width,

@@ -173,6 +173,7 @@ impl GhostexGpuiApp {
         let id = content_id(shell)?;
         if self.island_shows_chat(shell, cx) {
             let chat = self.island_chat_view_for_shell_session(shell)?;
+            chat.read(cx).glide.leaves_its_card();
             let chat = Self::cached_native_chat(chat).into_any_element();
             return Some((div().size_full().child(chat).into_any_element(), true));
         }

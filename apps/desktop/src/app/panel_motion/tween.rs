@@ -193,7 +193,19 @@ pub(crate) struct PanelMotion {
     spring: Option<Spring>,
     /// When the spring was last stepped; nothing on the frame it was sent on its way from rest.
     sampled: Option<web_time::Instant>,
+    /// The way it was last carried along (`carry`).
+    carried: Option<Carried>,
     frame: PanelFrame,
+}
+
+/// A panel going along with what it is docked in.
+#[derive(Clone, Copy, Debug)]
+struct Carried {
+    nth: u32,
+    from: f32,
+    target: f32,
+    /// How far along the way was when the panel joined it.
+    since: f32,
 }
 
 /// The first step is a frame long however long that frame took: laying the content out for its new
@@ -227,6 +239,7 @@ impl PanelMotion {
         self.spring = None;
         self.open = None;
         self.sampled = None;
+        self.carried = None;
         self.frame = PanelFrame::default();
     }
 
@@ -264,6 +277,56 @@ impl PanelMotion {
         }
         self.sampled = (!turned || moved).then_some(now);
         self.finish(open, spring)
+    }
+
+    /// Its frame while the pane it is docked in goes to another width, `done` of the way (0 to 1): it
+    /// goes along from the width it has on screen to the one it has there, and comes or goes where
+    /// the pane gets or loses the room for it. `nth` tells one way of the pane from the next.
+    pub(crate) fn carry(
+        &mut self,
+        nth: u32,
+        done: f32,
+        open: bool,
+        open_extent: f32,
+    ) -> PanelFrame {
+        let target = if open { open_extent } else { 0.0 };
+        let drawn = self.open.is_some();
+        let same = |way: &Carried| way.nth == nth && (way.target - target).abs() < 0.5;
+        let way = self
+            .carried
+            .filter(|way| drawn && same(way))
+            .unwrap_or(Carried {
+                nth,
+                from: if drawn { self.frame.extent } else { target },
+                target,
+                since: done,
+            });
+        self.aim(open, open_extent, 0.0);
+        self.carried = Some(way);
+        self.open = Some(open);
+        self.spring = Some(Spring::new(target, panel_spring()));
+        self.sampled = None;
+        if (way.from - target).abs() < 0.5 {
+            self.frame = PanelFrame::settled(target);
+            return self.frame;
+        }
+        let along = ((done - way.since) / (1.0 - way.since).max(0.01)).clamp(0.0, 1.0);
+        let extent = way.from + (target - way.from) * along;
+        // One that only gets wider or narrower is open all the way.
+        let comes_or_goes = way.from <= 0.0 || !open;
+        self.frame = PanelFrame {
+            extent,
+            content_extent: self.open_extent,
+            animating: true,
+            opening: open,
+            opened: if comes_or_goes {
+                (extent / self.open_extent.max(1.0)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            remaining: target - extent,
+        };
+        self.frame
     }
 
     /// Moves it on to `now` before `sample`, so a panel that turns around keeps going in that frame

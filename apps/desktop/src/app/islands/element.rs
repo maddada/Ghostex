@@ -369,10 +369,17 @@ impl IslandsStage {
         let id = tile.content().id;
         let body = self.face(id).and_then(|face| face.body.as_ref());
         let view = body.map(|body| {
-            let x = (rect.w - content.w * scale) * 0.5;
+            // Only a chat is centred. What starts at its top left corner stands at the island's.
+            let x = match scale == 1.0 && !body.stands_on_its_end() {
+                true => 0.0,
+                false => (rect.w - content.w * scale) * 0.5,
+            };
             let room = body_size(island, header);
             let (w, h) = (room.width.as_f32(), room.height.as_f32());
-            body.lies_in(self.origin.x.as_f32() + rect.x, rect.w, w, cx);
+            // Drawn small, its card is no measure of its width.
+            let wide = if scale == 1.0 { rect.w } else { w };
+            body.lies_in(self.origin.x.as_f32() + rect.x, wide, w, cx);
+            body.may_resize(island.resizes, cx);
             // The message box stays whole and at the end of the island: it is the top, under the bar,
             // that goes, in the overview, where a stack's islands get a little less than their scaled
             // height for wider gaps, and while an island grows to the height its chat already has.
@@ -400,6 +407,7 @@ impl IslandsStage {
                 ),
                 scale,
                 opacity: island.opacity,
+                resizes: island.resizes,
             };
             let view = self.pictures.borrow_mut().draw(look, window, cx);
             place.y -= bar_height;

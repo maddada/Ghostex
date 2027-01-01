@@ -58,6 +58,9 @@ pub(super) struct Look<'a> {
     pub(super) scale: f32,
     #[allow(dead_code)]
     pub(super) opacity: f32,
+    /// See `IslandFrame::resizes`.
+    #[allow(dead_code)]
+    pub(super) resizes: bool,
 }
 
 #[allow(dead_code)]

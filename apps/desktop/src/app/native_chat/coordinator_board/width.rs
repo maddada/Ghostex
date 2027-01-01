@@ -112,12 +112,15 @@ impl NativeChatView {
             }
             None => remembered().unwrap_or(BOARD_WIDTH),
         };
-        self.board.width = self.width_shown(wanted, p.scale);
+        // One that goes because its pane gets too narrow keeps its width on the way out.
+        let goes = self.glide.card_move().is_some() && !self.board_fits(p);
+        if !goes || self.board.width <= 0.0 {
+            self.board.width = self.width_shown(wanted, p.scale);
+        }
     }
 
     fn width_shown(&self, wanted: f32, scale: f32) -> f32 {
-        let pane = self.session_details_pane_bounds().get().size.width.as_f32();
-        shown(wanted, pane / scale)
+        shown(wanted, self.whole_pane_width() / scale)
     }
 
     /// Saves where the drag got to, which no frame may have drawn yet.

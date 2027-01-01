@@ -232,8 +232,7 @@ impl NativeChatView {
     /// The pane has room for the docked board beside the chat. A docked Session details doesn't
     /// count: the board takes its spot (`work_panel_takes_the_spot`).
     pub(in crate::app::native_chat) fn board_fits(&self, p: &ChatAppearance) -> bool {
-        let pane = self.session_details_pane_bounds().get().size.width.as_f32();
-        side_panel_fits(pane, p.scale)
+        side_panel_fits(self.whole_pane_width(), p.scale)
     }
 
     /// The dock header's work items button (work_cards/) was clicked: the docked column comes

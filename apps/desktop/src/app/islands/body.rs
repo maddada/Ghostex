@@ -128,7 +128,7 @@ impl Body {
 
     /// Its rows are on their way to a new place, which a picture would not show.
     pub(super) fn glides(&self, cx: &App) -> bool {
-        matches!(self, Self::Chat(chat) if chat.read(cx).glide.running())
+        matches!(self, Self::Chat(chat) if chat.read(cx).moves_in_parts())
     }
 
     /// The card this frame draws it in: its left edge in the window, its width, and the width it is
@@ -136,6 +136,13 @@ impl Body {
     pub(super) fn lies_in(&self, left: f32, width: f32, laid_out: f32, cx: &App) {
         if let Self::Chat(chat) = self {
             chat.read(cx).glide.lies_in(left, width, laid_out);
+        }
+    }
+
+    /// A terminal need not wait for the islands to rest with the size it has in this frame.
+    pub(super) fn may_resize(&self, may: bool, cx: &App) {
+        if let Self::Terminal(pane) = self {
+            pane.read(cx).may_resize(may);
         }
     }
 

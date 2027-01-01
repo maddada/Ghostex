@@ -1,4 +1,5 @@
 use super::edit_shortcuts::ChatEditMenuActions as _;
+use super::glide::FlowCard;
 use super::keyboard::ComposerInputActions as _;
 use super::transcript_stage::{StagePart, TranscriptStage};
 use super::{appearance::ChatAppearance, indicator_overlay, state::NativeChatView};
@@ -128,8 +129,10 @@ impl NativeChatView {
         let pane = self.pane_width();
         let natural = self.transcript_text_width(pane, p);
         self.frame_text_width = natural;
-        let inside =
-            self.session_details.motion.frame().animating || self.board.motion.frame().animating;
+        // In a card that moves, the chat has the width it comes to rest at, whatever is docked.
+        let inside = (self.session_details.motion.frame().animating
+            || self.board.motion.frame().animating)
+            && self.glide.card_move().is_none();
         let beside = crate::terminal_element::grid_resize_held();
         if let Some(to_come) = self.width_to_come.filter(|_| beside && !inside) {
             let rest = self.transcript_text_width((pane + to_come).max(0.0), p);
@@ -264,6 +267,18 @@ impl NativeChatView {
     pub(crate) fn docked_columns_width(&self) -> f32 {
         self.board.dock_drawn_width + self.session_details.dock_width
     }
+
+    /// While the chat's card goes to another width with something docked beside the chat: the card,
+    /// and what of it is the chat's. Without a dock the chat in the middle of the card is all there is.
+    fn card_on_its_way(&self) -> Option<(FlowCard, FlowCard)> {
+        let way = self.glide.card_move()?;
+        let docks = [&self.board.motion, &self.session_details.motion];
+        let docked = docks.iter().any(|dock| {
+            let frame = dock.frame();
+            frame.extent > 0.0 || frame.remaining > 0.0
+        });
+        Some((way.card, self.glide.chat_card()?)).filter(|_| docked)
+    }
 }
 
 impl Render for NativeChatView {
@@ -301,6 +316,7 @@ impl Render for NativeChatView {
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let s = p.scale;
+        self.note_whole_pane_width();
         // Docked, floating or none: decided before anything measures the transcript's width, and
         // before the hold below reads whether the docked column is sliding.
         self.sync_board_width(&p);
@@ -692,9 +708,41 @@ impl Render for NativeChatView {
                 pane.pr(px(rail_reach))
                     .when(!glass, |pane| pane.bg(p.background))
             })
-            .child(chat)
-            .children(board_dock)
-            .children(session_details_dock)
+            .map(|pane| match self.card_on_its_way() {
+                Some((card, own)) => pane.child(
+                    // The card as it is in this frame: the pane lies in its middle (islands/element.rs).
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px((card.pane - card.width) * 0.5))
+                        .w(px(card.width))
+                        .h_full()
+                        .flex()
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .w(px(own.width))
+                                .h_full()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left(px((own.width - own.pane) * 0.5))
+                                        .w(px(own.pane))
+                                        .h_full()
+                                        .child(chat),
+                                ),
+                        )
+                        .children(board_dock)
+                        .children(session_details_dock),
+                ),
+                None => pane
+                    .child(chat)
+                    .children(board_dock)
+                    .children(session_details_dock),
+            })
             .child(
                 gpui::canvas(move |rect, _, _| pane_bounds.set(rect), |_, _, _, _| {})
                     .absolute()

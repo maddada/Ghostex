@@ -71,6 +71,8 @@ pub(super) struct Look<'a> {
     /// How much of that size it is drawn at, from its top left corner; 1 but for the overview.
     pub(super) scale: f32,
     pub(super) opacity: f32,
+    /// See `IslandFrame::resizes`.
+    pub(super) resizes: bool,
 }
 
 /// A chat the frame shows, before anything of it is drawn.
@@ -287,7 +289,9 @@ impl Pictures {
             picture.stale = true;
         }
         let view = body.view();
-        let how = if !look.small() && look.opacity == 1.0 && body.glides(cx) {
+        // A page that goes along with its island has another size in every frame.
+        let moves = body.glides(cx) || look.resizes && body.is_page(cx);
+        let how = if !look.small() && look.opacity == 1.0 && moves {
             How::Live
         } else {
             self.how(&look, window, &view)

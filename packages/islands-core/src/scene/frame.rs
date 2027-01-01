@@ -16,6 +16,8 @@ pub struct IslandFrame {
     /// Lay the content out at this size, centred in `rect` for a chat and at its top left corner
     /// otherwise, and draw it at `scale`.
     pub content: Size,
+    /// It is on its way to another size and stays there, so its content may take that on already.
+    pub resizes: bool,
     /// 1 at rest, less when zoomed out.
     pub scale: f32,
     pub opacity: f32,
@@ -205,6 +207,7 @@ impl Scene {
             rect,
             visible: Rect::new(left, rect.y, rect.right() - left, rect.h),
             content: anim.held,
+            resizes: anim.resizes,
             scale,
             opacity: anim.opacity.value.clamp(0.0, 1.0),
             focus: anim.focus.value.clamp(0.0, 1.0),
