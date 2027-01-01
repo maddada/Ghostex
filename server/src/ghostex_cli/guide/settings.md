@@ -88,7 +88,8 @@ How to use this file:
 - **Interrupt with** `sessionChatConfirmEscapeInterrupt` (boolean, default true) [power user flag]: While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.
 - **Tab indents** `chatTabIndents` (boolean, default false) [power user flag]: Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.
 
-To leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.
+To leave the chat box with the keyboard, press Shift+Tab on a line without an indent.
+- **Tab indents by** `chatTabIndentsTwoSpaces` (boolean, default false) [power user flag]: How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.
 - **Tab to queue** `chatTabQueues` (boolean, default true) [power user flag]: Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.
 - **Auto List** `chatAutoList` (boolean, default false) [power user flag]: On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.
 - **Branch changed card** `chatBranchChangedCard` (boolean, default false) [power user flag]: When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.

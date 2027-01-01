@@ -930,7 +930,20 @@
     {
       "key": "chatTabIndents",
       "title": "Tab indents",
-      "subtitle": "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.",
+      "subtitle": "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.",
+      "tab": "chatBox",
+      "tabTitle": "Chat Box",
+      "section": "chatBox",
+      "sectionTitle": "Chat Box",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatTabIndentsTwoSpaces",
+      "title": "Tab indents by",
+      "subtitle": "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.",
       "tab": "chatBox",
       "tabTitle": "Chat Box",
       "section": "chatBox",
