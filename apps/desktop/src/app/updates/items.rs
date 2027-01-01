@@ -17,7 +17,7 @@ const APP_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
 
 /// Whether an update of the computer that sent `status` ends its terminals and agents. `platform` is its gxserver's own system: in WSL the sessions run inside Linux. A Windows computer that keeps them says so (server/src/app_update/ends_sessions.rs).
 fn update_ends_sessions(status: &Value) -> bool {
-    text(status, "platform").as_deref() == Some("windows") && status["updateKeepsSessions"] != true
+    status["platform"] == "windows" && status["updateKeepsSessions"] != true
 }
 
 /// Whether dotted release `version` is `floor` or newer (numbers compared part by part; a part
