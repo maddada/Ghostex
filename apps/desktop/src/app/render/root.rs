@@ -479,10 +479,19 @@ impl Render for GhostexGpuiApp {
                 if !this.root_letter_is_for_terminal(&terminal, window, cx) {
                     return;
                 }
-                let Some(text) = committed_terminal_text_from_key_down_event(event) else {
-                    return;
+                let text = committed_terminal_text_from_key_down_event(event)
+                    .filter(|text| !text.contains(char::is_control));
+                let sent = match text {
+                    Some(text) => this.send_text_to_focused_terminal_surface(text, cx),
+                    // Enter, the arrows, Ctrl+C.
+                    None if crate::terminal_element::may_be_typed_later(event) => {
+                        let caps_lock = window.capslock().on;
+                        terminal.update(cx, |view, cx| view.type_key(event, caps_lock, cx));
+                        true
+                    }
+                    None => false,
                 };
-                if this.send_text_to_focused_terminal_surface(text, cx) {
+                if sent {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -565,7 +574,12 @@ impl Render for GhostexGpuiApp {
                         div()
                             .absolute()
                             .size_0()
-                            .track_focus(&self.root_action_focus_handle),
+                            .track_focus(&self.root_action_focus_handle)
+                            // The keyboard waits here for a terminal that wakes up: Paste and the
+                            // rest have the keys they have in a terminal, and Ctrl+W is its own.
+                            .when(self.waking_island_terminal().is_some(), |this| {
+                                this.key_context(crate::terminal_element::TERMINAL_KEY_CONTEXT)
+                            }),
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).

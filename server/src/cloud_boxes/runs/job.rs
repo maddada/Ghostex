@@ -11,6 +11,7 @@ use ghostex_gx_cloud::agentbox;
 use ghostex_gx_cloud::run_files::holds_a_key;
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
+use super::published::GitHub;
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
 use super::store::{self, now_ms, Answer, Image, Run, RunBox, RunState};
@@ -614,8 +615,14 @@ fn fill(live: &Live) -> Answer<(RunBox, Remote)> {
     }
     let kept = kept_files(paths, &run.worktree);
     let (ready, files) = std::thread::scope(|scope| {
-        let files =
-            scope.spawn(|| source::collect(Path::new(&run.worktree), &kept, run.confirm_public));
+        let files = scope.spawn(|| {
+            source::collect(
+                Path::new(&run.worktree),
+                &kept,
+                run.confirm_public,
+                &GitHub::default(),
+            )
+        });
         let ready = boxes::ready(paths, &run, &|step| live.say(step));
         (ready, files.join())
     });
