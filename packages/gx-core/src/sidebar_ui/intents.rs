@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::sidebar_view::SectionId;
 
 /// What a press in a list of computers does to it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum MachinePick {
     Toggle(String),
     /// Shown whatever it was: the chat to open is on it.
