@@ -6,7 +6,7 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::connect::*;
-use crate::app::helpers::remote::kept_port::GpuiRemoteKeptPort;
+use crate::app::helpers::remote::kept_port::GpuiRemoteKeptPorts;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::model::runtime_state::*;
@@ -196,9 +196,19 @@ impl GhostexGpuiApp {
                         if !in_progress {
                             return false;
                         }
-                        if (silent_retry || beside.is_some())
-                            && matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting)
-                        {
+                        let connecting =
+                            matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting);
+                        if !connecting {
+                            this.gx_store
+                                .remote_reconnect
+                                .note_installing(progress_remote_machine_id.as_str());
+                        }
+                        // A computer whose own link is still there stays connected meanwhile.
+                        let has_link = beside.is_some()
+                            && this
+                                .remote_gxserver_connections
+                                .contains_key(progress_remote_machine_id.as_str());
+                        if has_link || (connecting && (silent_retry || beside.is_some())) {
                             return true;
                         }
                         this.dispatch_gpui_remote_machine_status(
@@ -315,13 +325,13 @@ impl GhostexGpuiApp {
         match result.state {
             GpuiRemoteGxserverConnectState::Connected => {
                 if let Some(mut connection) = result.connection {
-                    connection.kept_ports = gpui_remote_gxserver_earlier_ports(
-                        &remote_machine_id,
+                    connection.kept_ports = GpuiRemoteKeptPorts::lead(
+                        gpui_remote_gxserver_earlier_ports(
+                            &remote_machine_id,
+                            connection.local_port,
+                        ),
                         connection.local_port,
-                    )
-                    .into_iter()
-                    .map(|port| GpuiRemoteKeptPort::lead(port, connection.local_port))
-                    .collect();
+                    );
                     /*
                     Reconnects replace the machine's connection entry. The
                     outgoing connection owns an `ssh -N` tunnel child that

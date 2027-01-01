@@ -54,7 +54,7 @@ impl Drop for GpuiRemoteTunnelPortGuard {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn gpui_try_reserve_remote_tunnel_port(port: u16) -> Option<GpuiRemoteTunnelPortGuard> {
+pub(crate) fn gpui_try_reserve_remote_tunnel_port(port: u16) -> Option<GpuiRemoteTunnelPortGuard> {
     {
         let mut ports = GPUI_REMOTE_IN_USE_TUNNEL_PORTS
             .lock()
@@ -125,7 +125,7 @@ impl GpuiRemoteStartedTunnel {
             this_computer: false,
             reverse_tunnel: None,
             silent: false,
-            kept_ports: Vec::new(),
+            kept_ports: None,
             port_guard: self.port_guard.take(),
         }
     }
@@ -388,8 +388,10 @@ pub(crate) fn gpui_spawn_remote_gxserver_tunnel(
 static GPUI_REMOTE_GXSERVER_KEPT_PORTS: std::sync::Mutex<
     Option<std::collections::HashMap<String, Vec<u16>>>,
 > = std::sync::Mutex::new(None);
-/// How many of a computer's tunnel ports are remembered.
-const GPUI_REMOTE_GXSERVER_KEPT_PORTS_MAX: usize = 4;
+/// How many of a computer's tunnel ports are remembered. Every window has tunnels of its own, and
+/// each one that replaces a silent one needs another port, so a page that stays open for days can
+/// be many ports behind.
+const GPUI_REMOTE_GXSERVER_KEPT_PORTS_MAX: usize = 64;
 
 fn gpui_remote_gxserver_kept_ports(remote_machine_id: &str) -> Vec<u16> {
     GPUI_REMOTE_GXSERVER_KEPT_PORTS

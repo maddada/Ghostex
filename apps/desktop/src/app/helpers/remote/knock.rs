@@ -19,8 +19,9 @@ use crate::app::helpers::remote::easy_connect_forward::*;
 use crate::app::helpers::remote::types::*;
 
 /// Short, because the system sends a first packet that got lost again only after 1, 3 and 7 seconds:
-/// asking anew finds a computer that is back sooner than waiting on.
-const OPENS_WITHIN: Duration = Duration::from_secs(1);
+/// asking anew finds a computer that is back sooner than waiting on. Long enough for that first
+/// one and for a slow link.
+const OPENS_WITHIN: Duration = Duration::from_secs(2);
 /// Longer, because an Easy Connect helper opens at once and only then reaches the other computer.
 const GREETS_WITHIN: Duration = Duration::from_secs(3);
 

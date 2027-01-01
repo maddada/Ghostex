@@ -135,7 +135,7 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     /// Nothing comes through the tunnel at the moment (remote_conn/beside.rs).
     pub(crate) silent: bool,
     /// The addresses of the tunnels this one replaced, leading here (helpers/remote/kept_port.rs).
-    pub(crate) kept_ports: Vec<crate::app::helpers::remote::kept_port::GpuiRemoteKeptPort>,
+    pub(crate) kept_ports: Option<crate::app::helpers::remote::kept_port::GpuiRemoteKeptPorts>,
     /// Process-wide reservation of `local_port`, kept after `child`/`forward` so drop releases the
     /// port only after the tunnel listener is gone.
     pub(crate) port_guard: Option<crate::app::helpers::GpuiRemoteTunnelPortGuard>,
@@ -158,7 +158,7 @@ impl GpuiRemoteGxserverConnection {
             cancel.store(true, Ordering::SeqCst);
         }
         crate::app::helpers::gpui_remote_drop_kept_connections(self.local_port);
-        self.kept_ports.clear();
+        self.kept_ports = None;
         if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());
             let _ = child.kill();
