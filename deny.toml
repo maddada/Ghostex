@@ -37,6 +37,12 @@ ignore = [
   # Unmaintained, used directly by packages/video-convert only (it builds the bundled libopus). No
   # newer release exists.
   { id = "RUSTSEC-2026-0150", reason = "audiopus_sys is unmaintained; no vulnerability and no newer release" },
+  # zbus 5.19.2 and 6.10.0, Linux only: a program that offers objects on D-Bus can lock up for good. Ghostex
+  # can't get there. That needs something that waits to change the objects while a call is being answered:
+  # accesskit_unix changes them only from its own loop, ksni never after its start, and nothing else here
+  # offers any. Fixed in 5.19.3 and 6.12.0 of 2026-12-31, which are 10 days old on 2027-01-10, 23:04 UTC.
+  # cargo-deny can't expire an entry: take both versions then and remove this one.
+  { id = "RUSTSEC-2026-0752", reason = "accepted until 2027-01-11: not reachable in Ghostex; zbus 5.19.3 and 6.12.0 are not 10 days old yet" },
   # field-offset 0.3.6, through gtk: the editor window compiles it on Linux, the tray helper only has it in
   # its lockfile. Its author withdrew every version below 0.3.8 on 2026-12-27 because `apply_mut` lets
   # safe code keep a reference longer than its value. gtk only reads the byte offset from it and nothing
