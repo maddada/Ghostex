@@ -39,26 +39,23 @@ function Write-In($t){ Click; Keys "^{HOME}$t " }
 function CloseWindow { [void][W]::PostMessage((Main),0x10,[IntPtr]::Zero,[IntPtr]::Zero); Start-Sleep 4 }
 function ToConsole($k){ $w=[W]::All() | Where-Object { $_ -like '*harness.exe*' -or $_ -like '*VIM*' -or $_ -like '*node.exe*' } | Select-Object -First 1; "      console: $w"; if($w){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr][long]$w.Split('|')[0]); Start-Sleep -Milliseconds 500; $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$script:n.png"); Keys $k; Start-Sleep 4 } }
 function Open($f){ $s=$clock.Elapsed.TotalSeconds; $p=Start-Process notepad.exe -ArgumentList "`"$f`"" -PassThru; $null=$p.Handle; if($p.WaitForExit(6000)){ Say "start of $(Split-Path -Leaf $f) ENDED after $([math]::Round($clock.Elapsed.TotalSeconds-$s,2)) s, code $($p.ExitCode)" } else { Say "start of $(Split-Path -Leaf $f) still runs after 6 s, pid $($p.Id)" } }
-# a fresh sign-in: wait for the newer Notepad to be set up, and close the first-run page that covers the screen
-for($i=0;$i -lt 120 -and -not (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe");$i++){ Start-Sleep 1 }
-Say "notepad alias there: $(Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe")"
-Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { "      closing $($_.ProcessName)"; Stop-Process -Id $_.Id -Force }; Start-Sleep 3
-Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notepad.exe -ArgumentList "$D\warm.md" -PassThru; Start-Sleep 4; $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object Path -like '*WindowsApps*'); if($new){ break }; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
-Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-Start-Process explorer.exe "shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"; Start-Sleep 4; Click
-Agent 'g' '1'; Write-In 'hops'; ToConsole '{ENTER}'; State 'g: Enter before saving (expect: waits)'; Click; Keys '^s'; ToConsole '{ENTER}'; State 'g: saved, Enter (expect: hops, goes on)'
-$env:EDITOR_CMD="'C:\Program Files\Git\usr\bin\vim.exe'"; Agent 'h'; $env:EDITOR_CMD=$null; ToConsole 'iyeast {ESC}'; $s=$clock.ElapsedMilliseconds; $w=[W]::All() | Where-Object { $_ -like '*VIM*' -or $_ -like '*harness.exe*' -or $_ -like '*VIM*' } | Select-Object -First 1; "      console: $w"; [void][W]::SetForegroundWindow([IntPtr][long]$w.Split('|')[0]); [Windows.Forms.SendKeys]::SendWait(':wq{ENTER}'); $s=$clock.ElapsedMilliseconds; [void]$runs['h'].WaitForExit(15000); State "h: vim, back $($clock.ElapsedMilliseconds-$s) ms after :wq (expect: yeast, goes on)"
-Agent 'i'; Write-In 'barley'; Keys '^s'; Keys '^w'; Start-Sleep 2; State 'i: as before, tab closed (expect: barley, goes on)'
-Agent 'a'; Write-In 'oat'; State 'a typed'; Keys '^s'; State 'a saved'; Keys '^w'; Start-Sleep 2; State 'a: tab closed (expect: oat, goes on)'
-Agent 'b'; Write-In 'corn'; CloseWindow; State 'b: window closed, not saved (expect: waits)'; ToConsole '^g'; State 'b: Ctrl+G (expect: Notepad is back with *b)'; Click; Keys '^s'; Keys '^w'; Start-Sleep 2; State 'b: saved, tab closed (expect: corn, goes on)'
-Agent 'c'; Write-In 'bean'; CloseWindow; ToConsole '{ESC}'; State 'c: closed, not saved, Esc (expect: old text, goes on)'
-Agent 'd' '1'; State 'd: a start that ends at once (expect: waits)'; Write-In 'rice'; Keys '^s'; State 'd saved (expect: waits)'; CloseWindow; State 'd: window closed (expect: rice, goes on)'
-Agent 'e' '1'; Write-In 'malt'; Keys '^s'; ToConsole '{ENTER}'; State 'e: saved, Enter in the terminal (expect: malt, goes on)'
-Agent 'f' $null 'pwsh.exe'; Write-In 'wheat'; Keys '^s'; State 'f: PowerShell 7, saved (expect: waits)'; Keys '^w'; Start-Sleep 2; State 'f: tab closed (expect: wheat, goes on)'
-function KeysGot($n){ if(Test-Path "$D\$n.md.keys"){ "      $($n): " + (Get-Content -Raw "$D\$n.md.keys") } else { "      $($n): no key list" } }
-Agent 'j' $null $null 'node'; Write-In 'pear'; CloseWindow; State 'j: agent like Claude, window closed unsaved (expect: waits)'; ToConsole '^g'; Say "in front after Ctrl+G: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })"; Click; Keys '^s'; Keys '^w'; Start-Sleep 4; State 'j: saved, tab closed (expect: pear, goes on)'; KeysGot 'j'
-Agent 'k' $null $null 'node'; Write-In 'plum'; CloseWindow; ToConsole '{ESC}'; Start-Sleep 2; State 'k: unsaved, Esc (expect: old text, goes on)'; KeysGot 'k'
-Agent 'l' '1' $null 'raw'; Write-In 'fig'; ToConsole '{UP}'; State 'l: terminal left in key-sequence mode, arrow key (expect: waits)'; Click; Keys '^s'; ToConsole '{ENTER}'; Start-Sleep 2; State 'l: saved, Enter (expect: fig, goes on)'; KeysGot 'l'
-Agent 'n' '1' $null 'raw'; Write-In 'lime'; ToConsole '{ESC}'; Start-Sleep 2; State 'n: same mode, a real Esc (expect: old text, goes on)'
-CloseWindow; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-Agent 'm'; State 'm: FIRST Notepad, old tabs come back'; Write-In 'date'; Keys '^s'; Keys '^w'; Start-Sleep 3; State 'm: saved, only its tab closed (expect: date, goes on)'
+# the older Notepad, and the same key handler as the try in winvm: does the call return after Notepad is closed, and when?
+Say "$((Get-CimInstance Win32_OperatingSystem).Caption), session $((Get-Process -Id $PID).SessionId), PowerShell $($PSVersionTable.PSVersion)"
+Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+function Shot($t){ $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); try { $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$t.png") } catch { "      no picture: $_" }; "      in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })" }
+function Front($h){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr][long]$h); Start-Sleep -Milliseconds 700 }
+function Tree($id,$in='        '){ Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" | Where-Object Name -ne 'conhost.exe' | ForEach-Object { "$in$($_.ProcessId) $($_.Name) since $($_.CreationDate.ToString('HH:mm:ss.fff'))"; Tree $_.ProcessId "$in  " } }
+function Try-Key($n,$way){ $f="$env:TEMP\rye-$n.md"
+  Set-Content "$D\$n-profile.ps1" @"
+`$env:VISUAL='"C:\harness\release\harness.exe" prompt-editor'
+Set-PSReadLineKeyHandler -Chord Ctrl+g -ScriptBlock { `$l=`$null;`$c=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]`$l,[ref]`$c); `$f=Join-Path `$env:TEMP rye-$n.md; Set-Content `$f `$l; Start-Sleep 0; cmd /c (`$env:VISUAL + [char]32 + `$f); Copy-Item `$f (`$f + [char]46 + [char]98) }
+`$Host.UI.RawUI.WindowTitle='RYE $n'
+"@
+  $p=Start-Process conhost.exe -ArgumentList 'powershell.exe','-NoLogo','-NoExit','-ExecutionPolicy','Bypass','-File',"$D\$n-profile.ps1" -PassThru; Start-Sleep 5
+  $w=[W]::All() | Where-Object { $_ -like "*RYE $n*" } | Select-Object -First 1; Say "$n ($way): console $w"; Front $w.Split('|')[0]; Keys 'echo rye bread'; Shot "$n-1"; Keys '^g'; Start-Sleep 5; Shot "$n-2"
+  $shell=(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object Name -eq 'powershell.exe').ProcessId; Tree $shell
+  if(-not (Wins)){ "      NO NOTEPAD"; return }; $np=(Wins | Select-Object -First 1); "      $np"; Front $np.Split('|')[0]; Keys 'oat '; Keys '^s'; "      file [$((Get-Content -Raw $f).Trim())], back $(Test-Path "$f.b")"; Shot "$n-3"
+  if($way -eq 'alt-f4'){ [Windows.Forms.SendKeys]::SendWait('%{F4}') } else { [void][W]::PostMessage([IntPtr][long]$np.Split('|')[0],0x10,[IntPtr]::Zero,[IntPtr]::Zero) }
+  $c=[Diagnostics.Stopwatch]::StartNew(); while($c.Elapsed.TotalSeconds -lt 20 -and -not (Test-Path "$f.b")){ Start-Sleep -Milliseconds 200; if([int]$c.Elapsed.TotalSeconds -in 3,8,15){ "      after $([int]$c.Elapsed.TotalSeconds) s: Notepad open: $([bool](Wins))"; Tree $shell; Start-Sleep 1 } }
+  if(Test-Path "$f.b"){ Say "$n ($way): agent GOT [$((Get-Content -Raw "$f.b").Trim())] $([math]::Round($c.Elapsed.TotalSeconds,1)) s after closing" } else { Say "$n ($way): NOTHING BACK after 20 s"; Tree $shell }; Shot "$n-4"; Stop-Process -Id $shell,$p.Id -Force -ErrorAction SilentlyContinue; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
+Try-Key 'r1' 'alt-f4'; Try-Key 'r2' 'message'; Try-Key 'r3' 'alt-f4'
