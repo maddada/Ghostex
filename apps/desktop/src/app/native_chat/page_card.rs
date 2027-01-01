@@ -1435,6 +1435,7 @@ impl NativeChatView {
     /// Import answers. `reference_title` names the page in a copied reference; `title` is the one
     /// drawn. The page's theme stays in its window, which it acts on.
     /// SEE-ALSO: the phone's `pageMenuRows` (apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx).
+    #[allow(clippy::too_many_arguments)]
     fn page_menu_rows(
         &self,
         page_id: Option<&str>,
