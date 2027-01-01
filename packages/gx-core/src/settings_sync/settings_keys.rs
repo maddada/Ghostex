@@ -110,6 +110,7 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatQueueWhileWorking",
     "chatUnsend",
     "chatUnsendSeconds",
+    "chatSkipUnsendKey",
     "chatUnsendAsked",
     "chatAutoList",
     "workItemTopics",
