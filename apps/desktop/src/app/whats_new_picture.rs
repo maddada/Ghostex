@@ -327,13 +327,17 @@ impl Render for WhatsNewPictureWindow {
             }))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .px(px(SIDE))
-                    .pt(px(ABOVE))
+                    .mx(px(SIDE))
+                    .mt(px(ABOVE))
                     .child(
+                        // Placed, not laid out: in the column its height followed its width, and
+                        // a wide window cut off the bottom.
                         img(picture.image.clone())
+                            .absolute()
+                            .inset_0()
                             .size_full()
                             .object_fit(ObjectFit::ScaleDown),
                     ),
