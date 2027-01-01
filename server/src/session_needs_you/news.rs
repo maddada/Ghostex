@@ -149,7 +149,7 @@ mod tests {
             statuses: vec![StatusNote {
                 id: "S1".to_string(),
                 title: "The map loads again".to_string(),
-                sent_at: "2027-01-01T10:00:00.000Z".to_string(),
+                sent_at: "2026-12-01T10:00:00.000Z".to_string(),
                 ..note
             }],
             ..Default::default()
