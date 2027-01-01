@@ -39,8 +39,6 @@ pub const MESSAGE_LIMIT: usize = LIMIT;
 const HELLO: &[u8; 6] = b"GXPR1\0";
 const HUB_REVOKE_DOMAIN: &[u8] = b"GXPR1-HUB-REVOKE\0";
 const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 65 });
-/// How long a computer may take to accept a connection.
-const CONNECT: Duration = Duration::from_secs(3);
 const PREAUTH_DEADLINE: Duration = Duration::from_secs(2);
 /// Through a relay each word of the handshake takes longer.
 const DOOR_PREAUTH_DEADLINE: Duration = Duration::from_secs(10);
@@ -385,7 +383,7 @@ impl Write for Handshake<'_> {
 }
 
 fn connect(addr: SocketAddr, pair: &Pair, from: usize, hop: u8) -> Result<TcpStream> {
-    let mut socket = TcpStream::connect_timeout(&addr, CONNECT)?;
+    let mut socket = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
     greet(&mut socket, pair, from, hop)?;
     Ok(socket)
 }
