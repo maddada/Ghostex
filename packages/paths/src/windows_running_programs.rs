@@ -142,13 +142,16 @@ fn put_back(spare: &Path, to: &Path, image: &Path, deadline: Instant) -> io::Res
     let Err(error) = rename_until(spare, image, deadline) else {
         return Ok(());
     };
+    // Under a name of its own until it is whole: Update.exe can stop this at any moment.
+    let copy = image.with_extension("copy");
     for from in [to, spare] {
-        if fs::copy(from, image).is_ok() {
+        let whole = fs::copy(from, &copy)
+            .and_then(|_| rename_until(&copy, image, Instant::now() + Duration::from_millis(500)));
+        if whole.is_ok() {
             return Ok(());
         }
     }
-    // Half a copy is no program.
-    let _ = fs::remove_file(image);
+    let _ = fs::remove_file(&copy);
     let _ = fs::rename(to, image);
     Err(error)
 }
@@ -355,7 +358,12 @@ mod windows {
         let Some(kept_root) = kept_root(install_root) else {
             return 0;
         };
-        let replaced = kept_folders(&install_root.join("packages").join("VelopackTemp"));
+        // A computer that went off between Update.exe's two renames has its only Ghostex in there.
+        let replaced = if app_dir.join("Ghostex.exe").is_file() {
+            kept_folders(&install_root.join("packages").join("VelopackTemp"))
+        } else {
+            Vec::new()
+        };
         let folders = kept_folders(&kept_root);
         if folders.is_empty() && replaced.is_empty() {
             return 0;
@@ -692,6 +700,7 @@ mod tests {
         fs::write(&spare, "program").unwrap();
         assert!(put_back(&spare, &to, &image, Instant::now()).is_err());
         assert!(to.is_file() && spare.is_file());
+        assert!(!folder.join("image.copy").exists());
         fs::remove_dir_all(&folder).unwrap();
     }
 
