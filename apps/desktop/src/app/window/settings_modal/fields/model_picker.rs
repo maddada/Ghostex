@@ -866,13 +866,15 @@ impl ModelPickerField {
             return div().into_any_element();
         };
         let viewport = window.viewport_size();
+        // Under the chevron of a full-width line.
+        let card_x = if self.line.is_some() {
+            trigger.right() - px(CARD_WIDTH)
+        } else {
+            trigger.origin.x
+        };
         // The card's left edge as `snap_to_window_with_margin` below leaves it.
         let edge = px(WINDOW_MARGIN);
-        let card_left = trigger
-            .origin
-            .x
-            .min(viewport.width - px(CARD_WIDTH) - edge)
-            .max(edge);
+        let card_left = card_x.min(viewport.width - px(CARD_WIDTH) - edge).max(edge);
         let place = side_list_place(
             card_left,
             card_left + px(CARD_WIDTH),
@@ -980,9 +982,9 @@ impl ModelPickerField {
         let below = trigger.origin.y + trigger.size.height + px(4.0);
         let opens_above = viewport.height - below < px(420.0) && trigger.origin.y > px(420.0);
         let position = if opens_above {
-            point(trigger.origin.x, trigger.origin.y - px(4.0))
+            point(card_x, trigger.origin.y - px(4.0))
         } else {
-            point(trigger.origin.x, below)
+            point(card_x, below)
         };
         let trigger_frame = trigger;
         // Issue #1569: without `occlude` a click on a row also reached the next row's button
