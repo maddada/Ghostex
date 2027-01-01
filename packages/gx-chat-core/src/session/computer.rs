@@ -533,7 +533,7 @@ fn wrote_for(computer: &SessionComputer, written_for: Option<&str>) -> bool {
 fn leave_to_person(state: &mut ChatState) {
     let reason = crate::composer::delivery_words::set_up_again(&name(state));
     let computer = state.session.computer.computer.as_ref();
-    let Some(computer) = computer.filter(|computer| computer.remote && is_there(computer)) else {
+    let Some(computer) = computer.filter(|computer| computer.remote && can_go(computer)) else {
         return;
     };
     let mut left = false;
@@ -553,7 +553,7 @@ fn leave_to_person(state: &mut ChatState) {
 
 /// Whether a kept message could go now. Until the host knows that the computer takes an id once,
 /// nothing goes by itself.
-fn is_there(computer: &SessionComputer) -> bool {
+fn can_go(computer: &SessionComputer) -> bool {
     !computer.offline && computer.send_wait_ms.is_some()
 }
 
@@ -663,7 +663,7 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let Some(computer) = remote(state).filter(|_| keeps_earlier(state)) else {
         return Vec::new();
     };
-    let there = is_there(computer);
+    let there = can_go(computer);
     if !computer.keeps_sends {
         // It is too old for that: the person decides, by the row's Retry.
         for unsent in &mut state.composer.unsent {
