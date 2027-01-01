@@ -125,8 +125,8 @@ jobs:
       - name: Install native build dependencies
         timeout-minutes: 20
         run: |
-          tooling/release-gpui/retry.sh 3 5 -- sudo timeout 120 apt-get update
-          tooling/release-gpui/retry.sh 3 5 -- sudo timeout 240 apt-get install -y build-essential cmake ninja-build pkg-config xz-utils
+          tooling/release-gpui/retry.sh 3 5 -- sudo timeout -k 10 120 apt-get update
+          tooling/release-gpui/retry.sh 3 5 -- sudo timeout -k 10 240 apt-get install -y build-essential cmake ninja-build pkg-config xz-utils
       # CDXC:CloudBoxes 2026-11-02 WHY: the Linux package carries a prebuilt tailcat for Cloud
       # Boxes, which server/package-remote-linux.mjs cross-compiles with Go (tailcat v0.6.0 needs
       # Go 1.27.1 or newer; pinned to 1.27.5 with the Android bridge job for its stdlib security fixes).

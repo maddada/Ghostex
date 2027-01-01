@@ -451,6 +451,12 @@ While one platform is still missing (15.1.0: Windows followed hours after the ot
   platform is given up for this version, mark it by hand with
   `gh release edit vX.Y.Z --repo maddada/Ghostex --latest`, but never without Windows x64: Linux reads
   the version from `releases.win-x64-stable.json`. Don't add that file by hand: Windows reads it too.
+  Mark it by hand as well when `release-amend-existing.yml` added the last missing platform: only the
+  publish stages set the mark.
+- **The README's Android link needs the APK on the Latest release.** The mark doesn't wait for Android,
+  so if the desktop is complete first, that link is dead until the Android stage is through.
+- **Look at the mark once after the second stage:** `gh api repos/maddada/Ghostex/releases/latest --jq .tag_name`
+  must still name the previous version.
 - **The publish command stops at the second stage** when `build/release-gpui/source-run-<run>/release-plan.json`
   is still there from the first. Delete that one file before each stage. A `--dry-run` of every stage
   before the first real one finds such things.
