@@ -408,9 +408,15 @@ struct PersistedHeldEntry {
 pub fn load_held_reports(
     paths: &crate::paths::GxserverPaths,
 ) -> HashMap<SessionKey, Vec<HeldThreadReport>> {
-    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
-        return HashMap::new();
-    };
+    crate::storage::open_gxserver_database(paths)
+        .map(|db| held_reports_in(&db))
+        .unwrap_or_default()
+}
+
+/// The same, on a connection the caller has: every thread's, by the thread.
+pub(crate) fn held_reports_in(
+    db: &rusqlite::Connection,
+) -> HashMap<SessionKey, Vec<HeldThreadReport>> {
     let raw = db
         .query_row(
             "SELECT value FROM metadata WHERE key = ?1",

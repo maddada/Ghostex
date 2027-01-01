@@ -24,9 +24,7 @@ fn home() -> Option<PathBuf> {
 /// `XDG_PICTURES_DIR` from `user-dirs.dirs`, else ~/Pictures.
 #[cfg(target_os = "linux")]
 fn pictures_dir(home: &Path) -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
+    let config = ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config");
     std::fs::read_to_string(config.join("user-dirs.dirs"))
         .ok()
         .and_then(|text| {
@@ -65,6 +63,16 @@ fn next_path(directory: &Path, edited: bool) -> PathBuf {
         counter += 1;
     }
     path
+}
+
+/// Hands a saved picture to the Library (server/src/library/http.rs `saveToLibrary`), which keeps
+/// a copy in the Agents folder. The picture here stays what the chats and the editor use.
+pub(crate) fn keep_in_library(path: &Path, cx: &mut gpui::App) {
+    let params = serde_json::json!({ "path": path.to_string_lossy() });
+    cx.spawn(async move |_| {
+        let _ = crate::app::gx_store::gx_rpc(None, "/api/saveToLibrary", params).await;
+    })
+    .detach();
 }
 
 /// Writes `image` as a new PNG in the screenshots folder and returns its path.

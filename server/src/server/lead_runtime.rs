@@ -20,6 +20,7 @@ mod remote;
 
 use super::*;
 
+use super::coordinator_runtime::{forget_opencode_wait, opencode_file, OpenCodeFile};
 use crate::agents::lead_links::{
     earlier_lead_turn_replies, lead_message_after_report, lead_turn, lead_turn_continued,
     list_lead_links, list_remote_lead_links, load_lead_held_reports, mark_lead_continuation,
@@ -57,6 +58,12 @@ const CLOSED_GRACE_MS: i64 = 60_000;
 const RETRY_AFTER_MS: i64 = 30_000;
 /// A session's activity stamp may lead the lead's `owedSince` by the send's own time.
 const ACTIVITY_SLACK_MS: i64 = 30_000;
+
+/// A led session's own wait for its OpenCode file, apart from the one its coordinator keeps.
+fn lead_wait_key(key: &SessionKey) -> SessionKey {
+    (format!("lead:{}", key.0), key.1.clone())
+}
+
 /// Transcript rows read per page, and the most pages read back for the lead's message.
 const TURN_PAGE_ROWS: usize = 200;
 const TURN_MAX_PAGES: usize = 25;
@@ -82,8 +89,9 @@ struct TurnCache {
 /// and was never reported. The rows are now read back in pages (`before_offset`, as
 /// session_chat_history.rs reads them) until they reach the time of the lead's message.
 fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<TurnRow> {
-    use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
-    let Some(agent) = crate::coordinators::resolve_thread_transcript(session, &mut cache.path)
+    use crate::session_chat_tail::{read_session_chat_tail_page_local, SessionChatTailPage};
+    let Some(agent) =
+        crate::coordinators::resolve_thread_transcript_local(session, &mut cache.path)
     else {
         return Vec::new();
     };
@@ -103,7 +111,8 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
     let mut messages = Vec::new();
     let mut before = None;
     for _ in 0..TURN_MAX_PAGES {
-        let Ok(page_arc) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before) else {
+        let Ok(page_arc) = read_session_chat_tail_page_local(agent, &path, TURN_PAGE_ROWS, before)
+        else {
             break;
         };
         let SessionChatTailPage::Page {
@@ -298,6 +307,10 @@ struct WatchMemory {
     /// is kept until it is delivered, with the earlier turns that ride along with it
     /// (`earlier_lead_turn_replies`).
     finished_replies: HashMap<SessionKey, (i64, FinishedReply)>,
+    /// Links whose lead was told that OpenCode did not give the finished turn's text, with the
+    /// `owedSince` (ms) it was told for. The turn stays owed, so the text still goes out when
+    /// OpenCode answers again.
+    unread_told: HashMap<SessionKey, i64>,
 }
 
 /// A finished lead turn's report as first read: its reply, the reply's time, and the final
@@ -333,6 +346,10 @@ enum LeadReport {
         since: i64,
         minutes: i64,
     },
+    /// It finished its turn, but OpenCode did not give its final message. Settles nothing.
+    Unread {
+        owed_ms: i64,
+    },
     Closed {
         held: Vec<HeldThreadReport>,
     },
@@ -349,7 +366,9 @@ impl LeadReport {
                 true
             }
             LeadReport::Finished { message, .. } => report_needs_user_or_blocked(message),
-            LeadReport::Quiet { .. } | LeadReport::HeldFlush { .. } => false,
+            LeadReport::Quiet { .. } | LeadReport::Unread { .. } | LeadReport::HeldFlush { .. } => {
+                false
+            }
         }
     }
 }
@@ -375,10 +394,7 @@ fn persist_held_reports(paths: &crate::paths::GxserverPaths, memory: &mut WatchM
 }
 
 fn has_background_work(session: &Value) -> bool {
-    session
-        .pointer("/runtimeSettings/backgroundWorkDetectedAt")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
+    crate::presentation::session_background_work_detected_at(session).is_some()
 }
 
 pub(crate) fn start_lead_runtime(state: Arc<AppState>) {
@@ -487,6 +503,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
     memory.closed_since.retain(|key, _| keys.contains(key));
     memory.transcripts.retain(|key, _| keys.contains(key));
     memory.finished_replies.retain(|key, _| keys.contains(key));
+    memory.unread_told.retain(|key, _| keys.contains(key));
     // CDXC:LeadLinks 2026-11-20 FIX: Opus review of #678, finding 9: the send ids of reports and
     // the retry clocks of leads that went away were kept for good.
     let leads = links.iter().map(LeadLink::lead_key).collect::<HashSet<_>>();
@@ -603,6 +620,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             memory.idle_since.remove(&key);
             memory.closed_since.remove(&key);
             memory.finished_replies.remove(&key);
+            forget_opencode_wait(&lead_wait_key(&key));
             // Flush any held in-between reports on close, idle timeout, or max age so nothing is lost.
             if let Some(held) = memory
                 .held_reports
@@ -737,6 +755,8 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
         let report = match hook_state {
             ThreadState::Working => {
                 memory.idle_since.remove(&key);
+                memory.unread_told.remove(&key);
+                forget_opencode_wait(&lead_wait_key(&key));
                 if !link.observed_working {
                     let _ = set_link_observed_working(&db, &key, true);
                 }
@@ -780,11 +800,26 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                         .get(&key)
                         .filter(|(owed, _)| *owed == owed_ms)
                         .map(|(_, reply)| reply.clone());
+                    let mut unread = None;
                     let reply = kept.or_else(|| {
                         let moved = super::coordinator_remote_runtime::activity_marker_ms(&session)
                             .is_none_or(|at| at + ACTIVITY_SLACK_MS >= owed_ms);
                         if !moved {
                             return None;
+                        }
+                        match opencode_file(
+                            &session,
+                            &lead_wait_key(&key),
+                            Some(owed_ms),
+                            hook_state == ThreadState::Sleeping,
+                        ) {
+                            OpenCodeFile::Current => {}
+                            OpenCodeFile::Pending => return None,
+                            OpenCodeFile::GaveUp => {
+                                unread = (memory.unread_told.get(&key) != Some(&owed_ms))
+                                    .then_some(LeadReport::Unread { owed_ms });
+                                return None;
+                            }
                         }
                         let cache = memory.transcripts.entry(key.clone()).or_default();
                         let rows = lead_turn_rows(cache, &session, owed_ms);
@@ -842,12 +877,14 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                             .insert(key.clone(), (owed_ms, reply.clone()));
                         Some(reply)
                     });
-                    reply.map(|reply| LeadReport::Finished {
-                        message: reply.message,
-                        reply_at: reply.reply_at,
-                        earlier: reply.earlier,
-                        held: Vec::new(),
-                    })
+                    reply
+                        .map(|reply| LeadReport::Finished {
+                            message: reply.message,
+                            reply_at: reply.reply_at,
+                            earlier: reply.earlier,
+                            held: Vec::new(),
+                        })
+                        .or(unread)
                 }
             }
             _ => None,
@@ -878,6 +915,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 settle_report(state, &db, &link, Some(*reply_at), "markerMismatch");
                 memory.idle_since.remove(&key);
                 memory.finished_replies.remove(&key);
+                forget_opencode_wait(&lead_wait_key(&key));
                 continue;
             }
         }
@@ -910,6 +948,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 settle_report(state, &db, &link, Some(*reply_at), "progressHeld");
                 memory.idle_since.remove(&key);
                 memory.finished_replies.remove(&key);
+                forget_opencode_wait(&lead_wait_key(&key));
                 continue;
             }
             if let Some(existing) = memory.held_reports.get(&key) {
@@ -1079,6 +1118,9 @@ fn report_text(report: &LeadReport, linked_ref: &str) -> String {
             ghostex_gx_protocol::plural(*minutes, "minute", "minutes"),
             crate::network_status::local_clock(*since),
         ),
+        LeadReport::Unread { .. } => format!(
+            "Ghostex thread report: it finished its turn, but OpenCode did not answer, so its final message could not be read. Ghostex sends it when OpenCode answers again. To look yourself: ghostex read-session-chat {linked_ref} --last 2 --format text"
+        ),
         LeadReport::Ended { held } => append_held_reports(
             "Ghostex thread report: it was made a coordinator (or a coordinator's thread), so it no longer reports to you and its link to you ended.".to_string(),
             held,
@@ -1110,6 +1152,10 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
     );
     let body = report_text(&delivery.report, &delivery.sender.global_ref);
     let message = agent_message(&delivery.sender, &body);
+    let unread_for = match &delivery.report {
+        LeadReport::Unread { owed_ms } => Some(*owed_ms),
+        _ => None,
+    };
     let ledger_key = (key.clone(), message.clone());
     let send_id = memory
         .lock()
@@ -1158,7 +1204,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 LeadReport::Finished { reply_at, .. } => {
                     settle_report(&settle_state, &db, &link, Some(*reply_at), "delivered");
                 }
-                LeadReport::HeldFlush { .. } => {}
+                LeadReport::HeldFlush { .. } | LeadReport::Unread { .. } => {}
                 LeadReport::Closed { .. } | LeadReport::Ended { .. } => {
                     settle_report(&settle_state, &db, &link, None, "closed");
                 }
@@ -1179,8 +1225,13 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 memory.send_ids.remove(&ledger_key);
                 memory.retry_at.remove(&retry_key);
                 memory.idle_since.remove(&key);
+                if let Some(owed_ms) = unread_for {
+                    memory.unread_told.insert(key.clone(), owed_ms);
+                }
                 if ends_turn {
+                    memory.unread_told.remove(&key);
                     memory.finished_replies.remove(&key);
+                    forget_opencode_wait(&lead_wait_key(&key));
                 }
                 if clears_held && memory.held_reports.remove(&key).is_some() {
                     persist_held_reports(&state.paths, &mut memory);
@@ -1209,5 +1260,35 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 })),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_background_work_reads_persisted_monitor_marker() {
+        let running = json!({
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "sessionChatMonitorDetectedAt": "2026-12-29T10:00:00.000Z"
+            }
+        });
+        assert!(has_background_work(&running));
+
+        let stopped = json!({
+            "lifecycleState": "stopped",
+            "runtimeSettings": {
+                "sessionChatMonitorDetectedAt": "2026-12-29T10:00:00.000Z"
+            }
+        });
+        assert!(!has_background_work(&stopped));
+
+        let idle = json!({
+            "lifecycleState": "running",
+            "runtimeSettings": {}
+        });
+        assert!(!has_background_work(&idle));
     }
 }

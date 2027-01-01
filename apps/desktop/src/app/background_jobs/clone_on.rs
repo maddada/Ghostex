@@ -66,7 +66,7 @@ impl GhostexGpuiApp {
                 .gpui_remote_gxserver_request_target(&machine_id)
                 .is_none()
         {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "error",
                 &format!("{machine_name} isn't connected"),
                 "Connect it, then pick Clone on again.",
@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
                     .chain((2..=FREE_NAME_TRIES + 1).map(|index| format!("{name}-{index}")))
                     .find(|candidate| !taken.contains(&candidate.to_lowercase()));
                 let Some(folder) = free else {
-                    app.dispatch_gpui_workspace_action_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "error",
                         "No free folder name",
                         &format!(

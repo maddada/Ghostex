@@ -59,9 +59,17 @@ impl NativeChatView {
                 || self.attachments_on_their_way()
                 || self.draft_coordinator_mode);
         // The same rule as Tab (keyboard.rs `composer_key_down`) and holding Send.
+        let has_content = !self.draft.trim().is_empty() || self.attachments_on_their_way();
         let can_queue = self.composer_ready
-            && !self.draft.trim().is_empty()
+            && has_content
             && self.snapshot["queue"]["capabilities"]["canQueue"] == true;
+        // CDXC:SessionChat 2026-12-30 DECISION:
+        // User (Q3826): "Stash" puts what's in the box straight into the queue already paused, even
+        // when the agent is free; hotkey is Shift+Tab unless Tab indents (`chatTabIndents`) is on,
+        // in which case there is no default hotkey.
+        let can_stash = self.composer_ready
+            && has_content
+            && self.snapshot["queue"]["capabilities"]["canStash"] == true;
         let working = self.snapshot["working"] == true;
         let queues = self.snapshot["sendWillQueue"] == true;
         let shortcut = chord(super::keyboard::send_shortcut());
@@ -91,6 +99,19 @@ impl NativeChatView {
                 },
                 enabled: can_queue,
                 mode: "queue",
+            },
+            SendPopupRow {
+                // User, 2027-01-01: "let's change the feature to be called "Queue & Pause" in the
+                // right click menu".
+                label: "Queue & Pause",
+                icon: "titlebar/player-pause.svg",
+                keys: if super::keyboard::tab_indents() {
+                    String::new()
+                } else {
+                    chord("shift+tab")
+                },
+                enabled: can_stash,
+                mode: "stash",
             },
             SendPopupRow {
                 label: "Interrupt & Send",

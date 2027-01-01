@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
+use crate::sidebar_view::active_projects::{active_projects, ActiveFacts, ActiveGroup};
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::spaces::space_of_project;
 use crate::sidebar_view::{
@@ -390,6 +391,9 @@ pub struct UnifiedFilterOptions {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnifiedSidebarView {
+    /// The order each unfolded coordinator's threads are drawn in, for the host to put in
+    /// `UnifiedFolds::worker_order` so the next builds keep it.
+    pub worker_order: crate::sidebar_view::WorkerOrder,
     pub drafts: Vec<UnifiedRow>,
     pub pinned: Vec<UnifiedRow>,
     pub active: Vec<UnifiedRow>,
@@ -542,18 +546,20 @@ fn repos_of(view: &SidebarView) -> BTreeMap<String, RepoIdentity> {
         let Some(context) = &group.core.project_context else {
             continue;
         };
-        by_project.insert(
-            context.project_id.clone(),
-            repo_identity(
-                context.git_remote_origin_url.as_deref(),
-                &context.path,
-                context
-                    .worktree
-                    .as_ref()
-                    .map(|worktree| worktree.parent_project_path.as_str()),
-                &group.core.title,
-            ),
+        let mut identity = repo_identity(
+            context.git_remote_origin_url.as_deref(),
+            &context.path,
+            context
+                .worktree
+                .as_ref()
+                .map(|worktree| worktree.parent_project_path.as_str()),
+            &group.core.title,
         );
+        // A bot's folder is named by the bot's id.
+        if let Some(bot) = &context.gbot {
+            identity.label.clone_from(&bot.name);
+        }
+        by_project.insert(context.project_id.clone(), identity);
     }
     by_project
 }
@@ -653,7 +659,13 @@ pub fn build_unified_sidebar_folded(
     let mut borrowed_rows: Vec<(MachineId, SessionView)> = Vec::new();
     let mut passing: BTreeSet<String> = BTreeSet::new();
     let mut own_copies: HashMap<SessionKey, usize> = HashMap::new();
+    // Those of a project that is not active, which go again unless their coordinator is listed.
+    let mut lent: HashSet<usize> = HashSet::new();
     let mut repo_icons = super::repo_icon::RepoIcons::default();
+    let active_facts = scope
+        .filter(|scope| scope.is_active_projects())
+        .map(|_| ActiveFacts::of_all(views.iter().map(|view| view.active_facts.as_ref())))
+        .unwrap_or_default();
     for machine in machines {
         options.machines.push(UnifiedFilterOption {
             key: machine_key(&machine.machine).to_string(),
@@ -668,9 +680,18 @@ pub fn build_unified_sidebar_folded(
                 || ((scope.every_machine || scope.machine == machine.machine)
                     && machine.spaces.is_some())
         });
-        let active_owners = scoped
-            .filter(|scope| scope.is_active_projects())
-            .map(|_| active_project_groups(machine.view, &folds.opened_last, now_ms));
+        let active_owners = scoped.filter(|scope| scope.is_active_projects()).map(|_| {
+            active_project_groups(machine.view, &active_facts, &folds.opened_last, now_ms)
+        });
+        // A thread whose own project is not active still nests under its coordinator's card.
+        let led_here = |key: &SessionKey| {
+            borrowed.contains(key)
+                || active_owners.as_ref().is_some_and(|(owners, led_from)| {
+                    led_from
+                        .get(key)
+                        .is_some_and(|leader| owners.get(leader) == Some(&Stay::Yes))
+                })
+        };
         if let Some(spaces) = machine.spaces.as_ref().filter(|_| scoped.is_none()) {
             let remote = (!machine.machine.is_local()).then(|| machine.label.clone());
             for space in spaces
@@ -709,11 +730,12 @@ pub fn build_unified_sidebar_folded(
                 .as_ref()
                 .map(|spaces| space_of_group(spaces, group));
             let mut only_header = false;
-            if let Some(owners) = &active_owners {
+            let mut only_threads = false;
+            if let Some((owners, _)) = &active_owners {
                 let owner = crate::sidebar_view::owner_project_group_id(&group.core.group_id)
                     .unwrap_or_else(|| group.core.group_id.clone());
                 match owners.get(&owner) {
-                    None => continue,
+                    None => only_threads = true,
                     Some(stay) => only_header = *stay == Stay::Passing,
                 }
             } else if let Some(scope) = scoped {
@@ -733,6 +755,12 @@ pub fn build_unified_sidebar_folded(
                 if !space_id.as_deref().is_some_and(same_space) {
                     continue;
                 }
+            }
+            let led = |session: &SessionView| {
+                !session.row.is_borrowed_thread() && session.row.key.as_ref().is_some_and(led_here)
+            };
+            if only_threads && !group.core.sessions.iter().any(led) {
+                continue;
             }
             let project_id = group
                 .space_project
@@ -755,7 +783,7 @@ pub fn build_unified_sidebar_folded(
                     ..RepoOption::default()
                 });
             entry.machine_labels.insert(machine.label.clone());
-            if let Some(project_id) = project_id {
+            if let Some(project_id) = project_id.filter(|_| !only_threads) {
                 entry.project_group_ids.insert(
                     ProjectKey {
                         machine: machine.machine.clone(),
@@ -778,12 +806,18 @@ pub fn build_unified_sidebar_folded(
                 if session.row.is_browser {
                     continue;
                 }
+                if only_threads && !led(session) {
+                    continue;
+                }
                 if session.row.is_borrowed_thread() {
                     borrowed_rows.push((machine.machine.clone(), session.clone()));
                     continue;
                 }
                 if borrowed.contains(key) {
                     own_copies.insert(key.clone(), rows.len());
+                    if only_threads {
+                        lent.insert(rows.len());
+                    }
                 }
                 rows.push(UnifiedRow {
                     machine: machine.machine.clone(),
@@ -819,6 +853,7 @@ pub fn build_unified_sidebar_folded(
         else {
             continue;
         };
+        lent.remove(&index);
         let own = &mut rows[index];
         own.lane = lane;
         own.shelf = unified_shelf(&session, settings, is_unified_draft(&session.row), now_ms);
@@ -827,6 +862,13 @@ pub fn build_unified_sidebar_folded(
         // The group stays its own computer's project (its icon, its worktree): only the drawn row
         // comes from the coordinator's lane.
         own.session = session;
+    }
+    if !lent.is_empty() {
+        let mut index = 0;
+        rows.retain(|_| {
+            index += 1;
+            !lent.contains(&(index - 1))
+        });
     }
     options.repos = repo_machines
         .into_iter()
@@ -881,11 +923,15 @@ pub fn build_unified_sidebar_folded(
     let rows = super::tree::nest_unified_rows(rows, folds, filter, settings, now_ms);
     let total = rows.len();
     let mut view = UnifiedSidebarView {
+        worker_order: super::tree::orders_of(&rows),
         passing,
         options,
         repo_icons: repo_icons.picked(),
         total,
-        deadline_ms: super::tree::tree_deadline_ms(&rows, now_ms),
+        deadline_ms: (views.iter().filter_map(|view| view.rows_wait_until_ms))
+            .map(|at| at as i64)
+            .chain(super::tree::tree_deadline_ms(&rows, now_ms))
+            .min(),
         ..Default::default()
     };
     for row in rows.into_iter().filter(|row| row.subtree_matched) {
@@ -1032,33 +1078,38 @@ fn tie_break(left: &UnifiedRow, right: &UnifiedRow) -> std::cmp::Ordering {
         .cmp(&right.session.row.sidebar_session_id)
 }
 
-/// The project groups of `view` that are active now (sidebar_view/active_projects.rs): a session
-/// of the project or of one of its session groups keeps it, and so does what the user opened last
-/// (`OpenedLast`).
+/// The project groups of `view` that are active now (sidebar_view/active_projects.rs), a project
+/// with one of its session groups, with what the user opened last (`OpenedLast`); and the threads
+/// listed in another project than their coordinator's, each with the coordinator's group.
 fn active_project_groups(
     view: &SidebarView,
+    facts: &ActiveFacts,
     opened: &OpenedLast,
     now_ms: u64,
-) -> HashMap<String, Stay> {
+) -> (HashMap<String, Stay>, HashMap<SessionKey, String>) {
     let mut owners = HashMap::new();
+    let mut groups = Vec::new();
     for group in &view.groups {
         let sessions = &group.core.sessions;
-        let rows = sessions.iter().map(|session| session.row.as_ref());
-        let (keeps, _) = crate::sidebar_view::active_projects::rows_keep_active(rows, now_ms);
         let owner = crate::sidebar_view::owner_project_group_id(&group.core.group_id)
             .unwrap_or_else(|| group.core.group_id.clone());
         let focused = sessions.iter().any(|session| session.is_focused);
         let here = opened.here(focused, group.core.is_active);
-        let stay = match keeps {
-            true => Stay::Yes,
-            false => opened.stay(&owner, sessions, here),
-        };
+        let stay = opened.stay(&owner, sessions, here);
         if stay != Stay::No {
-            let known = owners.entry(owner).or_insert(stay);
+            let known = owners.entry(owner.clone()).or_insert(stay);
             if stay == Stay::Yes {
                 *known = stay;
             }
         }
+        groups.push(ActiveGroup {
+            owner,
+            rows: sessions.iter().map(|it| it.row.as_ref()).collect(),
+            gbot: (group.core.project_context.as_ref()).and_then(|project| project.gbot.as_ref()),
+        });
     }
-    owners
+    let group_of = |project: &ProjectKey| project.to_sidebar_group_id();
+    let found = active_projects(&groups, facts, &group_of, now_ms);
+    owners.extend(found.until.into_keys().map(|owner| (owner, Stay::Yes)));
+    (owners, found.led_from)
 }

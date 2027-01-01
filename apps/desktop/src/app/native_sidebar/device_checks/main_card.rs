@@ -51,7 +51,7 @@ const ALL_YOURS: &str = "Connect only if all of these are yours.";
 pub(crate) struct MainCard {
     /// The look that counts: a newer connection starts the wait again.
     round: u64,
-    /// Saved computers this run connected, by machine id.
+    /// The saved computers this run connected, by machine id.
     connecting: HashMap<String, Instant>,
     /// Connected computers the last look had nothing to ask about, so a renewal reads nothing.
     looked: Vec<String>,
@@ -115,6 +115,8 @@ struct Found {
     unconfirmed: Option<String>,
     /// Computers whose Approve the card waits for, by server id.
     waiting: Vec<String>,
+    /// Computers whose ask ended without an answer since the last click: only the next one asks again.
+    unanswered: Vec<String>,
     /// The number of its last click, so only that one's wait goes on. 0 before the first.
     clicks: u32,
     /// Whether that click still has something to do or to wait for.
@@ -429,6 +431,7 @@ async fn find(
             .then(|| shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()))
             .flatten(),
         waiting: vec![],
+        unanswered: vec![],
         clicks: 0,
         at_work: false,
         off: vec![],
@@ -454,11 +457,30 @@ impl GhostexGpuiApp {
             && open.is_some_and(|open| open.joins.iter().any(|join| join.new.server == server))
     }
 
+    /// Whether every computer `found` would bring in is still saved and not on its way out: one
+    /// removed since it was looked up must not be offered again.
+    fn main_card_still_true(&self, found: &Found) -> bool {
+        let saved = self.saved_for_card();
+        let mut joins = found.joins.iter().map(|join| &join.new.machine);
+        joins.all(|machine| saved.iter().any(|one| one.machine == *machine))
+    }
+
+    /// A computer is being removed: the open card asks again without it.
+    pub(super) fn main_card_without_removed(&mut self, cx: &mut Context<Self>) {
+        let open = self.main_card.open.as_ref();
+        if open.is_some_and(|open| !self.main_card_still_true(open)) {
+            self.redraw_main_card(cx);
+        }
+    }
+
     /// Whether the card may open by itself now: it takes the keyboard, and its button must not be
     /// in reach of whoever looks at this screen from another device.
     fn main_card_may_open(&self, cx: &mut Context<Self>) -> bool {
+        let checks = &self.native_sidebar.checks;
         self.native_app_modal_kind().is_none()
             && !self.has_open_app_modal()
+            // Nor over the question about removing one.
+            && !(checks.open && checks.removal.is_some())
             // An Approve waiting for an answer comes first: the card would cover it.
             && self.app_notices.window.is_none()
             && crate::app::window_activation::may_take_keyboard(cx)
@@ -525,8 +547,8 @@ impl GhostexGpuiApp {
                     if app.main_card.round != round {
                         return true;
                     }
-                    // Somebody may have started to type while the others were asked.
-                    let free = app.main_card_may_open(cx);
+                    // Somebody may have started to type, or removed one, while the others were asked.
+                    let free = app.main_card_may_open(cx) && app.main_card_still_true(&found);
                     if free {
                         app.main_card.due = false;
                         app.show_main_card(found, cx);
@@ -560,6 +582,9 @@ impl GhostexGpuiApp {
                     }
                     return;
                 };
+                if !app.main_card_still_true(&found) {
+                    return app.redraw_main_card(cx);
+                }
                 let state = found.state.clone();
                 let clicks = app.next_click();
                 app.main_card.open = Some(Found { clicks, ..found });
@@ -653,12 +678,17 @@ impl GhostexGpuiApp {
         easy: EasyPick,
         cx: &mut Context<Self>,
     ) {
+        let open = self.main_card.open.as_ref();
+        if open.is_some_and(|open| !self.main_card_still_true(open)) {
+            return self.redraw_main_card(cx);
+        }
         let click = self.next_click();
         let Some(found) = self.main_card.open.as_mut() else {
             return;
         };
         (found.clicks, found.at_work) = (click, true);
         found.waiting.clear();
+        found.unanswered.clear();
         found.ticked = ticked;
         found.state.easy = easy;
         let asked = Instant::now();
@@ -717,7 +747,7 @@ impl GhostexGpuiApp {
                         (open.version, open.unconfirmed) = (None, None);
                         open.state.note = None;
                     }
-                    Self::finish_joins(app.collect_pair_remote_targets(), false, cx)
+                    Self::finish_joins(app.collect_pair_remote_targets(), false, vec![], cx)
                 }
                 Ok(false) => app.redraw_main_card(cx),
                 Err(error) => app.main_card_joined(&[], Some(error), false, cx),
@@ -788,16 +818,20 @@ impl GhostexGpuiApp {
                 _ if found.waiting.contains(&new.server) => {
                     found.waiting.retain(|server| *server != new.server);
                     answered = true;
+                    if matches!(ask, Some(OwnAsk::Unanswered)) {
+                        found.unanswered.push(new.server);
+                    }
                 }
                 _ => {}
             }
         }
+        let unanswered = found.unanswered.clone();
         if changed {
             let state = found.state.clone();
             self.draw_main_card(state, true, cx);
         }
         if answered {
-            Self::finish_joins(self.collect_pair_remote_targets(), false, cx);
+            Self::finish_joins(self.collect_pair_remote_targets(), false, unanswered, cx);
         }
         true
     }
@@ -908,7 +942,7 @@ impl GhostexGpuiApp {
             let said = |one: &Joined| one.done.is_err() && self.main_card.is_new(&one.machine);
             let row = state.rows.iter().find(|row| row.failed);
             if let Some(row) = row.filter(|_| !joined.iter().any(said)) {
-                self.dispatch_gpui_workspace_action_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Not connected to the others yet",
                     &row.line,
@@ -941,11 +975,6 @@ impl GhostexGpuiApp {
         if let Some(off) = off {
             line = format!("{line} {off}").trim().to_owned();
         }
-        self.dispatch_gpui_workspace_action_toast(
-            "success",
-            "Your computers are connected",
-            &line,
-            cx,
-        );
+        self.dispatch_gpui_sidebar_toast("success", "Your computers are connected", &line, cx);
     }
 }

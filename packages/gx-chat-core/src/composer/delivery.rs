@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use crate::composer::send::SendPhase;
 use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
-use crate::session::constants::unreachable_retry_delay_ms;
+use crate::session::constants::{unreachable_retry_delay_ms, SEND_RETRY_MAX_DELAY_MS};
 use crate::session::persistence::KeptSend;
 use crate::state::{
     ChatContext, ChatState, PendingSend, SendRetry, Submission, UnsentSend, TAKEN_SEND_IDS,
@@ -141,7 +141,7 @@ pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&s
     state.core.timers.arm(
         SEND_RETRY_TIMER,
         context.now_ms,
-        unreachable_retry_delay_ms(attempts - 1) as f64,
+        unreachable_retry_delay_ms(attempts - 1).min(SEND_RETRY_MAX_DELAY_MS) as f64,
     );
     state.core.timers.cancel(SEND_SLOW_TIMER);
     // The row says it; the error line and its Retry are for what the row cannot say.
@@ -487,6 +487,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         slow: false,
         resend: true,
         unsend: None,
+        start_paused: false,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);

@@ -224,6 +224,8 @@ pub(super) struct GrokState {
     pub(super) fatal_error: Option<String>,
     pub(super) last_error: Option<(String, Option<String>)>,
     pub(super) last_event_at_ms: i64,
+    /// The running Grok Build, by which an account switch knows the new one (accounts/restart_verification.rs).
+    pub(super) child_pid: u32,
     pub(super) child_exited: bool,
 }
 
@@ -276,6 +278,7 @@ impl GrokState {
             fatal_error: None,
             last_error: None,
             last_event_at_ms: now_ms(),
+            child_pid: 0,
             child_exited: false,
         }
     }
@@ -613,6 +616,7 @@ impl GrokState {
             "lastError": last_error,
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
+            "childPid": self.child_pid,
             "childExited": self.child_exited,
         })
     }

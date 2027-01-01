@@ -64,12 +64,15 @@ pub use bulk::{
 };
 pub(crate) use bulk::{has_busy_threads, MachineBulkSummary};
 pub use close::{
-    apply_close_answer, close_as_claude_cloud_sleep, close_optimistic_follow_ups, close_source,
-    owns_close_message, plan_close_request, CloseAnswer, CloseFollowUp, CloseRequest,
+    apply_close_answer, cascade_close_sessions, close_as_claude_cloud_sleep,
+    close_optimistic_follow_ups, close_source, closed_sessions_from_response,
+    failed_sessions_from_response, kept_open_sessions_from_response, owns_close_message,
+    plan_close_request, sort_sessions_children_first, CloseAnswer, CloseFollowUp, CloseRequest,
 };
+pub(crate) use close_confirm::coordinator_has_open_threads;
 pub use close_confirm::{
-    close_confirmation, close_confirmation_for, menu_row_asks_first, sidebar_close_targets,
-    CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
+    close_confirmation, close_confirmation_for, coordinator_open_workers, menu_row_asks_first,
+    sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use delayed_send::{delayed_send_seed, owns_delayed_send_command, plan_delayed_send_action};
 pub use flags::{
@@ -94,8 +97,9 @@ pub use group_working::{
     SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use lifecycle::{
-    apply_lifecycle_answer, owns_lifecycle_message, plan_lifecycle_request, FocusOptions,
-    LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest, LIFECYCLE_PATCH_TTL_MS,
+    apply_lifecycle_answer, owns_lifecycle_message, plan_lifecycle_request,
+    replacement_focus_excluding, FocusOptions, LifecycleAnswer, LifecycleCall, LifecycleFollowUp,
+    LifecycleRequest, LIFECYCLE_PATCH_TTL_MS,
 };
 pub use machine_disable::{
     owns_machine_disable_command, plan_machine_disable, MACHINE_DISABLE_SETTINGS_SOURCE,
@@ -111,7 +115,8 @@ pub use read_only::{
     REMOTE_SSH_OPEN_TARGET_IDS,
 };
 pub use recently_closed::{
-    session_history_id, session_is_restorable_on_close, RecentlyClosedSessions,
+    session_history_id, session_is_restorable_on_close, session_key_from_history_id,
+    RecentlyClosedSessions,
 };
 pub use reload::{
     owns_reload_message, plan_full_reload, reload_continues_after, ReloadPlan, RELOAD_MESSAGE_TYPES,
@@ -134,7 +139,9 @@ pub use resolve::{
     local_project_group_project_id, view_has_action_project,
     NATIVE_PROJECT_PATH_ACTION_MESSAGE_TYPE, NATIVE_PROJECT_PATH_ACTION_MESSAGE_VERSION,
 };
-pub use sleep_sweep::{running_local_session_ids, titlebar_sleep_inactive_ids};
+pub use sleep_sweep::{
+    running_local_session_ids, started_local_session_count, titlebar_sleep_inactive_ids,
+};
 pub use snooze::{
     apply_snooze_answer, iso_string_from_ms, owns_snooze_action, owns_snooze_message,
     plan_snooze_action, plan_snooze_request, SnoozeAction, SnoozeCall, SnoozeFollowUp,

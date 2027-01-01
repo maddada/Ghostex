@@ -90,22 +90,6 @@ pub fn migrate_sidebar_rail_autopilot_once() {
     );
 }
 
-/// Pins GBots on `sidebarRailPins` in an existing settings file, once, when the bots left the
-/// Ghostex AI entry for their own space (CDXC:GBots 2026-12-10 DECISION on
-/// `pin_gbots_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs). Its own marker,
-/// `sidebar-rail-gbots-pinned`.
-pub fn migrate_sidebar_rail_gbots_once() {
-    edit_settings_once(
-        ghostex_storage_paths().sidebar_rail_gbots_marker_file(),
-        ghostex_settings_catalog::pin_gbots_on_saved_rail_pins,
-        (
-            "saved rail pins, gbots pinned",
-            "no saved rail pins without gbots",
-        ),
-        "pin GBots on the rail",
-    );
-}
-
 /// Takes Devices off the saved rail pins once, when it moved into Settings (CDXC:RemoteMachines
 /// 2026-12-14 DECISION on `unpin_remote_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
 /// Its own marker, `sidebar-rail-devices-unpinned`, so it also reaches a file the 2026-12-13 pin
@@ -313,7 +297,6 @@ pub fn skip_rail_steps_on_a_new_rail() {
         paths.sidebar_rail_settings_marker_file(),
         paths.sidebar_rail_usage_marker_file(),
         paths.sidebar_rail_autopilot_marker_file(),
-        paths.sidebar_rail_gbots_marker_file(),
         paths.sidebar_rail_devices_marker_file(),
         paths.sidebar_rail_remote_screen_marker_file(),
         paths.sidebar_rail_freefall_marker_file(),

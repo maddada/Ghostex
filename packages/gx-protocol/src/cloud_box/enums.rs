@@ -159,7 +159,7 @@ impl CloudBoxBootStep {
     /// The card's line text.
     pub fn label(&self) -> &str {
         match self {
-            Self::CheckCap => "Checking your spending cap",
+            Self::CheckCap => "Checking your spending limit",
             Self::Create => "Starting the box",
             Self::Boot => "Starting Ghostex on the box",
             Self::Secrets => "Sending logins and secrets",

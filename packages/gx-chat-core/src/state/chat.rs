@@ -86,6 +86,12 @@ pub struct CoreState {
     /// The Inbox reply arrow setting (`chatInboxReplyArrow` set to `chat`), from the chat settings or the latest
     /// read; off by default, which keeps the small reply form.
     pub inbox_reply_in_chat: bool,
+    /// The Tapping an answer setting (`chatAnswerTap` set to `chat`), from the chat settings or the
+    /// latest read; off by default, which sends a tapped answer (`questions/box_answers.rs`).
+    pub answer_tap_in_chat: bool,
+    /// This chat's gxserver can queue a message already paused, which that setting needs: it says
+    /// so by sending the setting with its reads. An older one never does.
+    pub answer_tap_supported: bool,
     /// The Picking a model setting (`chatModelPickScope` set to `session`), from the chat settings
     /// or the latest read; off by default, which makes a pick the agent's default for new chats
     /// (`model_pick_scope` in menus/picker/model_picker.rs).
@@ -134,6 +140,13 @@ pub struct CoreState {
     /// redraw and the accounts poll wait until it is shown
     /// ([`crate::session::timers::held_while_hidden`]). False until a host says otherwise.
     pub hidden: bool,
+    /// The chat is shown, but its window is minimized or fully covered
+    /// ([`crate::Event::WindowCovered`]), so the reads that start git wait
+    /// ([`crate::session::timers::held_while_covered`]). False until a host says otherwise.
+    pub window_covered: bool,
+    /// The host says when somebody looks at the where line's card (`{type: "wherePill", do: "look"}`),
+    /// so its counts, which start git, are read only then. False until a host says otherwise.
+    pub counts_on_look: bool,
     /// Whether this chat is the focused chat pane ([`crate::Event::Focus`]). `None` until a host
     /// reports focus explicitly, in which case visibility (`!hidden`) decides focus.
     pub focused: Option<bool>,
@@ -391,25 +404,19 @@ impl CoreState {
         }
     }
 
-    /// Milliseconds until the earliest deadline the host must wake for. A hidden chat's held
-    /// timers do not count ([`crate::session::timers::held_while_hidden`]).
+    /// Milliseconds until the earliest deadline the host must wake for. The timers held for a
+    /// hidden chat or a covered window do not count ([`held_timer`]).
     pub fn next_wake_ms(&self, now_ms: f64) -> Option<u64> {
-        if self.hidden {
-            self.timers
-                .next_wake_ms_except(now_ms, crate::session::timers::held_while_hidden)
-        } else {
-            self.timers.next_wake_ms(now_ms)
-        }
+        let (hidden, covered) = (self.hidden, self.window_covered);
+        self.timers
+            .next_wake_ms_except(now_ms, |key| held_timer(key, hidden, covered))
     }
 
-    /// Takes the timers due at `now_ms` off the table, leaving a hidden chat's held ones armed.
+    /// Takes the timers due at `now_ms` off the table, leaving the held ones armed.
     pub fn take_due_timers(&mut self, now_ms: f64) -> Vec<String> {
-        if self.hidden {
-            self.timers
-                .due_except(now_ms, crate::session::timers::held_while_hidden)
-        } else {
-            self.timers.due(now_ms)
-        }
+        let (hidden, covered) = (self.hidden, self.window_covered);
+        self.timers
+            .due_except(now_ms, |key| held_timer(key, hidden, covered))
     }
 
     /// Whether one of this dispatch's due timers is `key`.
@@ -481,4 +488,11 @@ impl CoreState {
         self.operation_error = None;
         self.operation_error_code = None;
     }
+}
+
+/// Whether the timer `key` waits while the chat is `hidden` or its window is `covered`
+/// ([`crate::session::timers::held_while_hidden`], [`crate::session::timers::held_while_covered`]).
+fn held_timer(key: &str, hidden: bool, covered: bool) -> bool {
+    use crate::session::timers::{held_while_covered, held_while_hidden};
+    (hidden && held_while_hidden(key)) || (covered && held_while_covered(key))
 }

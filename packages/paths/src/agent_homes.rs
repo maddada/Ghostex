@@ -22,9 +22,7 @@ Windows' known Profile folder ignores USERPROFILE, so a test copy whose launcher
 SEE-ALSO: packages/owner-keys/src/lib.rs (`opted_in_to_file_store`, the full test for a test copy; this crate does not depend on it).
 */
 fn codex_profile_dir() -> Option<PathBuf> {
-    let test_copy = std::env::var_os("GHOSTEX_OWNER_KEYS_STORE").is_some_and(|it| it == "file")
-        && crate::nonempty_env_path("GHOSTEX_HOME").is_some();
-    if test_copy {
+    if crate::test_isolation::is_active() || crate::home_env::is_test_copy() {
         crate::nonempty_env_path("USERPROFILE")
     } else {
         windows_profile_dir()
@@ -48,11 +46,8 @@ pub fn codex_default_home_from(
 /// profile turns off), else `codex_default_home`.
 pub fn codex_home(home_dir: &Path, respect_environment: bool) -> PathBuf {
     respect_environment
-        .then(|| std::env::var_os("CODEX_HOME"))
+        .then(|| crate::home_env::env_dir_for_home(home_dir, "CODEX_HOME"))
         .flatten()
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
         .unwrap_or_else(|| codex_default_home(home_dir))
 }
 
@@ -67,11 +62,8 @@ pub fn claude_user_home(home_dir: &Path) -> PathBuf {
         home_dir,
         &crate::user_home_dir(),
         cfg!(windows)
-            .then(|| std::env::var_os("USERPROFILE"))
-            .flatten()
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute()),
+            .then(|| crate::nonempty_env_path("USERPROFILE"))
+            .flatten(),
     )
 }
 

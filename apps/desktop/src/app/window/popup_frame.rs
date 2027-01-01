@@ -333,6 +333,8 @@ pub(crate) fn dialog_windows(cx: &gpui::App) -> Vec<gpui::AnyWindowHandle> {
 
 /// CDXC:PlatformSupport 2026-09-23 WHY:
 /// Windows menus and borderless child dialogs must be tool popups. Normal app windows are eligible for FancyZones' last-zone placement, which moved both the chat model menu and Add Worktree dialog to the main window's top-left despite correct requested bounds.
+/// CDXC:PlatformSupport 2027-01-01 DECISION:
+/// User: "why is the live page pop up window and other catch up windows not like a regular window on windows so when i drag them they aren't able to be snapped left/right etc ... fix pls but keep it floating". So a resizable one (`WindowOptions::is_resizable`) gets the frame Windows snaps by and is no tool window, while it stays owned by its main window and floats above it (gpui_windows window.rs, `snaps`). Everything else here stays a tool popup, and a snapped size is never the remembered one (`platform::window_snapped`).
 /// CDXC:PlatformSupport 2026-09-24 WHY:
 /// Linux tiling managers need transient ownership before mapping; borderless Normal windows still tile. Floating preserves outside-click dismissal and session switching, which Dialog would block. Each Linux caller supplies x11_parent explicitly.
 pub(crate) fn child_window_kind() -> gpui::WindowKind {

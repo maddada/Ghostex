@@ -54,6 +54,9 @@ static VISUAL: std::sync::LazyLock<PageCardVisual> = std::sync::LazyLock::new(||
 });
 
 const CARD_GROUP: &str = "chat-page-card";
+/// The widest a waiting page of a coordinator's thread is, about 60% of the chat, beside the small
+/// rows around it (gx-chat-core `transcript/inbox_deliveries.rs`).
+const DELIVERED_WIDTH: f32 = 460.0;
 /// How long after the card opens its page in the floating window it asks for the new picture.
 const PICTURE_AFTER_OPEN: Duration = Duration::from_secs(4);
 
@@ -447,12 +450,12 @@ impl NativeChatView {
         // When, for the words left of Answered (gx-chat-core page_answers.rs `answered_times`).
         let answered_at = page_id
             .as_deref()
-            .filter(|_| answered)
+            .filter(|_| answered && !self.delivered_row)
             .and_then(|page_id| self.page_time("pageAnsweredAt", page_id));
-        // An unfinished page's card says when it was sent.
+        // An unfinished page's card says when it was sent, unless the line over it does.
         let sent_at = page_id
             .as_deref()
-            .filter(|_| !answered)
+            .filter(|_| !answered && !self.delivered_row)
             .and_then(|page_id| self.page_time("pageSentAt", page_id));
         // Answered, with the reader's answers card right under it, which names the page and opens
         // it again (Q2995).
@@ -595,6 +598,56 @@ impl NativeChatView {
         let resolved = answered || (canceled && !is_updating) || replaced || fully_withdrawn;
         let waiting = waiting.filter(|_| !resolved);
         let later = later && !resolved;
+        // A thread's page the reader is done with is the small row every other delivery is
+        // (gx-chat-core `transcript/inbox_deliveries.rs`).
+        let seen = canceled && seen_only;
+        if self.delivered_row && (answered || (seen && !replaced && !is_user_withdrawn)) {
+            let menu = self.page_menu_rows(
+                page_id.as_deref(),
+                &page.url,
+                &crate::app::screenshot_mode::real_piece(&page.title, real_title.as_deref()),
+                &page.title,
+                false,
+                seen,
+            );
+            let delivery = super::inbox_delivery_card::Delivery {
+                key: key.to_string(),
+                icon: "titlebar/file.svg",
+                tooltip: if answered {
+                    "Pings \u{b7} Live page"
+                } else {
+                    "Finished \u{b7} Live page"
+                }
+                .to_string(),
+                title: page.title.clone(),
+                time: self.delivered_time.clone(),
+                picture: page_id
+                    .as_deref()
+                    .and_then(|id| self.page_thumbnail(id, &page.url, answered, p.light, cx))
+                    .map(|(image, _)| (image, v.thumbnail_width / v.thumbnail_height)),
+                happened: if answered {
+                    "You answered"
+                } else {
+                    "You looked at it"
+                }
+                .to_string(),
+                menu,
+            };
+            return self.inbox_card(
+                delivery,
+                move |chat, _, cx| {
+                    chat.open_page_card(
+                        page.url.clone(),
+                        page.title.clone(),
+                        page.file.clone(),
+                        page_id.clone(),
+                        cx,
+                    )
+                },
+                p,
+                cx,
+            );
+        }
         let collapsible = p.collapse_page_cards && !resolved;
         let fold_key = format!("page-card:{key}");
         let expanded = !collapsible || self.is_expanded(&fold_key, false);
@@ -1025,6 +1078,9 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .w_full()
+            .when(self.delivered_row, |card| {
+                card.max_w(px(DELIVERED_WIDTH * s))
+            })
             .min_w_0()
             .overflow_hidden()
             .bg(window_bg)
@@ -1190,7 +1246,7 @@ impl NativeChatView {
     }
 
     /// The card's ⋯, while the pointer is over the card.
-    fn hover_menu_button(
+    pub(super) fn hover_menu_button(
         &self,
         key: &str,
         rows: &[Value],
@@ -1202,7 +1258,7 @@ impl NativeChatView {
     }
 
     /// Keeps which card the pointer is over (`hovered_page_card`).
-    fn page_card_hover(
+    pub(super) fn page_card_hover(
         &self,
         key: &str,
         cx: &Context<Self>,
@@ -1401,7 +1457,7 @@ impl NativeChatView {
                 ),
             }));
             rows.push(json!({
-                "label": "Dismiss",
+                "label": "Discard",
                 "iconPath": "titlebar/x.svg",
                 "command": {"type": "cancelQuestion", "id": page_id},
             }));

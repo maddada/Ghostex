@@ -248,6 +248,8 @@ fn own_message(state: &ChatState, row: &Value) -> Option<Vec<Piece>> {
         })
         .find_map(
             |(_, message)| match crate::composer::sent_history::card(message) {
+                // Merge and Not yet are presses about other work, not what this was asked with.
+                Some(card) if is_merge_answer(&card.text) => None,
                 Some(card) => {
                     let words =
                         crate::transcript::page_answers::split_all_page_answers(&card.text).1;
@@ -256,6 +258,14 @@ fn own_message(state: &ChatState, row: &Value) -> Option<Vec<Piece>> {
                 None => pictures_only(message),
             },
         )
+}
+
+/// Whether a message is only the press of a merge question's button, with no words of the user's.
+fn is_merge_answer(text: &str) -> bool {
+    crate::transcript::card_reply::read(text).is_some_and(|answer| {
+        matches!(answer.note.as_str(), "Approved" | "Not yet")
+            && answer.reply.is_some_and(|reply| reply.pressed)
+    })
 }
 
 /// "Image #1 Image #2" for a message of the user's that is pictures and no words, which
@@ -332,5 +342,25 @@ mod tests {
             { "type": "image-ref", "path": "/a.png" }, { "type": "image-ref", "path": "/b.png" }
         ]);
         assert_eq!(asked_in(pictures).unwrap(), "Image #1 Image #2");
+    }
+
+    #[test]
+    fn the_answer_to_a_merge_is_not_what_was_asked() {
+        let before = |answer: &str| {
+            let mut state = ChatState::default();
+            state.messages.composed = [("a", "make the shade beds clearer"), ("b", answer)]
+                .map(|(id, words)| {
+                    std::sync::Arc::new(message(id, json!([{ "type": "text", "text": words }])))
+                })
+                .to_vec();
+            own_message(&state, &json!({ "at": 5 })).map(|words| words_of(&words))
+        };
+        for pressed in [
+            "The user approved S1 \"Plant photos\" (https://github.com/acme/web/pull/431). Go ahead: merge what is still waiting to be merged. That is only pull request 431.",
+            "The user said Not yet to merging S5 \"Seed list\" (https://github.com/acme/web/pull/434). Don't merge it. Leave it open, and ask again when something changed.",
+        ] {
+            assert_eq!(before(pressed).unwrap(), "make the shade beds clearer");
+        }
+        assert_eq!(before("and the frost").unwrap(), "and the frost");
     }
 }

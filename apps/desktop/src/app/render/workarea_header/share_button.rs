@@ -140,7 +140,7 @@ impl GhostexGpuiApp {
                 .hover(|this| this.bg(titlebar_button_hover_color()))
                 .child(
                     crate::app::helpers::titlebar::header_pins_look::header_icon_at(
-                        "titlebar/users.svg",
+                        ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH,
                         text,
                         scale,
                     ),

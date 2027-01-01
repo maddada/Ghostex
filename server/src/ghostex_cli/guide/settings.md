@@ -16,6 +16,7 @@ How to use this file:
 ### General
 
 - **Language** `language` (one of en | id | ru | zh-CN | ja | fr | de | pt-BR | es | pl | tr; default en): The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English. Option labels: en = English, id = Bahasa Indonesia, ru = Русский, zh-CN = 简体中文, ja = 日本語, fr = Français, de = Deutsch, pt-BR = Português (Brasil), es = Español, pl = Polski, tr = Türkçe.
+- **Time format** `timeFormat` (one of 12h | 24h; default 12h): How Ghostex and your agents write the time of day, on all your computers and your phone. Option labels: 12h = 1:30 PM, 24h = 13:30.
 - **How often do you use agents in the terminal?** `agentsInTerminal` (one of rarely | sometimes | daily; default (empty)): Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay. Option labels: rarely = Rarely, sometimes = Sometimes, daily = Daily.
 ### Text and size
 
@@ -59,10 +60,12 @@ How to use this file:
 - **Send when you pick an answer** `chatSendOnPick` (boolean, default false) [power user flag]: When a question card asks one question, picking an answer sends it right away, without Send answers. Cards with several questions, multiple-choice questions, Other and text answers still wait for Send.
 - **Unsend** `chatUnsend` (boolean, default true): Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button, and 5 seconds also when this is off. A question you answer in its own chat goes right away. Your phone follows this switch.
 - **Unsend for** `chatUnsendSeconds` (number 1 to 60 step 1 default 5): How many seconds a message or an answer waits before the agent gets it, from 1 to 60.
+- **Send right away with a shortcut** `chatSkipUnsendKey` (boolean, default false): On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.
 - **Queue while working** `chatQueueWhileWorking` (boolean, default false) [power user flag]: While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.
 - **Send form answers** `chatAnswersWaitForIdle` (boolean, default false) [power user flag]: Right away: answers from Ghostex forms and Live pages go like a normal chat message, which the agent can read after its current tool call finishes. After the turn: they wait until the agent finishes its turn.
 - **Open Live pages in** `chatPageOpenTarget` (one of popup | files | system-browser; default popup) [power user flag]: Where a Live page an agent shows in chat, such as a mockup or a comparison, opens when you click its card: a popup over the chat, the Files view, or your default web browser. Answers you send from the page reach the agent the same way in all three. The phone always opens pages in its own viewer. Option labels: popup = Popup, files = Files, system-browser = System browser.
 - **Inbox reply arrow** `chatInboxReplyArrow` (one of form | chat; default form) [power user flag]: What the reply arrow on an Inbox row does: open the small reply form, or put what it asks in the chat box as a pill, as Reply in chat box does. The phone follows this too. Option labels: form = Open the reply form, chat = Reply in the chat.
+- **Tapping an answer** `chatAnswerTap` (one of send | chat; default send) [power user flag]: What tapping an answer in a chat or its Inbox does: send it right away, or put it in the chat box, where you can add words and send several answers together. What you were writing waits in the queue, paused, and comes back once the answers are sent. A tapped answer goes straight to the worker who asked. From the chat box it goes to the coordinator first, which uses more tokens. Approvals, and answers in Catch up and the sidebar's Inbox, are always sent right away. The phone follows this too. Option labels: send = Send it, chat = Put in chat.
 - **Read aloud voice** `readAloudVoice` (text: the id of a voice installed on this computer (on a Mac, for example `com.apple.voice.compact.en-US.Samantha`), easiest picked on its Settings row; default (empty), the system voice): The voice Read aloud speaks the agent's replies with: System voice, or one of the voices installed on this computer. Add voices in your computer's speech or accessibility settings. The phone has its own Voice in its Settings > Chat. Only on macOS.
 - **Read aloud speed** `readAloudRate` (number one of 0.75 | 1 | 1.25 | 1.5 | 2; default 1): How fast Read aloud speaks, from 0.75× to twice as fast. Ghostex in a browser uses it too; the phone has its own Speed. Option labels: 0.75 = 0.75×, 1 = 1×, 1.25 = 1.25×, 1.5 = 1.5×, 2 = 2×.
 - **Read aloud** `readAloudUnavailable` (Settings UI row without a settings key; use `ghostex settings open`): Read aloud can't speak on this computer, so it has no controls here. It works in the Ghostex phone app and in Ghostex in a browser connected to this computer. Only on Windows and Linux.
@@ -79,9 +82,14 @@ How to use this file:
 - **Terminal button in the chat box** `chatComposerTerminalButton` (boolean, default true) [power user flag]: Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem.
 - **Context ring in the phone's chat box** `chatComposerContextRing` (boolean, default true) [power user flag]: Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it.
 - **Maximize chat box button** `chatComposerMaximize` (boolean, default true) [power user flag]: Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu.
+- **Lines in the chat box** `chatComposerMinLines` (number 1 to 6 step 1 default 1): How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat.
 - **Chat box matches transcript width** `chatComposerMatchesTranscriptWidth` (boolean, default false) [power user flag]: When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.
 - **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.
 - **Interrupt with** `sessionChatConfirmEscapeInterrupt` (boolean, default true) [power user flag]: While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.
+- **Tab indents** `chatTabIndents` (boolean, default false) [power user flag]: Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.
+
+To leave the chat box with the keyboard, press Shift+Tab on a line without an indent.
+- **Tab indents by** `chatTabIndentsTwoSpaces` (boolean, default false) [power user flag]: How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.
 - **Tab to queue** `chatTabQueues` (boolean, default true) [power user flag]: Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.
 - **Auto List** `chatAutoList` (boolean, default false) [power user flag]: On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.
 - **Branch changed card** `chatBranchChangedCard` (boolean, default false) [power user flag]: When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.
@@ -98,10 +106,8 @@ How to use this file:
 - **Show who sent each message** `chatShowMessageSender` (boolean, default false) [power user flag]: Put the agent's name and model above each final reply, and "You" above your own messages.
 - **Message spacing** `chatMessageSpacing` (one of default | compact; default default) [power user flag]: Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover. Option labels: default = Default, compact = Compact.
 - **Show file edit previews** `sessionChatFileEditPreviews` (boolean, default false) [power user flag]: Show the first seven code lines in each file edit. Turn off to show only the path and change counts.
-- **New chats open in** `sessionChatDetailedView` (boolean, default false): Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.
-- **Other chats open in Quiet View** `chatQuietViewChats` (boolean, default true): Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.
-- **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default false): While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.
-- **Calm Quiet View** `chatQuietViewCalm` (boolean, default false) [power user flag]: Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.
+- **New chats open in** `sessionChatDetailedView` (one of summary | normal | detailed; default normal): Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat. Option labels: summary = Summary, normal = Normal, detailed = Detailed.
+- **Expand the last turn** `chatQuietViewExpandLast` (boolean, default false): While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.
 - **Varied thinking words** `chatVariedWorkingWords` (boolean, default false) [power user flag]: While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking.
 - **Copy on select** `chatCopyOnSelect` (boolean, default false) [power user flag]: Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected.
 - **Type to reply** `chatTypeToReply` (boolean, default true) [power user flag]: With text selected in a chat message, start typing to open the Reply box with what you type in it, without clicking Reply first.
@@ -126,6 +132,7 @@ How to use this file:
 - **Spaces** `sidebarSpacesEnabled` (boolean, fallback true for older profiles; reset and new installs: false): Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.
 - **Show the Active projects star in the Spaces bar** `sidebarActiveProjects` (boolean, default true) [power user flag]: Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.
 - **Tint the app with the Space's colour** `sidebarSpaceTint` (boolean, default true) [power user flag]: Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.
+- **Click a project to open it** `sidebarProjectClickOpens` (boolean, default true): The first click on a project brings back its chats as you left them, and a second click folds or unfolds it. The arrow beside its name folds and unfolds right away. Turn off to fold and unfold with every click. GBots always open first.
 - **New session button** `sidebarShowNewSessionButton` (boolean, default true) [power user flag]: Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one.
 - **Always show new session on headers** `sidebarHeaderNewSessionAlwaysShown` (boolean, default false) [power user flag]: Keep the new chat button and its menu on every project and group header, not only while you point at the header, so a new session starts where you click.
 - **Card details: project icons** `showProjectIcons` (boolean, default true) [power user flag]: Show project artwork or a square with the project’s first letter beside project names.
@@ -350,7 +357,6 @@ How to use this file:
 ### Grok Bot
 
 - **Grok Bot start page** `grokWebStartPage` (text, default https://grok.com/): The page the Grok Bot view opens on, for every Grok Bot login: grok.com, or a page of your own such as one of your Grok bots. Left empty, or not a web address, it opens grok.com. Shown while the Grok Bot extension is on.
-- **Grok Bot logins** `grokWebLogins` (structured value; change it in Settings, not with `ghostex settings set`): The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on.
 ## Themes (tab `theme`)
 
 ### Interface
@@ -415,11 +421,15 @@ How to use this file:
 ### Updates
 
 - **Update all** `updatesUpdateAll` (Settings UI row without a settings key; use `ghostex settings open`): Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.
-- **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
+- **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
 - **Check now** `updatesCheckNow` (Settings UI row without a settings key; use `ghostex settings open`): Checks everything for a newer version now (Ghostex, agents, tools and extensions), whatever Checking for updates says.
 ### Up to date
 
 - **Up to date** `updatesUpToDate` (Settings UI row without a settings key; use `ghostex settings open`): Everything already current, and the agents Ghostex can't read the version of, with a button that runs their own updater.
+### This version
+
+- **What's New** `updatesWhatsNew` (Settings UI row without a settings key; use `ghostex settings open`): Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.
+- **Downgrade** `updatesDowngrade` (Settings UI row without a settings key; use `ghostex settings open`): Goes back to one of the five versions before this one when something isn't working right. You say what is broken first, which becomes a public issue on GitHub, then pick the version; Ghostex copies your data, installs it and restarts by itself. Chats and projects stay.
 ### Release notes
 
 - **Release notes on GitHub** `updatesReleaseNotes` (Settings UI row without a settings key; use `ghostex settings open`): Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).
@@ -478,16 +488,17 @@ How to use this file:
 - **compactBeforeSendingChoice** `compactBeforeSendingChoice` (text, default send) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatUnsendAsked** `chatUnsendAsked` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatUnsendStartedOff** `chatUnsendStartedOff` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **chatUnsendWaits** `chatUnsendWaits` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageKeepOpen** `chatPageKeepOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageZoomLevel** `chatPageZoomLevel` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **coordinatorChecksByProject** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
-- **coordinatorBoardCollapsedColumns** `coordinatorBoardCollapsedColumns` (text, default done) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **customSidebarTitlebarLightBackgroundColor** `customSidebarTitlebarLightBackgroundColor` (text, default #f4f4f5) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowOpensWindows** `flowOpensWindows` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowWayBackShown** `flowWayBackShown` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **hotkeys** `hotkeys` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **customViewTemplates** `customViewTemplates` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **viewScopes** `viewScopes` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
+- **builtInViewOrder** `builtInViewOrder` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **customWorkspaceOpenTargets** `customWorkspaceOpenTargets` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **workspaceOpenTargetAvailability** `workspaceOpenTargetAvailability` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **workspaceOpenTargetHiddenIds** `workspaceOpenTargetHiddenIds` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
@@ -525,6 +536,7 @@ How to use this file:
 
 - **Accounts, usage stats and automatic continuation** `accounts` (Settings UI row without a settings key; use `ghostex settings open`): Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, pause or resume an account, what needs you, new chats start on, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.
 - **Account usage in the sidebar** `accountTitlebarUsage` (Settings UI row without a settings key; use `ghostex settings open`): Show or hide usage stats for saved Claude, Codex, Grok Build, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.
+- **Grok Bot logins** `grokWebLogins` (structured value; change it in Settings, not with `ghostex settings set`): The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.
 - **Continue on Opus when Fable runs out** `claudeFableFallbackToOpus` (boolean, default true) [not agent-writable]: When a Claude session on Fable hits its limit and no account set to Automatically has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.
 - **Auto-redeem expiring Claude resets** `claudeAutoRedeemExpiringResets` (boolean, default false) [not agent-writable]: Ghostex automatically uses a banked Claude reset 5 minutes before it expires, so it isn't lost.
 - **Also use expiring Claude resets at a limit** `claudeAutoRedeemResetsAtLimit` (boolean, default false) [power user flag, not agent-writable]: When you hit a Claude usage limit and a banked reset expires within 24 hours, Ghostex automatically uses it right away instead of waiting for its last 5 minutes. Needs Auto-redeem expiring Claude resets.
@@ -538,11 +550,12 @@ How to use this file:
 
 ### Thread models
 
-- **Large and complex work** `coordinatorWork-large` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.
-- **Hard, focused work** `coordinatorWork-focused` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.
-- **Simple work** `coordinatorWork-simple` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.
+- **Large and complex work** `coordinatorWork-large` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.
+- **Hard, focused work** `coordinatorWork-focused` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.
+- **Simple work** `coordinatorWork-simple` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.
 ### When usage runs low
 
+- **Go on with the next model** `coordinatorCarryOn` (Settings UI row without a settings key; use `ghostex settings open`): With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.
 - **When an agent runs low** `coordinatorLowUsage` (Settings UI row without a settings key; use `ghostex settings open`): Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.
 - **Switch to** `coordinatorLowUsageAgent` (Settings UI row without a settings key; use `ghostex settings open`): With Switch agent: the agent new threads move to, on its model and effort for each kind of work.
 ### Where threads run
@@ -558,8 +571,6 @@ How to use this file:
 - **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
-- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
-- **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
 ## Agent Permissions (tab `permissions`)
 
 ### How much agents may do
@@ -682,13 +693,13 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 New, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own. Only on Linux.
 - **Default model** `agentDefaultModels` (structured value; change it in Settings, not with `ghostex settings set`): Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.
-- **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.
+- **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.
 - **Opens as** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
 ### For every agent
 
 - **Follow new model versions** `agentModelsFollowNewest` (boolean, default true): Your Default model, the last model you picked in chat, and the models saved for coordinators, Autopilot, automations, GBots and titles start on the newest version of that model your agent offers, such as Opus 5.6 for Opus 5.5. 1M context and effort stay. Chats already running or resumed keep their model, and a model you type with /model or --model runs as typed.
 - **Lean Codex workers** `leanCodexWorkers` (boolean, default false) [power user flag]: Codex threads a coordinator starts, and Codex sessions another session starts to report to it, run without Codex's own computer use, browser use, image generation, apps and plugins, so each request is about 12% smaller and they start faster. Sessions you start yourself keep all of them. Applies to sessions started or resumed after you change it.
-- **Compact chats above** `claudeIdleCompactAbove` (one of 100000 | 200000 | 300000 | 400000 | 500000; default 200000): The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait. Option labels: 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
+- **Compact chats above** `claudeIdleCompactAbove` (one of 100000 | 200000 | 300000 | 400000 | 500000; default 200000): The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction. Coordinators, leads and chats with a standing role can compact at a quiet moment. For Claude Code in those roles, the default is 250K unless you saved a size. Option labels: 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Offer to compact before sending** `compactBeforeSendingAbove` (one of auto | 200000 | 300000 | 400000 | 500000; default auto): After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never. Option labels: auto = Automatic, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Offer to compact before sending: on or off** `offerCompactBeforeSending` (boolean, default true): Whether sending to a big chat after a long break offers to compact it first. Off is Never in the Offer to compact before sending row, and what the card's Don't ask again: Always sets; compactBeforeSendingAbove is the size it asks at.
 - **Agent approvals: Full permissions** `agentAcceptAllEnabled` (boolean, default false): The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.
@@ -817,7 +828,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 
 - **Stop idle boxes after** `cloudBoxesIdleStopMinutes` (number 1 to 1440 step 1 one of 5 | 10 | 15 | 30 | 60 | 120; default 15): A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it. Option labels: 5 = 5 minutes, 10 = 10 minutes, 15 = 15 minutes, 30 = 30 minutes, 60 = 1 hour, 120 = 2 hours.
 - **Delete archived boxes after** `cloudBoxesDeleteStoppedAfterDays` (number 1 to 365 step 1 one of 1 | 3 | 7 | 14 | 30; default 7): When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it. Option labels: 1 = 1 day, 3 = 3 days, 7 = 7 days, 14 = 14 days, 30 = 30 days.
-- **Start boxes from your phone** `cloudBoxesPhoneStartEnabled` (boolean, default false): Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.
+- **Start boxes from your phone** `cloudBoxesPhoneStartEnabled` (boolean, default false): Keep your provider key, the accounts your boxes may use, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.
 ### More providers (agentbox)
 
 - **Set it up for me** `agentboxSetUpForMe` (Settings UI row without a settings key; use `ghostex settings open`): Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes. Only on macOS and Linux.
@@ -845,7 +856,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 
 ### Views
 
-- **Arrange views** `titlebarViewOrder` (structured value; change it in Settings, not with `ghostex settings set`): Reorder built-in, extension, and custom views. New tabs open in this order, and Option+1 through Option+9 follow the tabs in the view panel.
+- **Arrange views** `titlebarViewOrder` (structured value; change it in Settings, not with `ghostex settings set`): Reorder the views you added: websites, extensions, and custom views. In an empty pane, the keys 1 to 9 open them in this order. Option+1 through Option+9 follow the tabs in the view panel.
 - **Hide VS Code view** `codeViewTabHidden` (boolean, default true): Stop offering the VS Code view, so it is missing from the view panel tab strip, its + menu and the view picker.
 - **Hide Browser view** `browserViewTabHidden` (boolean, default false): Stop offering the Browser view, so it is missing from the view panel tab strip, its + menu and the view picker.
 - **Hide Beads view** `kanbanViewTabHidden` (boolean, default true): Stop offering the Beads view and hide Settings > Beads from the sidebar, view panel tab strip, + menu and view picker. Off by default; turn Beads on in Settings > Extensions > Views (or with `ghostex features on Beads`).
@@ -891,7 +902,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Automate** `automate` (Settings UI row without a settings key; use `ghostex settings open`): Turn repeatable project routines into simple workflows you can run whenever you need them.
 - **Bots** `bots` (Settings UI row without a settings key; use `ghostex settings open`): Swap the sidebar to your Hermes agents: one row each, with a new session one click away. Needs the Hermes CLI.
 - **Bot automations** `botAutomations` (Settings UI row without a settings key; use `ghostex settings open`): A feed of every Hermes cron run, one channel per job, opened from the Bots sidebar. Needs Bots.
-- **GBots** `gbots` (Settings UI row without a settings key; use `ghostex settings open`): Your own team of bots with their own space on the rail, each with its own instructions and memory, running on any agent you have turned on.
+- **GBots** `gbots` (Settings UI row without a settings key; use `ghostex settings open`): Your own team of bots, each a row in the sidebar in any Space you like, with its own instructions and memory, running on any agent you have turned on.
 - **Files** `docs` (Settings UI row without a settings key; use `ghostex settings open`): Browse your project’s notes, plans, and reference files together in one focused reading space.
 - **Changes** `changes` (Settings UI row without a settings key; use `ghostex settings open`): Review what changed, comment on lines for your agent, revert a hunk, and commit, all beside your sessions.
 - **Terminal** `terminal` (Settings UI row without a settings key; use `ghostex settings open`): A command terminal beside your sessions, with its own tabs and splits, that works like the Commands pane but lives in the view panel.
@@ -930,10 +941,11 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Floating Capture** `floatingCapture` (Settings UI row without a settings key; use `ghostex settings open`): Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.
 - **Quick Compact** `backgroundCompaction` (Settings UI row without a settings key; use `ghostex settings open`): Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.
 - **Low memory and disk warnings** `computerLoadWarnings` (Settings UI row without a settings key; use `ghostex settings open`): Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.
-- **Gx Air** `gxAir` (Settings UI row without a settings key; use `ghostex settings open`): A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.
+- **Bots mode** `gxAir` (Settings UI row without a settings key; use `ghostex settings open`): A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.
 - **Tool call lines** `toolCallLines` (Settings UI row without a settings key; use `ghostex settings open`): Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.
+- **Coordinator control panel** `coordinatorControlPanel` (Settings UI row without a settings key; use `ghostex settings open`): Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.
 - **Hide Bots** `botsHidden` (boolean, default true): Stop offering Bots, the sidebar mode with one row per Hermes profile. Hidden by default; offered only where the Hermes CLI is installed.
-- **GBots** `gbotsEnabled` (boolean, default false): Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).
+- **GBots** `gbotsEnabled` (boolean, default false): Turn GBots on or off: your own team of bots, each a row in the sidebar in any Space you like, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).
 - **Hide Bot automations** `botAutomationsHidden` (boolean, default true): Stop offering Bot automations, the Automations row in the Bots sidebar that opens a feed of every Hermes cron run. Hidden by default; needs Bots.
 - **Turn off Actions** `actionsHidden` (boolean, default true): Turn off Actions everywhere: the Start button, the Actions page in Settings, Actions pinned to project rows, the Start Action hotkeys and the Quick Access rows. Off by default; turn it on in Settings > Extensions (Staff picks or Built-in) to unlock Settings > Actions. Your saved actions are kept.
 - **Turn off Open In** `openInTitlebarButtonHidden` (boolean, default false): Turn off Open In everywhere: the Open button, the Open In page in Settings and the Open In menus. Your apps and custom commands are kept.
@@ -958,10 +970,8 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Low memory and disk warnings** `computerLoadWarningsEnabled` (boolean, default false): Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.
 - **Quick Compact** `backgroundCompactionEnabled` (boolean, default true): Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.
 - **Tool call lines** `chatToolCallLines` (boolean, default false): Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.
-- **Gx Air** `gxAirEnabled` (boolean, default false): A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.
-- **Gx Air: big picture** `gxAirShowBig` (one of ghost | icon; default ghost): Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects. Option labels: ghost = The ghost, icon = The icon.
-- **Gx Air: open Live pages** `gxAirOpenPages` (one of popup | beside; default popup): Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other. Option labels: popup = Popup, beside = Beside the chat.
-- **Gx Air: archive quiet projects** `gxAirArchiveAfter` (one of 1 | 3 | 7 | 14 | 30 | never; default 3): How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it. Option labels: 1 = After 1 day, 3 = After 3 days, 7 = After 7 days, 14 = After 14 days, 30 = After 30 days, never = Never.
+- **Coordinator control panel** `coordinatorControlPanelEnabled` (boolean, default false): Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.
+- **Bots mode** `gxAirEnabled` (boolean, default false): A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.
 - **Turn off Debugging** `debuggingHidden` (boolean, default false): Leave the Debugging page out of Settings. On by default.
 - **Turn off the voice agent** `voiceAgentHidden` (boolean, default false): Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.
 - **Freefall** `freefallEnabled` (boolean, default false) [not agent-writable]: Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.
@@ -1041,6 +1051,9 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **New boxes start on** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes.
 - **Snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again.
 - **Files and keys it gets** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.
+### Power User Flags
+
+- **Enable leads for this project** `projectLeads` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Any chat in this project and its worktrees may start leads, without you asking for it in each chat. Off at first, because leads use far more tokens than coordinators.
 ### For every project
 
 - **Run in new worktrees** `globalWorktreeCommand` (text, default (empty)): Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.
@@ -1048,35 +1061,36 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **New worktrees go in** `globalWorktreesFolder` (text, default (empty)): Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.
 - **New projects go in** `defaultProjectsFolder` (text, default (empty)): Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.
 - **Chats without a project start in** `noProjectChatsFolder` (text, default (empty)): Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.
+- **Files from agents go in** `agentsFolder` (text, default (empty)) [not agent-writable]: Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.
 - **Folders Files looks for docs in** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.
 ### Files
 
 - **Additional docs folders** `manageAdditionalDocsFolders` (text, default (empty)): Extra folders (one per line) the Files view lists in every project.
 ## Devices (tab `remote`)
 
-### Overview
+### Your devices
 
+- **Connect a phone** `pairingCode` (Settings UI row without a settings key; use `ghostex settings open`): Opens the Connect a device window with the code a phone scans; Connect a computer opens the window where two computers swap a code.
+- **Your phones** `pairedDevices` (Settings UI row without a settings key; use `ghostex settings open`): Phones that can reach this computer, and any waiting for Approve; remove one to cut it off.
 - **Your main computer** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.
-- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two of your computers, their agents can read, message and start chats on each other.
-### This computer
+- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two of your computers, their agents can read, message and start chats on each other. The switch is in each computer's window; its row says Agents off when it is off.
+### Your devices
 
 - **Name** `computerName` (Settings UI row without a settings key; use `ghostex settings open`): The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.
 - **Short name** `computerShortName` (Settings UI row without a settings key; use `ghostex settings open`): The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without "(2)" or the owner's name.
 - **Icon** `computerIcon` (Settings UI row without a settings key; use `ghostex settings open`): The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.
 - **Letters** `computerLetters` (Settings UI row without a settings key; use `ghostex settings open`): Up to two characters on a computer's icon, everywhere the icon shows, such as 14 and 16 for two Macs; kept on the computer, so your phone and other computers show them too. Empty, there are none.
 - **SSH access** `sshAccess` (Settings UI row without a settings key; use `ghostex settings open`): Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt.
-### Pairing & access
+### Ways to connect
 
-- **Easy Connect** `easyConnectEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.
-- **Connect a Phone** `pairingCode` (Settings UI row without a settings key; use `ghostex settings open`): Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.
-- **Paired devices** `pairedDevices` (Settings UI row without a settings key; use `ghostex settings open`): Phones and computers that can reach this machine, and any waiting for Approve; remove one to cut it off.
-### Tailscale
+- **Easy Connect** `easyConnectEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Reach this computer from anywhere, with nothing to set up; only the devices on your list get in. Connect a phone or Connect a computer turns it on by itself.
+### Ways to connect
 
 - **Tailscale on or off** `tailscaleEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Offer the Tailscale path; off leaves it out of the Connect a device window.
 - **Tailscale checklist** `tailscaleSteps` (Settings UI row without a settings key; use `ghostex settings open`): Reach this computer over your tailnet: Tailscale running, SSH access on, the app on your phone.
 - **Tailscale code** `tailscaleCode` (Settings UI row without a settings key; use `ghostex settings open`): Scan the Tailscale code with the Ghostex app, or type the host, IP and username.
 - **Tailscale on or off** `remoteTailscaleEnabled` (boolean, default true) [not agent-writable]: Offer the Tailscale path in Remote setup.
-### Saved computers
+### Your devices
 
 - **Add a computer** `addMachine` (Settings UI row without a settings key; use `ghostex settings open`): Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead).
 - **Show in sidebar** `showInSidebar` (Settings UI row without a settings key; use `ghostex settings open`): Hide a saved remote machine from the sidebar without deleting it.
@@ -1090,7 +1104,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Install / Connect gxserver** `installGxserver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, or connect gxserver on a saved remote machine.
 ### Remote screen
 
-- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.
+- **Show this screen on my other devices** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Allow remote screen: your other computers and phone can view and control this screen. It turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.
 - **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
 - **Picture while things move** `remoteScreenQuality` (one of sharp | balanced | smooth; default balanced): How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once. Option labels: sharp = Sharp, balanced = Balanced, smooth = Smooth.
 - **Sound** `remoteScreenSound` (boolean, default true) [not agent-writable]: Let viewers hear this computer. Nothing is captured until one turns sound on.
@@ -1106,7 +1120,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Share the clipboard** `remoteScreenShareClipboard` (boolean, default true) [not agent-writable]: Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.
 - **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false): Flips the mouse wheel while you view another computer's screen from this one.
 - **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false): Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
-### Advanced
+### Ways to connect
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.
 - **Easy Connect served ports** `servedPorts` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local ports Easy Connect exposes to paired phones.
@@ -1115,6 +1129,12 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Easy Connect binary** `binary` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Path and version of the Easy Connect binary.
 - **gxserver** `gxserver` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local API the app and phones talk to.
 - **Raw Easy Connect status** `rawStatus` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Raw Easy Connect status JSON for bug reports.
+### Apps
+
+- **Your apps** `outsideApps` (Settings UI row without a settings key; use `ghostex settings open`): Claude, ChatGPT, Grok Bot, Poke, Muse, Instinct, OpenClaw, Hermes Agent or another app with MCP can look at your chats and, if you allow it, send messages and start chats. Each row says what the app may do; change it, switch it off or remove it there.
+- **Let other apps in** `outsideAppsOn` (Settings UI row without a settings key; use `ghostex settings open`): Off closes the address for all connected apps. On again, they come back by themselves.
+- **Address** `outsideAppsWay` (Settings UI row without a settings key; use `ghostex settings open`): How the apps reach this computer: Ghostex's tunnel, Tailscale Funnel or your own address. Connect an app walks you through each.
+- **What apps did** `outsideAppsLog` (Settings UI row without a settings key; use `ghostex settings open`): Every message an app sent, every chat it started and every change to its access is in the activity log.
 ## Sync (tab `sync`)
 
 ### Main computer
@@ -1220,7 +1240,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.
 ### When connectors start
 
-- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default false): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
+- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default true): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
 
 For Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.
 - **Start this one when used or with every chat** `connectorsStartWithEveryChat` (structured value; change it in Settings, not with `ghostex settings set`): With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.
@@ -1305,6 +1325,13 @@ For Claude and Codex chats on this computer, from the next time each one starts.
 - **Anthropic API key** `freefallAnthropicKey` (Settings UI row without a settings key; use `ghostex settings open`): For Anthropic models. Kept encrypted on this computer and never shown again. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead.
 - **Gemini API key** `freefallGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): For Gemini models and Gemini Live. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.
 - **OpenRouter API key** `freefallOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for many models through OpenRouter. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.
+## Bots mode (tab `gxAir`)
+
+### Bots mode
+
+- **Big picture** `gxAirShowBig` (one of ghost | icon; default ghost): Each project has a ghost and an icon. This picks the big one, for all projects. Option labels: ghost = Ghost, icon = Icon.
+- **Open Live pages** `gxAirOpenPages` (one of popup | beside; default popup): A button at the top of a page moves it from one to the other. Option labels: popup = Popup, beside = Beside the chat.
+- **Archive quiet projects** `gxAirArchiveAfter` (one of 1 | 3 | 7 | 14 | 30 | never; default 3): How long after your last message a project goes under Archived. Option labels: 1 = After 1 day, 3 = After 3 days, 7 = After 7 days, 14 = After 14 days, 30 = After 30 days, never = Never.
 ## Storage (tab `storage`)
 
 ### Storage

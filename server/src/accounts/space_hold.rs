@@ -126,16 +126,23 @@ fn move_to(
     account: &SavedAccount,
     command: String,
 ) -> Result<Value, DomainStateError> {
+    let registry = store::read(repository.db)?;
+    super::apart::refuse_move(repository.db, &registry, &session, Some(&account.id)).map_err(
+        |error| DomainStateError {
+            code: launch::ACCOUNT_UNAVAILABLE,
+            message: error.message,
+        },
+    )?;
     forget(&session);
     if !drafts::needs_fresh_launch(&session) {
         if account.provider == Provider::Claude {
             let home = launch::home()?;
-            super::conversation_link::bring_claude_conversation(&home, &session, account).map_err(
-                |error| DomainStateError {
+            let own = super::apart::own_files(&registry)?;
+            super::conversation_link::bring_claude_conversation(&home, &own, &session, account)
+                .map_err(|error| DomainStateError {
                     code: launch::ACCOUNT_UNAVAILABLE,
                     message: error.message,
-                },
-            )?;
+                })?;
         }
         return wake_account::move_conversation(repository, session, account, command);
     }

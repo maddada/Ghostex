@@ -124,9 +124,9 @@ struct PendingStartWatch {
     /// The coordinator told when the start fails, and linked to the thread when `link` is set.
     coordinator: Option<(String, String)>,
     link: bool,
-    /// Optional local lead to link the remote session under (`leadLink: true`), plus optional
-    /// `--report-marker`.
-    lead_link: Option<((String, String), Option<String>)>,
+    /// Optional local lead to link the remote session under (`leadLink: true`), its optional
+    /// `--report-marker`, and whether an agent session asked.
+    lead_link: Option<((String, String), Option<String>, bool)>,
     title: String,
     task: String,
     message: Option<String>,
@@ -430,7 +430,7 @@ pub(crate) async fn handle_status(
 }
 
 fn link_answers_health(server_id: &str) -> bool {
-    super::relay::send_over_link(server_id, "/api/health/server", b"")
+    super::relay::send_over_link(server_id, "/api/health/server", b"", false)
         .is_ok_and(|(status, ..)| (200..300).contains(&status))
 }
 
@@ -543,13 +543,12 @@ pub(crate) async fn handle_watch_start(
     let lead_link = if flag("leadLink") {
         match (text("leadProjectId"), text("leadSessionId")) {
             (Some(project_id), Some(session_id)) => {
-                if let Principal::Session {
-                    project_id: caller_pid,
-                    session_id: caller_sid,
-                    ..
-                } = caller
-                {
-                    if (caller_pid, caller_sid) != (&project_id, &session_id) {
+                let lead = (project_id, session_id);
+                // Settled while the request is served: the link is made later, outside it.
+                let by_session = match crate::agents::lead_links::linking_session(caller) {
+                    Ok(None) => false,
+                    Ok(Some(own)) if own == lead => true,
+                    Ok(Some(_)) => {
                         return refuse(
                             StatusCode::FORBIDDEN,
                             "forbidden",
@@ -557,12 +556,15 @@ pub(crate) async fn handle_watch_start(
                             request_id,
                         );
                     }
-                }
+                    Err(message) => {
+                        return refuse(StatusCode::FORBIDDEN, "forbidden", message, request_id);
+                    }
+                };
                 let marker = params
                     .get("reportMarker")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                Some(((project_id, session_id), marker))
+                Some((lead, marker, by_session))
             }
             _ => {
                 return refuse(
@@ -773,7 +775,7 @@ impl StartWatchRun {
     /// Links the remote session to its local lead with the checks `linkRemote` makes
     /// (`lead_links::link_remote_checked`): Lead consent, may-lead, already linked elsewhere.
     async fn link_remote_lead(&self, created: &CreatedSessionInfo) -> Result<(), String> {
-        let Some((lead, report_marker)) = self.watch.lead_link.clone() else {
+        let Some((lead, report_marker, by_session)) = self.watch.lead_link.clone() else {
             return Ok(());
         };
         let state = self.state.clone();
@@ -784,7 +786,6 @@ impl StartWatchRun {
         );
         let title = self.watch.title.clone();
         let owed = self.watch.message.is_some();
-        let by_session = matches!(self.caller, Principal::Session { .. });
         tokio::task::spawn_blocking(move || {
             let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
             crate::agents::lead_links::link_remote_checked(
@@ -893,7 +894,7 @@ impl StartWatchRun {
             .watch
             .lead_link
             .as_ref()
-            .map(|(lead, _)| lead)
+            .map(|(lead, _, _)| lead)
             .or(self.watch.coordinator.as_ref())
         else {
             return;

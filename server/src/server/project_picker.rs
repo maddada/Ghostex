@@ -755,9 +755,7 @@ fn editor_config_roots(home: &Path) -> Vec<PathBuf> {
     let base = if cfg!(target_os = "macos") {
         home.join("Library/Application Support")
     } else if cfg!(windows) {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData/Roaming"))
+        ghostex_paths::appdata_dir_for_home(home)
     } else {
         home.join(".config")
     };
@@ -768,10 +766,7 @@ fn jetbrains_root(home: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/JetBrains")
     } else if cfg!(windows) {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData/Roaming"))
-            .join("JetBrains")
+        ghostex_paths::appdata_dir_for_home(home).join("JetBrains")
     } else {
         home.join(".config/JetBrains")
     }

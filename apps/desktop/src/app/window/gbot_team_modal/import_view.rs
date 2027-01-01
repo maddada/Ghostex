@@ -5,9 +5,6 @@ use gpui::FontWeight;
 use gpui::prelude::FluentBuilder as _;
 use gpui_component::v_flex;
 
-const ADDING_NEEDS_OK: &str =
-    "Adding GBots needs your OK: approve it with Touch ID or on your phone.";
-
 impl GpuiGbotTeamModalWindow {
     pub(super) fn render_import(
         &mut self,
@@ -408,9 +405,6 @@ impl GpuiGbotTeamModalWindow {
             &strings(&preview["problems"]),
             Some(p.destructive),
         ));
-        if self.busy == Some(TeamOp::Import) {
-            body.push(modal_hint(&p, ADDING_NEEDS_OK).into_any_element());
-        }
         body.extend(self.error.clone().map(|error| modal_error(&p, error)));
         let content = vec![
             modal_header(&p, title, Some(description)),

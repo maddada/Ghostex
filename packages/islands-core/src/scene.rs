@@ -390,6 +390,21 @@ impl Scene {
         self.lanes.current()?.focused()
     }
 
+    /// The spring that takes the user to where they go: the lanes' between two of them, else the
+    /// strip's. With neither on its way it is one at rest, as the islands move.
+    pub fn travel(&self) -> Spring {
+        if !self.swipe.on_lanes() && !self.lane_pos.settled() {
+            return self.lane_pos;
+        }
+        let lane = self.lanes.current().map(|lane| lane.id);
+        let strip = lane.filter(|id| !self.swipe.strip_of(*id));
+        strip
+            .and_then(|id| self.strips.get(&id))
+            .map(|strip| strip.cam)
+            .filter(|cam| !cam.settled())
+            .unwrap_or_else(|| Spring::new(0.0, GEOM))
+    }
+
     /// Fingers are zooming right now.
     pub fn pinching(&self) -> bool {
         self.pinching
@@ -609,6 +624,8 @@ impl Scene {
                 moving |= strip.cam.step(dt);
             }
         }
+        moving |= self.waits_for_page();
+        moving |= self.catch_up_with_fingers(dt);
         // Fingers that stop fast ones let what is under them wake, which takes one more frame.
         moving |= self.fingers_fly();
         moving |= self.coast_arrives();
@@ -663,7 +680,8 @@ impl Scene {
 
     /// Something is on its way to its place by itself, so it needs frames without any input.
     pub fn gliding(&self) -> bool {
-        !self.side.settled()
+        self.waits_for_page()
+            || !self.side.settled()
             || (!self.swipe.on_lanes() && !self.lane_pos.settled())
             || (!self.pinching && !self.overview.settled())
             || !self.far_scale.settled()

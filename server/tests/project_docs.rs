@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+ghostex_paths::isolate_test_process!("gxserver-int-project-docs");
+
 use std::{fs, os::unix::fs::symlink, path::Path};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};

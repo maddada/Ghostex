@@ -115,6 +115,9 @@ impl GpuiQuickAccessWindow {
         target: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // A row pressed by its key asks as if it had been pressed here. The key doesn't answer it:
+        // one held down comes as fresh presses on X11. Return or a click does.
+        let asking = items.iter().position(|item| item.asking);
         self.context_menu = match self.menu_request {
             Some(request) if !items.is_empty() => {
                 let mut menu = QuickAccessOpenMenu {
@@ -122,9 +125,13 @@ impl GpuiQuickAccessWindow {
                     request,
                     items,
                     query: String::new(),
-                    highlight: 0,
+                    highlight: asking.unwrap_or_default(),
                     armed: None,
                 };
+                if let Some(item) = asking.and_then(|asking| menu.items.get(asking)) {
+                    menu.armed = Some((item.id.clone(), web_time::Instant::now()));
+                    Self::stand_down_later(cx);
+                }
                 menu.clamp_highlight();
                 Some(menu)
             }
@@ -175,15 +182,25 @@ impl GpuiQuickAccessWindow {
             .is_some_and(QuickAccessOpenMenu::is_panel)
     }
 
+    /// An armed row reads its own words again once its time is over.
+    fn stand_down_later(cx: &mut Context<Self>) {
+        use ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_TIMEOUT;
+        cx.spawn(async move |window, cx| {
+            cx.background_executor()
+                .timer(CONFIRM_IN_PLACE_TIMEOUT)
+                .await;
+            let _ = window.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
     fn choose_menu_item(&mut self, id: String, cx: &mut Context<Self>) {
         // A row that confirms in place (gx-core confirm_in_place.rs): the first press arms it and
         // the menu stays up; a second under 200 ms counts for nothing; it stands down after 4 s.
         if let Some(menu) = self.context_menu.as_mut()
             && menu.items.iter().any(|item| item.id == id && item.confirm)
         {
-            use ghostex_gx_core::confirm_in_place::{
-                CONFIRM_IN_PLACE_TIMEOUT, ConfirmPress, confirm_press,
-            };
+            use ghostex_gx_core::confirm_in_place::{ConfirmPress, confirm_press};
             let since = menu
                 .armed
                 .as_ref()
@@ -192,13 +209,7 @@ impl GpuiQuickAccessWindow {
             match confirm_press(since) {
                 ConfirmPress::Arm => {
                     menu.armed = Some((id, web_time::Instant::now()));
-                    cx.spawn(async move |window, cx| {
-                        cx.background_executor()
-                            .timer(CONFIRM_IN_PLACE_TIMEOUT)
-                            .await;
-                        let _ = window.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
+                    Self::stand_down_later(cx);
                     cx.notify();
                     return;
                 }

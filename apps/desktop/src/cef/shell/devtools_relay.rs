@@ -400,7 +400,7 @@ fn attach_session(session: u64, page_id: &str, scoped: bool) {
     });
 }
 
-fn send_to_page(session: u64, message: &str) {
+pub(crate) fn send_to_page(session: u64, message: &str) {
     let Some(browser_id) =
         RELAY_SESSIONS.with(|sessions| sessions.borrow().get(&session).map(|s| s.browser_id))
     else {
@@ -416,10 +416,35 @@ fn send_to_page(session: u64, message: &str) {
         });
     // A size change on a page the user can see waits until the page is behind its picture
     // (agent_page_size.rs).
-    if let Some(message) = hold_agent_page_command(browser_id, session, method.as_deref(), message)
-    {
-        relay_send_to_page(session, &message);
+    match hold_agent_page_command(browser_id, session, method.as_deref(), message) {
+        AgentPageCommand::Forward(message) => relay_forward_to_page(session, &message),
+        AgentPageCommand::Queued => {}
+        AgentPageCommand::Refuse(reason) => {
+            let id = serde_json::from_str::<Value>(message)
+                .ok()
+                .and_then(|command| command.get("id").cloned())
+                .unwrap_or(Value::Null);
+            let reply = json!({
+                "id": id,
+                "error": { "code": -32000, "message": reason },
+            })
+            .to_string();
+            relay_send(json!({ "type": "message", "session": session, "message": reply }));
+        }
     }
+}
+
+/// Sends a session's command to its page, waking a hidden page first when the command needs it
+/// drawn (agent_page_wake.rs).
+pub(crate) fn relay_forward_to_page(session: u64, message: &str) {
+    let Some(browser) =
+        RELAY_SESSIONS.with(|sessions| sessions.borrow().get(&session).map(|s| s.browser.clone()))
+    else {
+        return;
+    };
+    let command = serde_json::from_str::<Value>(message).unwrap_or(Value::Null);
+    let method = command.get("method").and_then(Value::as_str);
+    wake_and_send_to_page(session, &browser, method, message);
 }
 
 /// Sends a session's command to its page now.
@@ -445,16 +470,17 @@ pub(crate) fn relay_send_to_page(session: u64, message: &str) {
         id
     });
     command["id"] = json!(relay_id);
-    if command
+    let method = command
         .get("method")
         .and_then(Value::as_str)
-        .is_some_and(acts_on_the_page)
-    {
-        let browser_id = browser.identifier();
+        .map(str::to_string);
+    let browser_id = browser.identifier();
+    if method.as_deref().is_some_and(acts_on_the_page) {
         stamp_agent_input(browser_id);
         RELAY_AGENT_PENDING.with(|pending| pending.borrow_mut().insert(relay_id, browser_id));
     }
     RELAY_PENDING.with(|pending| pending.borrow_mut().insert(relay_id, (session, client_id)));
+    note_awake_page_command(browser_id, relay_id, method.as_deref());
     let sent = browser
         .host()
         .is_some_and(|host| host.send_dev_tools_message(Some(command.to_string().as_bytes())) != 0);
@@ -462,6 +488,15 @@ pub(crate) fn relay_send_to_page(session: u64, message: &str) {
         RELAY_PENDING.with(|pending| pending.borrow_mut().remove(&relay_id));
         RELAY_AGENT_PENDING.with(|pending| pending.borrow_mut().remove(&relay_id));
         close_session(session, "The page closed.");
+        return;
+    }
+    match method.as_deref() {
+        Some("Emulation.setDeviceMetricsOverride") => note_agent_size_sent(browser_id, session),
+        Some("Emulation.clearDeviceMetricsOverride") => {
+            note_agent_size_cleared(browser_id);
+            reapply_browser_mobile_metrics(&browser);
+        }
+        _ => {}
     }
 }
 
@@ -479,7 +514,8 @@ fn detach_session(session: u64) {
     // it stays pending, so its answer re-stamps, and until then the page's choosers are the
     // agent's unless a real press on it comes after this hang-up.
     let browser_id = detached.browser_id;
-    agent_page_session_ended(browser_id);
+    agent_page_session_ended(browser_id, session);
+    note_awake_page_session_ended(browser_id);
     if has_orphans(browser_id) {
         RELAY_ORPHANED.with(|orphaned| orphaned.borrow_mut().insert(browser_id, Instant::now()));
     }
@@ -523,6 +559,7 @@ wrap_task! {
 /// A browser went away: its session ends.
 pub(crate) fn cef_devtools_relay_browser_closed(browser_id: c_int) {
     agent_page_closed(browser_id);
+    forget_agent_page_wake(browser_id);
     RELAY_TARGET_IDS.with(|ids| ids.borrow_mut().remove(&browser_id));
     RELAY_AGENT_INPUT.with(|input| input.borrow_mut().remove(&browser_id));
     RELAY_ORPHANED.with(|orphaned| orphaned.borrow_mut().remove(&browser_id));
@@ -562,6 +599,7 @@ wrap_dev_tools_message_observer! {
             let session = match parsed.get("id").and_then(Value::as_i64) {
                 // A reply: only to a command a session sent; Ghostex's own stay here.
                 Some(id) => {
+                    note_awake_page_answer(self.browser_id, id);
                     // The page handled an acting command just now (a press it queued behind a
                     // busy script lands only now), also one whose session already hung up: the
                     // agent's time starts again (hidden_page_dialogs.rs).

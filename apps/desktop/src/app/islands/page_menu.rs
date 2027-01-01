@@ -26,6 +26,10 @@ pub(super) const HISTORY: PageRow = ("history", "History", "history");
 pub(super) const OPEN_OUTSIDE: &str = "Open in default browser";
 /// Only the menu of the page's own tab has it.
 pub(super) const DUPLICATE: PageRow = ("duplicate", "Duplicate", "copy-plus");
+pub(super) const REOPEN_CLOSED: &str = "reopenClosed";
+/// CDXC:Browser 2027-01-01 DECISION:
+/// User: "move reopen closed tab to be 3rd in that context menu and dimmed when nothing to reopen / also please call it "Reopen tab"". Classic's menu has it third too.
+pub(super) const REOPEN_AT: usize = 2;
 const OUTSIDE: PageRow = ("openOutside", OPEN_OUTSIDE, "external-link");
 
 /// `first`: the row that only this menu has. `outside`: the default browser can open the page, and no
@@ -57,6 +61,7 @@ pub(super) fn wish_of_row(does: &str) -> Option<PageWish> {
     Some(match does {
         "findInPage" => PageWish::Find(None),
         "duplicate" => PageWish::Duplicate,
+        REOPEN_CLOSED => PageWish::ReopenClosed,
         "history" => PageWish::History,
         "toggleMuted" => PageWish::ToggleMuted,
         "openOutside" => PageWish::OpenOutside {
@@ -118,6 +123,37 @@ impl GhostexGpuiApp {
             copy.profile_id = profile;
         }
         self.islands_put_page(PageKey { project, tab }, Near::Tab(id), true, cx);
+        self.persist_shell_layout_state();
+    }
+
+    /// Brings back the tab of this project that closed last, where it was in its pane, or behind
+    /// `clicked` when what it was behind is gone.
+    pub(super) fn reopen_closed_island_page(
+        &mut self,
+        clicked: ContentId,
+        page: &PageKey,
+        cx: &mut Context<Self>,
+    ) {
+        let project = page.project.clone();
+        let Some(closed) = self.browser_closed_tabs.take_last(Some(&project)) else {
+            return;
+        };
+        let (machine, url) = (closed.tab.remote_machine_id.clone(), closed.tab.url.clone());
+        let Some(tab) = self.add_project_page(&project, machine, url) else {
+            return;
+        };
+        if let Some(tabs) = self.browser_tabs_of_mut(&project)
+            && let Some(back) = tabs.tabs.iter_mut().find(|back| back.id == tab)
+        {
+            back.come_back_as(&closed.tab);
+        }
+        let stage = self.islands_stage(cx);
+        let lanes = &stage.read(cx).scene.lanes;
+        let lane = |id| lanes.place(id).map(|place| place.lane);
+        let behind = closed.behind_in_pane;
+        let behind = behind.filter(|id| lane(*id).is_some() && lane(*id) == lane(clicked));
+        let near = Near::Tab(behind.unwrap_or(clicked));
+        self.islands_put_page(PageKey { project, tab }, near, true, cx);
         self.persist_shell_layout_state();
     }
 

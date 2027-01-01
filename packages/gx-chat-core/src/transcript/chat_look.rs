@@ -254,6 +254,7 @@ pub(crate) fn needs_the_user(row: &serde_json::Value) -> bool {
             "plans",
             "images",
             "sounds",
+            "mediaFiles",
         ]
         .iter()
         .any(|key| has(key))
@@ -275,6 +276,7 @@ pub(crate) fn holds_only_answered_cards(row: &serde_json::Value) -> bool {
     .any(|key| has(key))
         && !has("images")
         && !has("sounds")
+        && !has("mediaFiles")
         && !row["agentMessage"].is_object()
         && !asks_in_words(row)
         && !waits_on_approval(row)

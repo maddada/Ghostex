@@ -17,6 +17,7 @@ mod decide;
 mod launch;
 mod quiet;
 mod rules;
+mod scope;
 pub mod screenshot;
 
 pub(crate) use api::{call_ghostex_tool, cancel_ghostex_tool_call, ghostex_tool_rules};

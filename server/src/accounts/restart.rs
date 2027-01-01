@@ -57,9 +57,14 @@ pub(crate) struct RestartPlan {
     codex_full_access: bool,
     cleanup_paths: TempFilesGuard,
     account_settings: Value,
-    expected_identity: String,
+    /// `Some(identity)` for a saved account; `None` when switching to this computer's own login.
+    expected_identity: Option<String>,
     previous_process_id: Option<i64>,
     background: Option<super::claude_background::BackgroundSession>,
+    /// True only when a user-initiated switch is leaving a removed account or moving to this
+    /// computer's own login, so unrelated failed sends are never resent on normal/automatic moves.
+    resend_removed_failure: bool,
+    was_removed: bool,
 }
 
 /// Removes any temporary one-shot channel secret files and account-switch scripts if a switch
@@ -106,12 +111,14 @@ pub(crate) fn plan(
     repository: &DomainRepository<'_>,
     project: &Value,
     session: &Value,
+    resend_removed_failure: bool,
+    was_removed: bool,
 ) -> Result<RestartPlan, DomainStateError> {
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
-        .filter(|agent| matches!(agent.as_str(), "claude" | "codex"))
+        .filter(|agent| matches!(agent.as_str(), "claude" | "codex" | "grok"))
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "Only Claude and Codex sessions can switch accounts while running.",
+                "Only Claude, Codex and Grok sessions can switch accounts while running.",
             )
         })?;
     let settings = crate::agents::read_agent_settings(repository.db)?;
@@ -166,14 +173,22 @@ pub(crate) fn plan(
         None
     };
     let registry = super::store::read(repository.db)?;
-    let expected_identity = registry
-        .accounts
-        .iter()
-        .find(|account| {
-            Some(account.id.as_str()) == session["runtimeSettings"]["accountId"].as_str()
-        })
-        .map(|account| account.identity.clone())
-        .ok_or_else(|| DomainStateError::bad_request("Choose a saved account before switching."))?;
+    let expected_identity = match session["runtimeSettings"]["accountId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    {
+        Some(account_id) => Some(
+            registry
+                .accounts
+                .iter()
+                .find(|account| account.id == account_id)
+                .map(|account| account.identity.clone())
+                .ok_or_else(|| {
+                    DomainStateError::bad_request("Choose a saved account before switching.")
+                })?,
+        ),
+        None => None,
+    };
     let mut account_settings = Map::new();
     apply_account_settings(&mut account_settings, &session["runtimeSettings"]);
     Ok(RestartPlan {
@@ -186,6 +201,8 @@ pub(crate) fn plan(
         expected_identity,
         previous_process_id,
         background,
+        resend_removed_failure,
+        was_removed,
     })
 }
 
@@ -216,6 +233,7 @@ pub(crate) fn prepare_non_cli_in_place_launch_command(
         crate::acp::channel::write_one_shot_channel_secret_file(
             &paths.auth_dir,
             auth_token,
+            crate::security::token_of_session(project_id, session_id).as_deref(),
             project_id,
             session_id,
         )
@@ -298,7 +316,7 @@ fn typed_resume_command(
             command,
         );
     }
-    if command.len() <= TYPED_COMMAND_LIMIT {
+    if command.len() <= TYPED_COMMAND_LIMIT && !command.contains('\n') {
         return Ok((command, TempFilesGuard(Vec::new())));
     }
     let dir = state.paths.root_dir.join("account-switch");
@@ -320,6 +338,37 @@ fn typed_resume_command(
     ))
 }
 
+/// Marks `runtime` as restarting in place before `endpoint::select` commits it to SQLite, so
+/// there is no gap between clearing a previous `needsAttention` hold and setting `retrying`
+/// during which the queue scheduler could fire a held message into the outgoing agent process.
+pub(crate) fn prepare_runtime(
+    runtime: &mut Map<String, Value>,
+    plan: &RestartPlan,
+    source: SwitchSource,
+) {
+    let attempt = runtime
+        .get("accountSwitch")
+        .and_then(|value| value.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    runtime.insert("accountSwitchAttempt".into(), json!(attempt));
+    runtime.insert("accountRecoverySuppressed".into(), json!(false));
+    super::api_errors::switch_recovery(
+        runtime,
+        Some(json!({
+            "status": "retrying", "trigger": "accountSwitch", "attempt": 0,
+            "reason": "Restarting the agent on the selected account.",
+            "updatedAt": chrono::Utc::now().to_rfc3339()
+        })),
+        source == SwitchSource::Automatic,
+    );
+    if let Some((family, approval_level)) = plan.launched_acp.as_ref() {
+        crate::acp::apply_acp_runtime_settings(runtime, family, *approval_level);
+        crate::acp::approval::follow_settings_level(runtime, *approval_level);
+    }
+}
+
 /// Exits the CLI and resumes it on the saved account. Automatic switches continue only after the new login and its ready composer have been verified.
 pub(crate) fn start(
     state: &AppState,
@@ -336,31 +385,32 @@ pub(crate) fn start(
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let mut runtime = session["runtimeSettings"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
     let attempt = session
         .pointer("/runtimeSettings/accountSwitch/id")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    runtime.insert("accountSwitchAttempt".into(), json!(attempt));
-    runtime.insert("accountRecoverySuppressed".into(), json!(false));
-    super::api_errors::switch_recovery(
-        &mut runtime,
-        Some(json!({
-            "status": "retrying", "trigger": "accountSwitch", "attempt": 0,
-            "reason": "Restarting the agent on the selected account.",
-            "updatedAt": chrono::Utc::now().to_rfc3339()
-        })),
-        source == SwitchSource::Automatic,
-    );
-    if let Some((family, approval_level)) = plan.launched_acp.as_ref() {
-        crate::acp::apply_acp_runtime_settings(&mut runtime, family, *approval_level);
-        crate::acp::approval::follow_settings_level(&mut runtime, *approval_level);
+    let already_prepared = session
+        .pointer("/runtimeSettings/accountSwitchAttempt")
+        .and_then(Value::as_str)
+        == Some(attempt.as_str())
+        && session
+            .pointer("/runtimeSettings/accountRecovery/status")
+            .and_then(Value::as_str)
+            == Some("retrying");
+    if !already_prepared {
+        let mut runtime = session["runtimeSettings"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        prepare_runtime(&mut runtime, &plan, source);
+        endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
     }
-    endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
+    super::live_usage::session_account_changed(
+        &project_id,
+        &session_id,
+        plan.account_settings["accountId"].as_str(),
+    );
     let cwd = session["cwd"].as_str().map(str::to_string).or_else(|| {
         repository
             .get_project(&project_id)
@@ -472,6 +522,8 @@ pub(crate) fn start(
             plan.account_settings,
             started_login,
             source,
+            plan.resend_removed_failure,
+            plan.was_removed,
             result,
             started,
             endpoint::cycle,
@@ -488,7 +540,7 @@ type Cycle = fn(&AppState, &DomainRepository<'_>, &Value, &str) -> Result<(), Do
 struct StartedLogin {
     zmx_name: String,
     agent: String,
-    expected_identity: String,
+    expected_identity: Option<String>,
     previous_process_id: Option<i64>,
 }
 
@@ -500,6 +552,8 @@ async fn finish(
     account_settings: Value,
     started_login: StartedLogin,
     source: SwitchSource,
+    resend_removed_failure: bool,
+    was_removed: bool,
     result: Result<(), SessionChatSendError>,
     started: Instant,
     cycle: Cycle,
@@ -556,7 +610,7 @@ async fn finish(
             &session_id,
             &started_login.zmx_name,
             &started_login.agent,
-            &started_login.expected_identity,
+            started_login.expected_identity.as_deref(),
             &state.paths.home_dir,
             started_login.previous_process_id,
         )
@@ -607,6 +661,11 @@ async fn finish(
             else {
                 return;
             };
+            super::live_usage::session_account_changed(
+                &project_id,
+                &session_id,
+                account_settings["accountId"].as_str(),
+            );
             if let Some(since) = account_settings["accountSuppressedUsageNoticeAt"]
                 .as_str()
                 .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
@@ -643,7 +702,33 @@ async fn finish(
             if continue_turn {
                 let _ = super::continuation::start(&state, &repo, &row, source);
             }
+            super::removed_account::sync_session_from_db(&repo, &project_id, &session_id);
+            crate::session_chat_options::forget_session_chat_options(
+                &state,
+                &project_id,
+                &session_id,
+            );
             let _ = endpoint::publish(&state, &repo, &row);
+            crate::session_chat_options::session_chat_terminal_notice_publisher(
+                &state,
+                &project_id,
+                &session_id,
+            )();
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+            if resend_removed_failure {
+                let resend_state = state.clone();
+                let resend_pid = project_id.clone();
+                let resend_sid = session_id.clone();
+                tokio::spawn(async move {
+                    let _ = crate::session_chat_send_failure::resend_after_account_switch(
+                        &resend_state,
+                        &resend_pid,
+                        &resend_sid,
+                        was_removed,
+                    )
+                    .await;
+                });
+            }
             super::usage_warning::refresh_now(&state);
         }
         Err(error) => {
@@ -744,6 +829,7 @@ fn reload_on_selected_account(
         .ok()
         .flatten()
         .unwrap_or(row);
+    super::removed_account::sync_session_from_db(&repo, project_id, session_id);
     let mut started_on = Map::new();
     apply_account_settings(&mut started_on, &woken["runtimeSettings"]);
     Ok(Value::Object(started_on))

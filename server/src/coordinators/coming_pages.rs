@@ -355,8 +355,10 @@ fn find_request(db: &Connection, coordinator: &SessionKey, ask: &str) -> Option<
     let session = DomainRepository::new(db, "")
         .get_session(&coordinator.0, &coordinator.1)
         .ok()??;
-    let messages =
-        crate::notification_feed::body::tail_messages_within(&session, REQUEST_SCAN_MESSAGES)?;
+    let messages = crate::notification_feed::body::tail_messages_within_local(
+        &session,
+        REQUEST_SCAN_MESSAGES,
+    )?;
     messages
         .iter()
         .rev()
@@ -1094,7 +1096,9 @@ impl ThreadMatchContext {
                 if let Ok(Some(session)) = repository.get_session(&page.builder.0, &page.builder.1)
                 {
                     if let Some(full) =
-                        crate::notification_feed::body::recent_assistant_messages_text(&session, 5)
+                        crate::notification_feed::body::recent_assistant_messages_text_local(
+                            &session, 5,
+                        )
                     {
                         reports.push(normalize_text_for_path_search(&full));
                     }

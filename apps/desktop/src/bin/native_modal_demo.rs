@@ -10,6 +10,7 @@ Environment:
     GHOSTEX_NATIVE_MODAL_DEMO_CHROME=<rrggbb>                 (tint the modal from a theme chrome)
     GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1                         (the frosted dialog palette, as under window glass)
     GHOSTEX_NATIVE_MODAL_DEMO_STATE=<per-modal state name>    (default: the opening state)
+    GHOSTEX_NATIVE_MODAL_DEMO_LANGUAGE=<packages/i18n/locales/de.json>  (the words of that language)
     GHOSTEX_NATIVE_MODAL_DEMO_BACKGROUND=1                    (open without taking focus, for screenshots)
     GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT=<png>                  (any preview, built with
         --features modal-demo-snapshot: draw offscreen to <png> and quit;
@@ -102,6 +103,10 @@ mod chief_row_demo;
 mod chief_row_view;
 #[path = "native_modal_demo/close_buttons.rs"]
 mod close_buttons_demo;
+#[path = "native_modal_demo/connect_app.rs"]
+mod connect_app_demo;
+#[path = "../app/window/connect_app_modal.rs"]
+mod connect_app_modal;
 #[path = "native_modal_demo/connect_device.rs"]
 mod connect_device_demo;
 #[path = "../app/window/connect_device_modal.rs"]
@@ -130,14 +135,24 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "native_modal_demo/downgrade.rs"]
+mod downgrade_demo;
+#[path = "../app/window/downgrade_modal/mod.rs"]
+mod downgrade_modal;
 #[path = "../app/window/easy_fallback.rs"]
 mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
+#[path = "native_modal_demo/feedback_parts.rs"]
+mod feedback_modal;
 #[path = "native_modal_demo/flow_hello.rs"]
 mod flow_hello_demo;
 #[path = "../app/window/flow_hello_modal/mod.rs"]
 mod flow_hello_modal;
+/// A GBot's face, which project_tile.rs draws for its project.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/gbot_face.rs"]
+mod gbot_face;
 #[path = "native_modal_demo/gbot_settings.rs"]
 mod gbot_settings_demo;
 #[path = "../app/window/gbot_settings_modal/mod.rs"]
@@ -291,6 +306,8 @@ mod update_available_demo;
 // The top bar's Updates button and list: `app` holds the stand-ins its rows file reads.
 #[path = "native_modal_demo/updates_menu_app.rs"]
 mod app;
+#[path = "../app/window/release_notice.rs"]
+mod release_notice;
 /// The Resources pop-up, drawn from the app's own titlebar_panels/resources.rs.
 #[path = "native_modal_demo/resources_popup.rs"]
 mod resources_popup_demo;
@@ -301,6 +318,12 @@ mod updates_menu_demo;
 /// An account usage pop-up, drawn from the app's own account_usage files.
 #[path = "native_modal_demo/usage_popup.rs"]
 mod usage_popup_demo;
+#[path = "../whats_new/news.rs"]
+mod whats_new;
+#[path = "native_modal_demo/whats_new.rs"]
+mod whats_new_demo;
+#[path = "../app/window/whats_new_modal.rs"]
+mod whats_new_modal;
 /// The pop-up's "Updated 45s ago" reads ISO times through notification_feed/mod.rs.
 pub(crate) use usage_popup_demo::notification_feed;
 pub(crate) use usage_popup_demo::prelude::*;
@@ -357,6 +380,7 @@ struct DemoEnv {
 impl DemoEnv {
     fn read() -> Self {
         let modal = env("GHOSTEX_NATIVE_MODAL_DEMO");
+        use_language();
         Self {
             modal: if modal.is_empty() {
                 "export-transcript".to_string()
@@ -366,6 +390,34 @@ impl DemoEnv {
             state: env("GHOSTEX_NATIVE_MODAL_DEMO_STATE"),
             palette: demo_palette(),
         }
+    }
+}
+
+/// `GHOSTEX_NATIVE_MODAL_DEMO_LANGUAGE=<packages/i18n/locales/de.json>`: the preview speaks the
+/// language of that file, as it is in the working copy.
+fn use_language() {
+    let Some(path) = std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LANGUAGE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let language = path
+        .file_stem()
+        .and_then(|code| ghostex_i18n::Language::from_code(&code.to_string_lossy()));
+    let lines = std::fs::read_to_string(&path).ok().and_then(|text| {
+        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text).ok()
+    });
+    let (Some(language), Some(lines)) = (language, lines) else {
+        eprintln!("no language file: {}", path.display());
+        return;
+    };
+    let table: serde_json::Map<String, serde_json::Value> = lines
+        .into_iter()
+        .map(|(english, line)| (ghostex_i18n::string_key(&english), line.into()))
+        .collect();
+    let table = serde_json::Value::Object(table).to_string();
+    match ghostex_i18n::install_table(language, "preview", &table) {
+        Ok(_) => _ = ghostex_i18n::set_language(language),
+        Err(error) => eprintln!("{error}"),
     }
 }
 
@@ -897,6 +949,13 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
 }
 
 fn main() {
+    // It is set up by variables only. A call with `--help` is a question, not a wish for a window.
+    if std::env::args_os().len() > 1 {
+        eprintln!(
+            "native-modal-demo takes no arguments: see the top of src/bin/native_modal_demo.rs"
+        );
+        std::process::exit(2);
+    }
     let demo = DemoEnv::read();
     #[cfg(all(feature = "modal-demo-snapshot", target_os = "linux"))]
     if env("GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS") == "1" {
@@ -971,6 +1030,8 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "go-back" => go_back_demo::open(&demo, cx),
         "crash-report" => crash_report_demo::open(&demo, cx),
         "update-available" => update_available_demo::open(&demo, cx),
+        "whats-new" => whats_new_demo::open(&demo, cx),
+        "downgrade" => downgrade_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
         "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
@@ -984,6 +1045,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "jobs-popover" => jobs_popover_demo::open(&demo, cx),
         "start-menu" => start_menu_demo::open(&demo, cx),
         "start-menu-click" => start_menu_click_demo::open(&demo, cx),
+        "connect-app" => connect_app_demo::open(&demo, cx),
         "connect-device" | "remote-setup" => connect_device_demo::open(&demo, cx),
         "delayed-send" => delayed_send_demo::open(&demo, cx),
         "space-editor" => space_editor_demo::open(&demo, cx),

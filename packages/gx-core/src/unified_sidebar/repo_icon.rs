@@ -48,7 +48,8 @@ impl RepoIcons {
 
 /// `None` for a project that shows only the first letter of its name.
 fn rank(machine: &MachineId, project: &ProjectContextView) -> Option<Rank> {
-    let chosen = project.icon_tile.is_some() || project.icon_data_url.is_some();
+    let chosen =
+        project.icon_tile.is_some() || project.icon_data_url.is_some() || project.gbot.is_some();
     (chosen || project.discovered_icon_data_url.is_some())
         .then(|| (!chosen, project.worktree.is_some(), !machine.is_local()))
 }

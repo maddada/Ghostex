@@ -107,7 +107,8 @@ impl GhostexGpuiApp {
             told |= modal.joined_others(machine_id, done.clone(), cx);
         });
         if let (false, true, Err(error)) = (told, self.main_card.is_new(machine_id), done) {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast_once(
+                &error,
                 "warning",
                 "Not connected to the others yet",
                 &error,
@@ -222,7 +223,7 @@ impl GhostexGpuiApp {
             }
             ConnectDeviceCommand::BringIn { remote_machine_id } => {
                 self.connecting_from_window();
-                self.join_after_connecting(&remote_machine_id, cx);
+                self.join_after_signing_in(&remote_machine_id, cx);
             }
             ConnectDeviceCommand::EasyFallback(easy) => self.easy_picked_connecting(easy, cx),
             ConnectDeviceCommand::AskToManage {
@@ -293,10 +294,14 @@ impl GhostexGpuiApp {
             command.insert("password".into(), json!(password));
             self.handle_gpui_save_remote_machine_password_message(&command, cx);
         }
-        self.join_after_connecting(&id, cx);
+        self.join_after_connecting(&id, std::time::Instant::now(), cx);
     }
 
-    fn reconnect_saved_machine(&mut self, remote_machine_id: &str, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn reconnect_saved_machine(
+        &mut self,
+        remote_machine_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let mut command = serde_json::Map::new();
         command.insert("remoteMachineId".into(), json!(remote_machine_id));
         command.insert("type".into(), json!("reconnectRemoteMachine"));

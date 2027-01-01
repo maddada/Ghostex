@@ -28,10 +28,7 @@ pub(super) struct Shown {
 }
 
 pub(super) fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 /// The account's short name, else its email, masked while Settings hides emails.
@@ -57,11 +54,9 @@ pub(super) fn used_percent(account: &DiscoveredAccount, scope: Option<&str>) -> 
         .map(|window| window.used_percent.clamp(0., 100.))
 }
 
-/// "Fri 25 Dec at 11:59".
+/// "Fri 25 Dec at 11:59 AM".
 pub(super) fn when(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local)
-        .format("%a %-d %b at %-H:%M")
-        .to_string()
+    crate::clock_text::moment(&at.with_timezone(&Local), "%a %-d %b at {time}")
 }
 
 pub(super) fn count(shown: &[Shown]) -> usize {
@@ -208,6 +203,7 @@ pub(super) fn question(provider: Provider, shown: &[Shown], auto_redeem: bool) -
         detail: detail(shown, auto_redeem),
         recommended: offered[0].0.to_string(),
         opens_chat: vec![offered[0].0.to_string()],
+        from_autopilot: false,
         answers: offered.iter().map(|(label, _)| label.to_string()).collect(),
         answer_details: details,
     }

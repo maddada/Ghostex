@@ -29,7 +29,7 @@ pub fn storage_check_command() -> Command {
     bun(["tooling/client-storage/check.mjs"])
 }
 
-/// The root gate: the storage lint, the generated Help files, the desktop's smallest text size (min_text_size.rs), the Annotate bundle's pinned commit, the coordinator version check, the length of AGENTS.md (agents_md.rs), the root tsconfig, the release scripts and the formatting of
+/// The root gate: the storage lint, the generated Help files, the desktop's smallest text size (min_text_size.rs), times of day written past the shared formatter (clock_times.rs), the Annotate bundle's pinned commit, the coordinator version check, the length of AGENTS.md (agents_md.rs), the root tsconfig, the release scripts and the formatting of
 /// app-owned files. The format check runs in the background alongside the others and reports last.
 pub fn typecheck(args: &[String]) -> Res<i32> {
     no_arguments("typecheck", args)?;
@@ -47,6 +47,10 @@ pub fn typecheck(args: &[String]) -> Res<i32> {
     let floor = crate::min_text_size::check()?;
     if floor != 0 {
         return Ok(floor);
+    }
+    let times = crate::clock_times::check()?;
+    if times != 0 {
+        return Ok(times);
     }
     let code = steps(vec![
         storage_check_command(),
@@ -86,6 +90,7 @@ pub fn help_check(args: &[String]) -> Res<i32> {
 /// vitest over the repository; extra arguments go to vitest (a file filter, `--watch`, ...).
 pub fn test(args: &[String]) -> Res<i32> {
     let mut vitest = bun_x("vitest", ["run"]);
+    let _isolated = crate::test_env::isolate_command(&mut vitest)?;
     vitest.args(args);
     status_code(&mut vitest)
 }
@@ -271,6 +276,7 @@ pub fn web_test(args: &[String]) -> Res<i32> {
         bail!("web-test runs on macOS and Linux: on Windows the web crate's native build has no libghostty-vt (the desktop builds it there with Zig in apps/desktop/build.rs).");
     }
     let mut test = command("cargo");
+    let _isolated = crate::test_env::isolate_command(&mut test)?;
     test.current_dir(root().join("apps/gpui-web"))
         .args(["test", "--lib"])
         .args(args);

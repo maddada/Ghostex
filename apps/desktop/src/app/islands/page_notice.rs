@@ -62,7 +62,23 @@ impl PagePane {
             return true;
         };
         let page = page.read(cx);
-        let view = page.browser().offscreen_view();
+        if crate::cef::gpu_pages_paused() {
+            let was_missing = self.first_picture.missing();
+            self.first_picture.waited = 0;
+            if was_missing {
+                cx.notify();
+            }
+            return true;
+        }
+        let Some(browser) = page.browser() else {
+            let was_missing = self.first_picture.missing();
+            self.first_picture.waited = 0;
+            if was_missing {
+                cx.notify();
+            }
+            return true;
+        };
+        let view = browser.offscreen_view();
         let was_missing = self.first_picture.missing();
         if view.frames().drew_page() {
             self.first_picture.waited = 0;
@@ -86,7 +102,7 @@ impl PagePane {
     }
 
     pub(super) fn render_missing_picture(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.first_picture.missing() {
+        if !self.first_picture.missing() || crate::cef::gpu_pages_paused() {
             return None;
         }
         let ink = chrome_ink();

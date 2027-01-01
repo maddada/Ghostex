@@ -1,6 +1,5 @@
 //! While Autopilot answers for you: the steps it takes only when the user allows them (its hard
 //! limits), the folders outside a project it may change, and what it does with GitHub commands.
-use super::super::super::fields::settings_note_row;
 use super::*;
 
 /// The hard limits: their key in Autopilot's `limits`, label and line (moved from Settings >
@@ -74,13 +73,17 @@ impl PermissionsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        let config = self.autopilot_config();
+        let waits = self.waits(Asked::ReadAutopilot);
+        let config = if waits {
+            // The rows it always has. Its values are skeletons.
+            json!({ "limits": {}, "allowedFolders": [], "ghCommands": "allowAll", "enabled": false })
+        } else {
+            self.autopilot_config()
+        };
         let mut rows = Vec::new();
-        if self.autopilot.is_none() && self.error.is_none() {
-            rows.push(settings_note_row(p, "Reading Autopilot's settings…"));
-        }
         if config["limits"].is_object() {
-            let open = searching || self.steps_open;
+            let open = (searching || self.steps_open) && !waits;
+            let allowed = quiet(p, allowed_steps(&config["limits"]));
             rows.push(settings_fold_row(
                 p,
                 FoldRow {
@@ -88,7 +91,11 @@ impl PermissionsTab {
                     label: ghostex_i18n::tr("Steps you allow").to_string().into(),
                     open,
                     frame: FoldFrame::SectionRow,
-                    trailing: Some(quiet(p, allowed_steps(&config["limits"]))),
+                    trailing: Some(if waits {
+                        skeleton(p, allowed).into_any_element()
+                    } else {
+                        allowed
+                    }),
                     held_open: searching.then_some(OPEN_WHILE_SEARCHING),
                 },
                 |page: &mut Self, _window, cx| {
@@ -121,6 +128,7 @@ impl PermissionsTab {
                 p,
                 "autopilotGhCommands",
                 RowSpec::new("GitHub commands")
+                    .coming(waits)
                     .hint("The rest of GitHub, besides the steps above")
                     .description(match held {
                         "checkSupervisor" => "The supervisor checks each gh command that changes something on GitHub, and approves it or tells the agent what to do instead.",
@@ -148,7 +156,12 @@ impl PermissionsTab {
             } else {
                 "Autopilot is off"
             };
-            quiet(p, state)
+            let state = quiet(p, state);
+            if waits {
+                skeleton(p, state).into_any_element()
+            } else {
+                state
+            }
         });
         settings_section(
             p,

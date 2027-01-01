@@ -234,7 +234,14 @@ pub fn create_running_status(
     StatusResponse {
         health: Some(health.clone()),
         metadata,
-        message: format!("gxserver is running on 127.0.0.1:{}.", health.port),
+        message: match health.blocking_pool_full_ms {
+            Some(waited) => format!(
+                "gxserver is running on 127.0.0.1:{}, but it is stuck: all its worker threads have been busy for {} s, so chats can't be read or sent. `ghostex server restart` helps for now; terminals keep running. Details: stall.log in its logs folder.",
+                health.port,
+                waited / 1000
+            ),
+            None => format!("gxserver is running on 127.0.0.1:{}.", health.port),
+        },
         ok: true,
         product: GXSERVER_PRODUCT.to_string(),
         state: "running".to_string(),

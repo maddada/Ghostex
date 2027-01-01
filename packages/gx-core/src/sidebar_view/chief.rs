@@ -14,7 +14,7 @@ use crate::LOCAL_MACHINE_ID;
 use super::groups::FocusKey;
 use super::inputs::{SectionId, SidebarInputs};
 use super::rows::{session_row, RowContext};
-use super::view::{GroupView, SessionRow, SessionView};
+use super::view::{GroupView, SessionRow, SessionView, TileStatus};
 
 /// One computer's Chief.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +73,9 @@ pub struct HomeHeaderView {
     pub is_local: bool,
     /// That computer's Chief; `None` before its first open.
     pub chief: Option<ChiefRowView>,
+    /// While `chief` is `None`: the most urgent of what the other computers' Ghostex AI want, for
+    /// the "Ask anything" row (a row of its own carries it in `SessionRow::ghostex_ai_elsewhere`).
+    pub elsewhere_dot: Option<TileStatus>,
 }
 
 /// The headers of the home groups the list draws, in list order.
@@ -104,12 +107,28 @@ pub(crate) fn home_headers(
             let machine = ghostex_ai_machine(store, inputs, focus, &machine);
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
             let machine_label = machine_label(inputs, &machine_id);
+            let chief = chief_row_for(store, inputs, &machine, focus, context);
+            let combined = inputs.host.merge_machines && !inputs.settings.separate_by_machine;
+            let elsewhere_dot = (combined && chief.is_none())
+                .then(|| {
+                    let tabs = inputs.host.machines.iter();
+                    tabs.filter(|tab| tab.is_local() || (tab.fed && !tab.this_computer))
+                        .map(|tab| match tab.is_local() {
+                            true => MachineId::Local,
+                            false => MachineId::Remote(tab.machine_id.clone()),
+                        })
+                        .filter(|other| *other != machine)
+                        .filter_map(|other| super::machines::ghostex_ai_status(store, &other))
+                        .min()
+                })
+                .flatten();
             HomeHeaderView {
                 group_id: group.core.group_id.clone(),
                 machine_short_label: machine_short_label(inputs, &machine_id, &machine_label),
                 machine_label,
                 is_local: machine.is_local(),
-                chief: chief_row_for(store, inputs, &machine, focus, context),
+                chief,
+                elsewhere_dot,
                 machine_id,
             }
         })
@@ -578,12 +597,16 @@ fn ghostex_ai_machine(
 /// CDXC:Chief 2026-12-28 DECISION:
 /// User (Q3448, picked "B. Ghostex AI is one row, and there is one list"): "Ghostex AI becomes a single row you click to talk to it. It has no list under it. All chats without a project are in Chats." It keeps two answers of 2026-12-24: "Ghostex AI is always exactly one row" with its workers "in the project they work in" (Q84), and the other computers' chats under Earlier Chats (Q83). So with computers combined the row is the main computer's ([`ghostex_ai_machine`]); the other computers' Ghostex AI open from the pill above the chat box (Q3465, apps/desktop native_chat/where_pill.rs) and are the row while they are open; sleeping earlier chats are in the row's Earlier Chats (apps/desktop native_sidebar/chief.rs); an earlier chat that is awake or open is in Chats, so nothing that runs is out of sight. Supersedes a row per computer (Q5287 B, 2026-11-27), the "Sessions" of Ghostex Help under Ghostex AI, and Ghostex AI's threads under its row (2026-12-01 in thread_fold.rs). The Unified sidebar and Autopilot's own list are as before. A computer from before No project has no Chats, so its chats stay under the row.
 /// SEE-ALSO: apps/mobile/app/src/components/sessions/drawerModel.ts (the phone's twin).
+///
+/// Returns the Ghostex AI chats no list draws after this, each with the group of the row that
+/// stands for it, which Active projects reads too (active_projects.rs).
 pub(crate) fn one_ghostex_ai_row(
     plans: &mut [super::groups::GroupPlan],
     focus: &mut FocusKey,
     store: &PresentationStore,
     inputs: &SidebarInputs,
-) {
+) -> Vec<(String, std::sync::Arc<SessionRow>)> {
+    let mut not_drawn = Vec::new();
     let is_project =
         |plan: &super::groups::GroupPlan| plan.kind == super::groups::GroupKind::Project;
     let machine_of = |plan: &super::groups::GroupPlan| {
@@ -640,21 +663,32 @@ pub(crate) fn one_ghostex_ai_row(
                 rows.extend(std::mem::take(&mut plans[index].rows));
             }
         }
+        // What the rows left out here want shows on the one that stays.
+        let mut elsewhere = Vec::new();
         for row in rows {
             if row.row.is_chief {
                 if row_machine_id(&row.row) == shown_id {
                     kept.push(row);
+                } else if let Some(key) = &row.row.key {
+                    elsewhere.extend(super::machines::ghostex_ai_status(store, &key.machine));
+                    not_drawn.push((plans[home].group_id.clone(), row.row));
                 }
             } else if row.row.is_earlier_chief
                 && row.row.lifecycle_state == "sleeping"
                 && row.row.key.as_ref().map(|key| key.session_id.as_str())
                     != focus.focused_session_id.as_deref()
             {
-                continue;
+                not_drawn.push((plans[home].group_id.clone(), row.row));
             } else if chats.is_some() {
                 moved.push(row);
             } else {
                 kept.push(row);
+            }
+        }
+        if let Some(row) = kept.iter_mut().find(|row| row.row.is_chief) {
+            elsewhere.sort();
+            if row.row.ghostex_ai_elsewhere != elsewhere {
+                std::sync::Arc::make_mut(&mut row.row).ghostex_ai_elsewhere = elsewhere;
             }
         }
         plans[home].rows = kept;
@@ -672,6 +706,7 @@ pub(crate) fn one_ghostex_ai_row(
         }
         plans[chats].rows.extend(moved);
     }
+    not_drawn
 }
 
 /// What the Ghostex AI rows are called together (the home entry's header) and in a tooltip.

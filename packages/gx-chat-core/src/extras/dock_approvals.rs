@@ -351,6 +351,7 @@ fn open_row(state: &ChatState) -> Option<Value> {
         "path": (!path.is_empty()).then_some(path),
         "pathDisplay": path_display,
         "note": if text(&note, "text").is_empty() { Value::Null } else { note },
+        "approvalWhy": pending.is_none().then(|| crate::questions::approval_why::project(state)),
         "body": body,
         "detail": [],
         "age": "",

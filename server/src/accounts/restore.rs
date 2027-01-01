@@ -331,7 +331,7 @@ fn vault_file(home: &Path, selector: &str, email: &str) -> PathBuf {
     super::claude_resets::swap_root(home).join(format!("credentials/.creds-{selector}-{email}.enc"))
 }
 
-fn read_vault(file: &Path) -> Option<String> {
+pub(super) fn read_vault(file: &Path) -> Option<String> {
     use base64::Engine;
     let text = std::fs::read_to_string(file).ok()?;
     let bytes = base64::engine::general_purpose::STANDARD
@@ -382,6 +382,70 @@ pub(super) fn lineage(credentials: &str) -> Option<String> {
         .as_str()
         .filter(|token| !token.is_empty())?;
     Some(Generation::read(credentials)?.fingerprint)
+}
+
+/// Whether `credentials` holds no Claude login at all (blank, or a JSON object whose
+/// `claudeAiOauth` is absent or has neither an access token nor a refresh token, as Claude leaves
+/// after a sign-out or refused renewal). Returns `false` for live sign-ins, one-year tokens, API
+/// keys, and anything unreadable.
+pub(super) fn is_empty_login(credentials: &str) -> bool {
+    let trimmed = credentials.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) else {
+        return false;
+    };
+    match map.get("claudeAiOauth") {
+        None | Some(Value::Null) => true,
+        Some(Value::Object(oauth)) => {
+            let has = |key: &str| {
+                oauth
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|token| !token.trim().is_empty())
+            };
+            !has("accessToken") && !has("refreshToken")
+        }
+        Some(_) => false,
+    }
+}
+
+/// A sign-in of an account as Claude last renewed it, without its keys.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SignIn {
+    lineage: String,
+    renewed: i64,
+    ends_at: Option<i64>,
+}
+
+impl SignIn {
+    /// `None` for what [`lineage`] says none of.
+    pub(super) fn read(login: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(login).ok()?;
+        Some(Self {
+            lineage: lineage(login)?,
+            renewed: Generation::read(login)?.expires_at,
+            ends_at: value["claudeAiOauth"]["refreshTokenExpiresAt"].as_i64(),
+        })
+    }
+
+    /// Whether both hold the same key, which only one account can have.
+    pub(super) fn has_key_of(&self, other: &Self) -> bool {
+        self.lineage == other.lineage
+    }
+
+    /// Whether this is `made`, or that one as Claude renewed it since: a renewal is newer, has
+    /// another [`lineage`], and ends when the sign-in did, give or take the answer's delay.
+    pub(super) fn is(&self, made: &Self) -> bool {
+        const RENEWAL_MOVES_END_MS: u64 = 10 * 60 * 1000;
+        self.has_key_of(made)
+            || self.renewed > made.renewed
+                && self
+                    .ends_at
+                    .zip(made.ends_at)
+                    .is_some_and(|(a, b)| a.abs_diff(b) < RENEWAL_MOVES_END_MS)
+    }
 }
 
 /// The sign-ins a one-year token took the place of, by [`lineage`] (kept by night_cover.rs).
@@ -506,6 +570,11 @@ pub(super) fn default_login(home: &Path) -> Result<Option<String>, ()> {
         &ghostex_paths::agent_homes::claude_default_home(&home),
         Some("Claude Code-credentials"),
     )
+}
+
+/// The login in a Claude profile folder of its own, such as the one a sign-in is made in.
+pub(super) fn login_in(profile: &Path) -> Option<String> {
+    profile_text(profile, None).ok().flatten()
 }
 
 /// cswap's mark on a profile whose slot got another login while a Claude ran there, in both places
@@ -913,5 +982,26 @@ mod tests {
         // Unreadable is not the same as none.
         std::fs::write(&vault, "not a login").unwrap();
         assert_eq!(newest(), Err(()));
+    }
+
+    #[test]
+    fn empty_login_distinguishes_signed_out_from_tokens() {
+        assert!(is_empty_login(""));
+        assert!(is_empty_login("   \n"));
+        assert!(is_empty_login("{}"));
+        assert!(is_empty_login(r#"{"mcpOAuth":{"s":{"accessToken":"x"}}}"#));
+        assert!(is_empty_login(r#"{"claudeAiOauth":null}"#));
+        assert!(is_empty_login(
+            r#"{"claudeAiOauth":{"accessToken":"","refreshToken":""},"mcpOAuth":{}}"#
+        ));
+        // Live sign-in, one-year token, API key, and unreadable content must never match.
+        assert!(!is_empty_login(
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-one-year","scopes":["user:inference"]}}"#
+        ));
+        assert!(!is_empty_login(
+            r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"sk-ant-ort01-live"}}"#
+        ));
+        assert!(!is_empty_login("sk-ant-api03-managed-key"));
+        assert!(!is_empty_login("not valid json"));
     }
 }

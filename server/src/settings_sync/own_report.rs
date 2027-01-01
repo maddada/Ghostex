@@ -228,11 +228,17 @@ impl Engine<'_> {
                     "label": category.label,
                     // Put together from every computer; not told apart one by one.
                     "merged": merged && !self.other_computers().is_empty(),
+                    // `false`: the main computer hasn't said what it has here, as right after this
+                    // switch went off. Nothing can be told apart then.
+                    "mainKnown": merged
+                        || main_report
+                            .as_ref()
+                            .is_some_and(|report| report.covers(category.prefix)),
                     "computers": computers,
                 })
             })
             .collect();
-        json!({
+        let mut preview = json!({
             "main": {
                 "serverId": main_id,
                 "name": self.member_name(&main_id),
@@ -240,7 +246,9 @@ impl Engine<'_> {
             },
             "picking": picking,
             "categories": categories,
-        })
+        });
+        super::not_seen::mark_parts(&mut preview);
+        preview
     }
 }
 

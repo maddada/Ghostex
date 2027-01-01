@@ -217,7 +217,7 @@ pub(super) fn refresh_thread_screen_waits(
     // reading its card is built from, so this pass reads its screen itself (the detector's own
     // cache keeps that to one read every few seconds, and only while that computer asks).
     let watched = coordinators::watched_peer_threads();
-    let waits = threads
+    let running: Vec<_> = threads
         .iter()
         .filter(|(project_id, session_id)| {
             let key = (project_id.clone(), session_id.clone());
@@ -228,6 +228,12 @@ pub(super) fn refresh_thread_screen_waits(
                 return false;
             };
             let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+            // Terminal OpenCode reads go through OpenCode's HTTP service, so peer-watched OpenCode
+            // threads are refreshed in `opencode_mirrors.rs` rather than on the supervisor tick.
+            let terminal_opencode = agent
+                .as_deref()
+                .is_some_and(crate::opencode_turn_activity::runs_opencode)
+                && !crate::acp::session_is_acp(&session);
             // Probe Antigravity threads (which surface permission pickers and quota banners only on
             // screen) as well as screen-only agents, bounded by the detector's own 5s cache TTL.
             if (crate::session_chat_options::session_chat_questions_only_on_screen(
@@ -235,7 +241,7 @@ pub(super) fn refresh_thread_screen_waits(
             ) && crate::presentation::presentation_activity(&session, &generated_at)
                 == "working")
                 || agent.as_deref() == Some("antigravity")
-                || watched.contains(&key)
+                || (watched.contains(&key) && !terminal_opencode)
             {
                 let rev_before = crate::presentation::presentation_revision_write_generation();
                 let write_before = crate::domain::sessions_write_generation();
@@ -248,21 +254,12 @@ pub(super) fn refresh_thread_screen_waits(
             }
             true
         })
-        .filter_map(|(project_id, session_id)| {
-            let screen = crate::session_chat_options::cached_session_chat_screen_state(
-                state, project_id, session_id,
-            );
-            coordinators::ThreadScreenWait::from_screen(
-                screen.notice.as_ref(),
-                screen.prompt.as_ref(),
-                &crate::ids::create_global_session_ref(
-                    state.metadata.server_id.as_str(),
-                    project_id,
-                    session_id,
-                ),
-            )
-            .map(|wait| ((project_id.clone(), session_id.clone()), wait))
-        })
+        .cloned()
         .collect();
-    coordinators::replace_thread_screen_waits(waits);
+    coordinators::follow_thread_screens(running.iter().cloned().collect());
+    // Each reading is recorded as it is made; this is for a thread that is followed since, and for
+    // what became of a reading without a new one (a hidden notice, an account that was switched).
+    for (project_id, session_id) in &running {
+        coordinators::screen_was_read(state, project_id, session_id);
+    }
 }

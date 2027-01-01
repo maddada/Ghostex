@@ -30,7 +30,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
     let journal_mode: String = db
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("journal_mode");
-    assert_eq!(user_version, 119);
+    assert_eq!(user_version, 123);
     assert_eq!(foreign_keys, 1);
     assert_eq!(journal_mode, "wal");
     assert_eq!(
@@ -55,6 +55,8 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_chat_compaction_rows_row".to_string(),
             "idx_cleanup_scope_grants_active".to_string(),
             "idx_coordinator_coming_pages_open".to_string(),
+            "idx_coordinator_moves_one_open".to_string(),
+            "idx_coordinator_moves_session".to_string(),
             "idx_coordinator_remote_threads_coordinator".to_string(),
             "idx_coordinator_threads_coordinator".to_string(),
             "idx_delayed_sends_due".to_string(),
@@ -83,6 +85,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_session_chat_queued_prompts_session".to_string(),
             "idx_session_handovers_from".to_string(),
             "idx_session_handovers_to".to_string(),
+            "idx_session_inbox_deliveries_session".to_string(),
             "idx_session_secret_lines_session".to_string(),
             "idx_sessions_lifecycle_updated".to_string(),
             "idx_sessions_presentation_kept".to_string(),

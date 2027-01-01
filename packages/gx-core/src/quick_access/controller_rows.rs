@@ -518,6 +518,10 @@ impl QuickAccessController {
         .to_string()
     }
 
+    pub(crate) fn is_chat_row(&self, key: &str) -> bool {
+        matches!(self.row_home(key), Home::Chat { .. })
+    }
+
     /// Runs one actions-menu item. Returns true when it already answered the window, so the
     /// caller skips its publish.
     pub(crate) fn run_row_action(

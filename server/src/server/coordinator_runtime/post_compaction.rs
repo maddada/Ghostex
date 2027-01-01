@@ -60,6 +60,83 @@ impl BatchedPostCompactionItem {
     }
 }
 
+/// Resolves a worker whose finished report reached its coordinator, unless it is kept for more work.
+/// `false` only when the database could not be opened.
+pub(super) fn resolve_finished_thread(state: &AppState, thread: &ThreadRecord) -> bool {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let session = repo
+        .get_session(&thread.project_id, &thread.session_id)
+        .ok()
+        .flatten();
+    let title = session
+        .as_ref()
+        .map(coordinators::session_title_of)
+        .unwrap_or_default();
+    let runtime = session.as_ref().and_then(|s| s.get("runtimeSettings"));
+    let finished_count = coordinators::list_work_items(&db, &thread.coordinator_key())
+        .ok()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.dropped_at.is_none()
+                        && (item.finished_at.is_some() || item.status == "finished")
+                        && item.threads.iter().any(|wt| {
+                            wt.server_id.is_empty()
+                                && wt.project_id == thread.project_id
+                                && wt.session_id == thread.session_id
+                        })
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
+        let _ = set_thread_resolved(&db, &thread.project_id, &thread.session_id, true);
+        coordinators::clear_read_grants(&db, &thread.project_id, &thread.session_id);
+    }
+    true
+}
+
+pub(super) fn republish_coordinator_panels(state: &Arc<AppState>) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
+        republish_session_chat(state, &pid, &sid);
+    }
+}
+
+/// Whether `coordinator` still takes messages itself: open, and not handed over to another chat.
+async fn still_takes_reports(state: &Arc<AppState>, coordinator: &SessionKey) -> bool {
+    let (state, expected) = (state.clone(), coordinator.clone());
+    tokio::task::spawn_blocking(move || {
+        resolve_live_report_target(&state, &expected).as_ref() == Some(&expected)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Puts a batch back for the next round.
+fn put_back(
+    items: Vec<BatchedPostCompactionItem>,
+    notes: &mut Vec<QueuedCoordinatorNote>,
+    seqs: &mut HashMap<SessionKey, u64>,
+) {
+    for entry in items {
+        let item = match entry {
+            BatchedPostCompactionItem::Note(note) => DeliveryItem::Note(note),
+            BatchedPostCompactionItem::FinishedReport { seq, report, .. } => {
+                DeliveryItem::Report { seq, report }
+            }
+        };
+        push_unattempted(item, notes, seqs);
+    }
+}
+
 /// Delivers accumulated post-compaction wake-worthy `Note` and `Finished` reports in arrival
 /// order, combining 2+ entries into a single `send_to_coordinator` call (`Q1115`).
 #[crate::one_copy]
@@ -75,6 +152,11 @@ pub(super) async fn flush_post_compaction_batch(
         return (false, false);
     }
     let items = std::mem::take(batch);
+    // Later reports took time to prepare: the coordinator may have been closed or handed over since.
+    if !still_takes_reports(state, coordinator).await {
+        put_back(items, unattempted_notes, unattempted_seqs);
+        return (false, true);
+    }
     let count = items.len();
     let (wire_message, send_request_id, batch_ledger_key) = if count == 1 {
         match &items[0] {
@@ -101,7 +183,8 @@ pub(super) async fn flush_post_compaction_batch(
             })
             .collect();
         let combined = format!(
-            "Ghostex batched {count} thread updates that arrived while you were compacting:\n\n{}",
+            "{}{count} thread updates:\n\n{}",
+            crate::session_chat_wake_recovery::BATCHED_UPDATES_START,
             sections.join("\n\n")
         );
         let ledger_key = (coordinator.clone(), combined.clone());
@@ -192,6 +275,9 @@ pub(super) async fn flush_post_compaction_batch(
                 let _ = tokio::task::spawn_blocking(move || {
                     let mut any_auto_resolved = false;
                     for (thread, finished_text, auto_resolve_thread, gbots_finished) in to_settle {
+                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                            coordinators::note_report_sent(&db, &thread.key(), true);
+                        }
                         settle_report(
                             &settle_state,
                             &thread,
@@ -200,15 +286,7 @@ pub(super) async fn flush_post_compaction_batch(
                             false,
                         );
                         if auto_resolve_thread {
-                            if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                                let _ = set_thread_resolved(
-                                    &db,
-                                    &thread.project_id,
-                                    &thread.session_id,
-                                    true,
-                                );
-                                any_auto_resolved = true;
-                            }
+                            any_auto_resolved |= resolve_finished_thread(&settle_state, &thread);
                         }
                         if let Some(finished) = gbots_finished {
                             crate::gbots::settle_assignment_report(
@@ -220,15 +298,7 @@ pub(super) async fn flush_post_compaction_batch(
                         }
                     }
                     if any_auto_resolved {
-                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                            let repo = DomainRepository::new(
-                                &db,
-                                settle_state.metadata.server_id.as_str(),
-                            );
-                            for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
-                                republish_session_chat(&settle_state, &pid, &sid);
-                            }
-                        }
+                        republish_coordinator_panels(&settle_state);
                     }
                 })
                 .await;
@@ -274,20 +344,17 @@ pub(super) async fn flush_post_compaction_batch(
                     })),
                 },
             );
-            for entry in items {
-                match entry {
-                    BatchedPostCompactionItem::Note(note) => unattempted_notes.push(note),
-                    BatchedPostCompactionItem::FinishedReport { seq, report, .. }
-                        if seq != u64::MAX =>
-                    {
-                        unattempted_seqs
-                            .entry(report.thread.key())
-                            .and_modify(|existing| *existing = (*existing).min(seq))
-                            .or_insert(seq);
-                    }
-                    BatchedPostCompactionItem::FinishedReport { .. } => {}
+            for entry in &items {
+                if let BatchedPostCompactionItem::FinishedReport { report, .. } = entry {
+                    change_words(state, &report.thread.key(), |db, key| {
+                        if coordinators::thread_was_told(db, key, coordinators::TELL_COMMAND) {
+                            coordinators::note_report_sent(db, key, false);
+                        }
+                    })
+                    .await;
                 }
             }
+            put_back(items, unattempted_notes, unattempted_seqs);
             (false, true)
         }
     }

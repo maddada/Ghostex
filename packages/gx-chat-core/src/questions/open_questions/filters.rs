@@ -45,7 +45,7 @@ pub(super) fn always_whole(section: &str) -> bool {
 /// were left out.
 ///
 /// CDXC:SessionChat 2026-10-28 DECISION:
-/// User, of a chat with 356 resources: "make this not show all those resources like this, make it show just 1 scroll worth then i need to click show more to load 1 more page of them then scrolling to the bottom loads more (to make that thing lighter)". The panel builds one page of rows, then a Show more row adds a page, and after that click scrolling to the bottom adds the next by itself (`questionListMore`); changing the filter or closing the panel starts again from one page (`questionListReset`). Counts stay the full totals.
+/// User, of a chat with 356 resources: "make this not show all those resources like this, make it show just 1 scroll worth then i need to click show more to load 1 more page of them then scrolling to the bottom loads more (to make that thing lighter)". The panel builds one page of rows, then a Show more row adds a page, and after that click scrolling to the bottom adds the next by itself (`questionListMore`); changing the filter starts again from one page. Counts stay the full totals. Since 2027-01-01 closing the panel keeps what it showed (the DECISION on `reset_pages`).
 pub fn page_sections(
     sections: Vec<QuestionListSection>,
     pages: u32,
@@ -73,7 +73,11 @@ pub fn more(state: &mut ChatState) {
     state.core.request_publish();
 }
 
-/// `questionListReset`: back to the first page, with nothing searched (the panel closed).
+/// `questionListReset`: back to the first page, with nothing searched. Phone apps from before
+/// 2027-01-01 send it when the panel closes.
+///
+/// CDXC:SessionChat 2027-01-01 DECISION:
+/// User: "for resources dropdown that we have please make it rememebr where i was in the scroll and what i had typed there and indicate what i last opened so i can scroll through and look at live pages easily there", then picked "A. The Resources list remembers". Closing the list keeps its search words, its "Show all" and its place, and the row last opened from it (or stepped to with a page's Previous and Next, `step_page`) is marked. This supersedes closing starting over from one page (2026-10-28).
 pub fn reset_pages(state: &mut ChatState) {
     let list = &mut state.questions.open_questions;
     if list.pages != 0 || !list.query.is_empty() {

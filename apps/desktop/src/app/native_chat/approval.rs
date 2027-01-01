@@ -131,6 +131,7 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        body.extend(self.approval_why(&card["approvalWhy"], "card", p, cx));
         if card["reconnecting"] == true {
             body.push(super::question::reconnecting_note(p));
         }
@@ -141,7 +142,10 @@ impl NativeChatView {
                 &text(&self.snapshot["approvalPending"], "sending"),
                 p,
             ));
-        } else if !summary.is_empty() {
+        } else {
+            footer_start.extend(self.stop_asking_button(&card["approvalWhy"], "card", p, cx));
+        }
+        if !pending && !summary.is_empty() {
             footer_start.push(
                 self.tone_button(
                     "approval-copy",
@@ -226,7 +230,7 @@ impl NativeChatView {
             footer_end
         };
         let dismiss = self
-            .tone_icon_button("approval-cancel", "titlebar/x.svg", "Dismiss", p)
+            .tone_icon_button("approval-cancel", "titlebar/x.svg", "Discard", p)
             .on_click(
                 cx.listener(|this, _, _, cx| this.invoke(json!({"type":"questionCancel"}), cx)),
             )

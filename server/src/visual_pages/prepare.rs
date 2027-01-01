@@ -9,7 +9,7 @@ use super::{
     store::{clip_chars, VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS},
 };
 
-const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub(super) const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// A local path longer than this is not a path a page would carry.
 const IMAGE_PATH_MAX_BYTES: usize = 4096;
 /// Attributes a browser loads an image from, whatever the file is called.
@@ -53,11 +53,40 @@ pub fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, Strin
     prepare_document(source, base_dir, true)
 }
 
+/// Readies a page gxserver wrote itself. Unlike [`prepare_page`] it looks for no files in it: the
+/// words are somebody's, and a path among them, even a picture's, is only a path.
+pub(crate) fn prepare_written_page(source: &str) -> Result<String, String> {
+    let numbered = super::section_numbers::number_sections(source, None);
+    let html = inject_head(&numbered, &scan_document(source));
+    if html.len() > VISUAL_PAGE_MAX_BYTES {
+        return Err(page_too_large(html.len()));
+    }
+    Ok(html)
+}
+
+/// The picture at `path`, which may be relative to `base_dir`, as the `src` of an `<img>` on such
+/// a page, `None` when it is none.
+pub(crate) fn picture_source(path: &str, base_dir: &Path) -> Option<String> {
+    let path = base_dir.join(path);
+    let (mime, bytes) = load_image(path.to_str()?, &KeptOut::for_page_in(base_dir)).ok()?;
+    Some(format!(
+        "data:{mime};base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
+
 pub fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
     prepare_document(source, base_dir, false)
 }
 
 fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<PreparedPage, String> {
+    // A page made of parts is drawn first (parts/page.rs); what follows treats it like any other.
+    let made = if live {
+        super::parts::page::take_in(source, base_dir)?
+    } else {
+        None
+    };
+    let source = made.as_deref().unwrap_or(source);
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
@@ -69,12 +98,18 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
     let with_images = inline_local_images(&numbered, base_dir)?;
     // What `inject_head` adds, so the videos are fitted to the finished page's limit.
     let head_room = current_block().len() + 256;
+    let named = if live {
+        super::saves::with_media_names(&with_images)
+    } else {
+        with_images
+    };
     let (with_media, media) = super::videos::embed_media(
-        &with_images,
+        &named,
         base_dir,
         VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
         live,
     )?;
+    let with_media = super::parts::page::settle(with_media);
     let html = inject_head(&with_media, &scan);
     if html.len() > VISUAL_PAGE_MAX_BYTES {
         return Err(page_too_large(html.len()));
@@ -403,7 +438,11 @@ fn push_page_reference(
 ) {
     let raw = &html[span.clone()];
     let written = raw.trim();
-    if written.is_empty() || written.len() > IMAGE_PATH_MAX_BYTES {
+    // A picture already kept beside the page (parts/media.rs) has its address here, not a path.
+    if written.is_empty()
+        || written.len() > IMAGE_PATH_MAX_BYTES
+        || super::videos::inside::is_film_address(written)
+    {
         return;
     }
     let start = span.start + (raw.len() - raw.trim_start().len());
@@ -540,7 +579,10 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
+pub(super) fn load_image(
+    path: &str,
+    kept_out: &KeptOut,
+) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
@@ -558,7 +600,7 @@ fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>),
 }
 
 /// The image type the bytes themselves declare; the file name is never trusted.
-fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG") {
         return Some("image/png");
     }

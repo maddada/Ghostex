@@ -46,6 +46,10 @@ pub struct OpenQuestions {
     /// while this is above zero, and `questionListMore` adds a page.
     #[serde(default)]
     pub remaining: u32,
+    /// The form, page or chart last opened from the list, or stepped to with a page's Previous and
+    /// Next: its row is marked "Last opened".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened: Option<String>,
 }
 
 /// One of the list's filters.
@@ -94,7 +98,7 @@ pub struct QuestionListRow {
     /// When it was asked, as a message's time reads ("14:03", "yesterday at 09:12"); empty when
     /// the transcript does not say.
     pub time: String,
-    /// How long ago (`message_time::age_label`: "now", "4m", "26h", "3d") as of this
+    /// How long ago (`message_time::age_label`: "now", "4m", "23h", "3d") as of this
     /// document; empty when the transcript gives no time. The renderers recompute it from `at_ms`.
     #[serde(default)]
     pub age: String,
@@ -140,4 +144,9 @@ pub struct OpenQuestionsState {
     pub query: String,
     /// How many pages of the long sections the list shows; 0 is the first page.
     pub pages: u32,
+    /// What the list last opened (`OpenQuestions::last_opened`).
+    pub last_opened: Option<String>,
+    /// The pages the list showed, in its order, when one was opened from it: what the open page's
+    /// Previous and Next go through (`step_page`), whatever the list shows by then.
+    pub steps: Vec<String>,
 }

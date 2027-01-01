@@ -28,17 +28,19 @@
 //! still no Link menu item.
 //!
 //! CDXC:LeadLinks 2026-12-16 DECISION:
-//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs).
+//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs), or enabled leads for their project in its settings (2026-12-29 in project_switch.rs).
 //! SEE-ALSO: server/src/server/lead_runtime.rs (the watcher), server/src/storage/migrations/0084_lead_links.sql,
 //! server/src/ghostex_cli/agents/guide_leads.md, packages/gx-core/src/sidebar_view/rows.rs (nesting).
 
 mod consent;
 mod held;
+mod project_switch;
 mod records;
 mod remote;
 
 pub(crate) use consent::*;
 pub(crate) use held::*;
+pub(crate) use project_switch::*;
 pub(crate) use records::*;
 pub(crate) use remote::*;
 
@@ -100,9 +102,13 @@ enum LinkCaller {
 
 fn link_caller(caller: &Principal) -> LinkCaller {
     match caller {
-        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent => {
-            LinkCaller::User
+        Principal::Owner { .. } | Principal::Device { .. } => LinkCaller::User,
+        // A call from a Ghostex pane is that pane's session.
+        Principal::LocalAgent if crate::audit::token_file_names_session() => {
+            crate::server::own_call_card_gate::callers_session(caller)
+                .map_or(LinkCaller::Refused, LinkCaller::Session)
         }
+        Principal::LocalAgent => LinkCaller::User,
         Principal::Session {
             project_id,
             session_id,
@@ -117,18 +123,20 @@ fn link_caller(caller: &Principal) -> LinkCaller {
     }
 }
 
+/// The session `caller` links as, `None` for the user, or why it may not link at all.
+pub(crate) fn linking_session(caller: &Principal) -> Result<Option<SessionKey>, &'static str> {
+    match link_caller(caller) {
+        LinkCaller::User => Ok(None),
+        LinkCaller::Session(key) => Ok(Some(key)),
+        LinkCaller::Peer { .. } | LinkCaller::Refused => Err(NOT_ALLOWED),
+    }
+}
+
 const NOT_ALLOWED: &str = "Only the user, or a session on this computer, can change lead links.";
 
-/// The calling session, when an agent session's own token made the call.
+/// The calling session; `None` for the user and everybody else.
 fn calling_session(caller: &Principal) -> Option<SessionKey> {
-    match caller {
-        Principal::Session {
-            project_id,
-            session_id,
-            ..
-        } => Some((project_id.clone(), session_id.clone())),
-        _ => None,
-    }
+    linking_session(caller).ok().flatten()
 }
 
 fn is_coordinator_or_thread(db: &Connection, key: &SessionKey) -> bool {
@@ -1172,7 +1180,7 @@ pub fn handle_lead_links_endpoint(
                 let mut above = leads_above(db, lead)?;
                 above.reverse();
                 result["reportsTo"] = json!(above.iter().map(entry).collect::<Vec<_>>());
-                result["leadEnabled"] = json!(is_lead_enabled(db, lead));
+                result["leadEnabled"] = json!(is_lead_enabled(db, lead) || project_allows_leads(db, &lead.0)?);
             }
             Ok(LeadLinksOutput {
                 result,

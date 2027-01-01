@@ -88,11 +88,7 @@ pub(crate) trait SwipeKeysPage: SettingsPage {
                     RowCardTone::Warning,
                     "Those keys are taken",
                 )
-                .body(format!(
-                    "{} already goes with \"{}\". Pick other keys here, or change that one first.",
-                    hotkey_label(&refused.value, platform),
-                    swipe_keys::title(refused.taken_by),
-                ))
+                .body(ghostex_i18n::tr_args("{hotkey} already goes with \"{title}\". Pick other keys here, or change that one first.", &[("hotkey", &hotkey_label(&refused.value, platform)), ("title", &swipe_keys::title(refused.taken_by))]))
                 .action(NoticeAction::secondary(
                     "Dismiss",
                     bind_press(cx, |page: &mut Self, _window, cx| {

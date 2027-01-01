@@ -29,7 +29,8 @@ pub(super) struct FirstProjectInput<'a> {
 ///
 /// A hidden project never counts, not even while Show hidden draws it. A project left out for
 /// having no sessions, or by a tag filter, does count: the tile would otherwise change whenever a
-/// session ends. Main Hub, No project, bots and Autopilot are not the user's projects.
+/// session ends. One the list leaves out as a worker's empty folder doesn't (assemble.rs
+/// `is_empty_worker_folder`). Main Hub, No project, bots and Autopilot are not the user's projects.
 pub(super) fn first_project(
     input: &FirstProjectInput<'_>,
     space_id: &str,
@@ -40,6 +41,7 @@ pub(super) fn first_project(
         .plans
         .iter()
         .filter(|plan| plan.kind == GroupKind::Project)
+        .filter(|plan| !plan.is_worker_folder() || !plan.rows.is_empty())
         .filter(|plan| {
             plan.project.as_ref().is_some_and(|project| {
                 !project.is_home

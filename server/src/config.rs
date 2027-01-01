@@ -127,6 +127,17 @@ pub fn is_isolated_profile(port: u16) -> bool {
     ghostex_paths::uses_separate_profile() || port != default_local_api_port()
 }
 
+/// Whether this gxserver is a test server (`cargo xtask test-server`).
+///
+/// CDXC:Build 2026-12-29 WHY: a test server never acts on the desktop of whoever runs it: it opens
+/// nothing on their screen, never locks it and asks for no password. Sign-in tests opened Chrome on
+/// the user's screen again and again ("i keep getting this"), and its environment alone doesn't hold
+/// it back, as it looks the user's desktop up by itself.
+/// SEE-ALSO: tooling/xtask/src/test_server/screen.rs (its environment and its openers).
+pub(crate) fn is_test_server() -> bool {
+    ghostex_owner_keys::opted_in_to_file_store()
+}
+
 pub fn read_selected_local_api_port() -> Result<u16> {
     let Some(raw_port) = env::var(GXSERVER_DEV_LOCAL_API_PORT_ENV)
         .ok()

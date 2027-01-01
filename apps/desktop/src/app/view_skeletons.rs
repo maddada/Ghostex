@@ -65,6 +65,7 @@ impl GhostexGpuiApp {
 
     /// The skeleton for a workarea view, on that view's own background.
     pub(crate) fn render_view_skeleton(&self, mode: TitlebarMode) -> AnyElement {
+        self.note_view_page_drawn(false);
         let light = CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed);
         let background: Hsla = if mode == TitlebarMode::Source {
             source_view_background_color()

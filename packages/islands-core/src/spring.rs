@@ -104,6 +104,23 @@ impl Spring {
         }
     }
 
+    /// The way from `from` to `to` in step with what is left of this one's: both are as far along at
+    /// any time and arrive together, also when this one is fast already.
+    pub fn in_step(&self, from: f32, to: f32) -> Self {
+        let left = self.target - self.value;
+        // From this speed on it would go past its end, which a list has nothing to show for.
+        let most = std::f32::consts::TAU / self.params.response;
+        let speed = match left == 0.0 {
+            true => 0.0,
+            false => (self.velocity / left).clamp(0.0, most),
+        };
+        Self {
+            velocity: speed * (to - from),
+            target: to,
+            ..Self::new(from, self.params)
+        }
+    }
+
     pub fn settled(&self) -> bool {
         self.value == self.target && self.velocity == 0.0
     }

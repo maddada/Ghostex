@@ -161,18 +161,33 @@ pub(crate) fn waiting_words(message_waits: bool) -> &'static str {
 /// CDXC:AgentProviders 2026-11-06 DECISION: User, about "Account 5 is signed out": "how would i know wtf is Account 5. why not put the email or the nickname i gave the account anywhere??" The name comes first (the nickname, or the email Settings shows when there is none), then the email, and the number only when neither is known. Hidden emails are masked as Settings masks them instead of turning the card into "Account 5", so the card and the Accounts list read the same.
 /// SEE-ALSO: server/src/session_chat_account_sign_in.rs, accounts/store.rs (`saved_name`), packages/gx-core/src/sidebar_accounts/usage.rs (`mask_account_text`), packages/settings-catalog/src/data/defaults.rs (`hideAccountEmails`).
 pub(crate) fn card_account_name(selector: &str, name: Option<&str>, email: Option<&str>) -> String {
+    card_account_name_with(
+        selector,
+        name,
+        email,
+        account_emails_hidden(),
+        screenshot_mode_on(),
+    )
+}
+
+/// [`card_account_name`] with what is hidden given: Hide account emails, and Broadcast mode.
+pub(crate) fn card_account_name_with(
+    selector: &str,
+    name: Option<&str>,
+    email: Option<&str>,
+    hide_emails: bool,
+    broadcast: bool,
+) -> String {
     fn known(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|value| !value.is_empty())
     }
     // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
     // apps/desktop/src/app/screenshot_mode.rs).
-    let label = known(name)
-        .or_else(|| known(email))
-        .filter(|_| !screenshot_mode_on());
+    let label = known(name).or_else(|| known(email)).filter(|_| !broadcast);
     let Some(label) = label else {
         return format!("Account {selector}");
     };
-    if account_emails_hidden() {
+    if hide_emails {
         ghostex_gx_core::mask_account_text(label)
     } else {
         label.to_string()
@@ -489,14 +504,35 @@ impl SessionChatTerminalNotice {
                 .any(|action| action.id == SESSION_CHAT_NOTICE_ACTION_SIGN_IN)
     }
 
+    /// The chat's saved account was removed from Ghostex (`accounts/removed_account.rs`).
+    pub fn account_removed(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+            && (self.removed_account_stays != crate::accounts::apart::Stays::No
+                || self.actions.iter().any(|action| {
+                    use crate::accounts::removed_account::{
+                        ACTION_KEPT_APART, ACTION_USE_OWN_LOGIN,
+                    };
+                    [ACTION_USE_OWN_LOGIN, ACTION_KEPT_APART].contains(&action.id.as_str())
+                }))
+    }
+
+    /// True when the removed-account card came from an actual login or start failure (so sends and
+    /// queued messages must hold until the user switches logins), false for the passive card shown
+    /// while a running agent is still working on its existing login.
+    pub fn account_removed_blocking(&self) -> bool {
+        self.account_removed() && !self.passive_account_removed
+    }
+
     /// Claude or Codex reported that a request could not sign in ("Login expired · Please run
     /// /login") while the agent kept running: not a disabled organization, a missing saved login,
-    /// or a sign-in screen waiting in the terminal, which all block input or have their own card.
+    /// a removed saved account, or a sign-in screen waiting in the terminal, which all block input
+    /// or have their own card.
     pub fn sign_in_error(&self) -> bool {
         self.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
             && !self.blocks_input()
             && !self.account_disabled()
             && !self.missing_login()
+            && !self.account_removed()
     }
 
     /// The agent's start command ended before the agent came up (`agent_start_failure_notice`):

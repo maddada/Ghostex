@@ -13,7 +13,7 @@
 use serde_json::{Map, Value};
 
 /// The keys normalized here.
-pub const NORMALIZED_KEYS: [&str; 16] = [
+pub const NORMALIZED_KEYS: [&str; 17] = [
     "sidebarTheme",
     "sidebarTooltipDelayMs",
     "sidebarCollapseAnimationDurationMs",
@@ -28,6 +28,7 @@ pub const NORMALIZED_KEYS: [&str; 16] = [
     "sidebarSessionCycleSkipsSleeping",
     "dimSleepingSessions",
     "dimInactiveProjects",
+    "sidebarProjectClickOpens",
     "agentManagerZoomPercent",
     "defaultPromptAgentId",
 ];
@@ -122,6 +123,7 @@ pub(crate) fn hud_settings(raw: &Value, debugging_mode: bool) -> Value {
         ("sidebarSessionCycleSkipsSleeping", false),
         ("dimSleepingSessions", false),
         ("dimInactiveProjects", false),
+        ("sidebarProjectClickOpens", true),
     ] {
         settings.insert(key.into(), boolean(source, key, fallback));
     }

@@ -9,6 +9,8 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
+
+ghostex_paths::isolate_test_process!("gxserver-int-feedback-test-copy");
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -124,10 +126,12 @@ async fn call_feedback(state_dir: &Path, endpoint: &str, params: Value) -> (u16,
     .await
 }
 
+/// A new title each time: the same report again would answer the issue it already has.
 fn send_params(dry_run: bool) -> Value {
+    static SENT: AtomicUsize = AtomicUsize::new(0);
     json!({
         "app": "desktop",
-        "title": "Crash report test",
+        "title": format!("Crash report test {}", SENT.fetch_add(1, Ordering::SeqCst)),
         "body": "Synthetic crash report payload for unit test.",
         "crash": {
             "fingerprint": "gxc-0123456789ab",

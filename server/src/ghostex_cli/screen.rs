@@ -36,6 +36,11 @@ pub fn screen_command(args: &[String]) -> CliResult<()> {
         .split_first()
         .map(|(v, r)| (v.as_str(), r))
         .unwrap_or(("", &[]));
+    if !matches!(verb, "" | "help" | "--help" | "-h" | "enable" | "disable")
+        && !super::args::asks_for_help(rest)
+    {
+        super::computers::refuse_other_computer(rest, &format!("ghostex screen {verb}"))?;
+    }
     match verb {
         "open" => open_command(rest),
         "status" => status_command(rest),

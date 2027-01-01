@@ -37,6 +37,8 @@ use crate::storage::{open_gxserver_database, GxserverDatabase};
 pub(crate) const AGENT_WORKING: &str = "agentWorking";
 /// The caller tells the thread's coordinator about the change itself.
 const COORDINATOR_TOLD: &str = "coordinatorTold";
+/// What the line in the chat says instead of "Switched from Claude to Codex". Only gxserver's own.
+const SWITCHED_BECAUSE: &str = "switchedBecause";
 /// The new agent did not start; the chat is as it was.
 pub(crate) const AGENT_NOT_STARTED: &str = "agentNotStarted";
 /// The new agent is not signed in; the chat is as it was.
@@ -52,6 +54,7 @@ const START_WAIT: Duration = Duration::from_secs(20);
 pub(crate) fn read_request(body: &Value) -> Result<Map<String, Value>, DomainStateError> {
     let mut params = read_domain_rpc_params(body)?;
     params.remove("runtimeSettings");
+    params.remove(SWITCHED_BECAUSE);
     Ok(params)
 }
 
@@ -110,11 +113,14 @@ pub(crate) async fn change_agent(
 }
 
 /// The thread `key` goes on with `agent_id` and is told to carry on, for a pick on its usage limit
-/// card (session_chat_send/answer_http.rs). Whether it did; nothing changed when not.
+/// card (session_chat_send/answer_http.rs) or by itself (accounts/next_model.rs), on `model` and
+/// `effort` when named, with `because` as the chat's line. Whether it did; nothing changed when not.
 pub(crate) async fn carry_on_with(
     state: &Arc<AppState>,
     key: &(String, String),
     agent_id: &str,
+    (model, effort): (&str, &str),
+    because: Option<&str>,
 ) -> bool {
     let mut params = Map::new();
     params.insert("projectId".into(), json!(key.0));
@@ -122,6 +128,17 @@ pub(crate) async fn carry_on_with(
     params.insert("agentId".into(), json!(agent_id));
     params.insert("stopWorking".into(), json!(true));
     params.insert(COORDINATOR_TOLD.into(), json!(true));
+    for (name, value) in [
+        ("agentModel", model),
+        ("agentEffort", effort),
+        (SWITCHED_BECAUSE, because.unwrap_or_default()),
+    ] {
+        if !value.is_empty() {
+            params.insert(name.into(), json!(value));
+        }
+    }
+    let model_named = !model.is_empty();
+    let picked = params.clone();
     let Ok(changed) = change_agent(state, params).await else {
         return false;
     };
@@ -129,16 +146,28 @@ pub(crate) async fn carry_on_with(
     let new_here = changed.get("returned").and_then(Value::as_bool) != Some(true);
     let (worker, key) = (state.clone(), key.clone());
     blocking(move || {
-        // Nobody picks a model here, so a Terminal-based OpenCode or Neon Hub starts on its default.
+        // With no model picked, a Terminal-based OpenCode or Neon Hub starts on its default.
         // A switch from the model picker sends its pick itself once the agent runs.
         let db = open(&worker)?;
         let repository = DomainRepository::new(&db, &worker.metadata.server_id);
         if let (true, Some(project), Some(session)) = (
-            new_here,
+            new_here && !model_named,
             repository.get_project(&key.0)?,
             repository.get_session(&key.0, &key.1)?,
         ) {
             crate::session_chat_opencode::queue_start_model(&db, &project, &session);
+        }
+        // OpenCode's and ZCode's terminal apps take their model as a line of the chat.
+        if let (Some(project), Some(session)) = (
+            repository.get_project(&key.0)?,
+            repository.get_session(&key.0, &key.1)?,
+        ) {
+            if let Some(line) = crate::agents::session_agent_family_id(&project, &session)
+                .filter(|_| !crate::acp::session_is_acp(&session))
+                .and_then(|family| crate::coordinators::coordinator_model_line(&family, &picked))
+            {
+                crate::server::queue_session_chat_prompt(&worker, &key.0, &key.1, &line, false)?;
+            }
         }
         crate::server::queue_session_chat_prompt(
             &worker,
@@ -177,7 +206,7 @@ async fn has_no_conversation(state: &Arc<AppState>, params: &Map<String, Value>)
 }
 
 /// Why this chat keeps its agent.
-fn keeps_its_agent(db: &Connection, session: &Value) -> Option<&'static str> {
+pub(crate) fn keeps_its_agent(db: &Connection, session: &Value) -> Option<&'static str> {
     if session.get("kind").and_then(Value::as_str) != Some("agent") {
         Some("Only an agent's chat can change its agent.")
     } else if crate::agentbox::is_agentbox_session(session)
@@ -240,7 +269,7 @@ struct Plan {
     running: bool,
 }
 
-pub(super) fn open(state: &AppState) -> Result<GxserverDatabase, DomainStateError> {
+pub(crate) fn open(state: &AppState) -> Result<GxserverDatabase, DomainStateError> {
     open_gxserver_database(&state.paths)
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
 }
@@ -305,6 +334,9 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     };
     // Asked before anything stops: a CLI that is not installed, an account that can't be used.
     fresh_row(&db, &plan.project, &plan.session, &plan.to_id, params)?;
+    if !plan.from_id.eq_ignore_ascii_case(&plan.to_id) {
+        crate::accounts::apart::leaving::refuse(&db, &plan.session)?;
+    }
     Ok(plan)
 }
 
@@ -390,12 +422,15 @@ fn agent_owns_launch_key(key: &str) -> bool {
 }
 
 /// Runtime settings that say how the agent stood when it left, which mean nothing when it returns.
-const PASSING_KEYS: [&str; 15] = [
+const PASSING_KEYS: [&str; 16] = [
     "agentActivity",
     "accountSwitch",
     "accountSwitchAttempt",
     "accountSwitchQueued",
     "accountRecovery",
+    // Stopping the agent for the switch sets it: kept, its next limit after it returns showed
+    // neither a card nor moved it to another account.
+    "accountRecoverySuppressed",
     crate::accounts::carry_on::RUNTIME_KEY,
     "quotaLimit",
     "sessionChatCompactingDetectedAt",
@@ -467,6 +502,7 @@ fn new_row(
             to: &plan.to_name,
             to_id: &plan.to_id,
             to_icon: &plan.to_icon,
+            because: params.get(SWITCHED_BECAUSE).and_then(Value::as_str),
         },
     )?;
     let returning = joined
@@ -686,7 +722,7 @@ fn write_row(
     )
 }
 
-pub(super) async fn lifecycle(
+pub(crate) async fn lifecycle(
     state: &Arc<AppState>,
     path: &str,
     project_id: &str,
@@ -700,7 +736,7 @@ pub(super) async fn lifecycle(
     .await
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DomainStateError> + Send + 'static,
 ) -> Result<T, DomainStateError> {
     tokio::task::spawn_blocking(work)
@@ -866,6 +902,17 @@ async fn switch(
     if plan.from_id.eq_ignore_ascii_case(&plan.to_id) {
         return Ok(json!({ "switched": false, "agentId": plan.to_id }));
     }
+    // No agent can start without the chat's folder: the one it has stays, and is not stopped first.
+    let (worker, session) = (state.clone(), plan.session.clone());
+    if let Some(folder) = blocking(move || folder_away(&worker, &session)).await? {
+        return Err(DomainStateError {
+            code: AGENT_NOT_STARTED,
+            message: format!(
+                "This chat's folder can't be reached: {folder}. Switch again once it's back. This chat is still on {}, and nothing was lost.",
+                plan.from_name
+            ),
+        });
+    }
     let mut stopped = false;
     if is_working(&plan.session).await {
         if params.get("stopWorking").and_then(Value::as_bool) != Some(true) {
@@ -957,6 +1004,7 @@ async fn switch(
         Start::Up => {
             let (worker, params) = (state.clone(), params.clone());
             let (to_id, to_name) = (plan.to_id.clone(), plan.to_name.clone());
+            let (pid, sid) = (project_id.clone(), session_id.clone());
             let _ = blocking(move || {
                 let db = open(&worker)?;
                 let role = Role::of(&db, &plan.session);
@@ -975,6 +1023,10 @@ async fn switch(
                     stopped,
                     last_words,
                     params.contains_key(COORDINATOR_TOLD),
+                );
+                crate::session_chat_send_failure::clear_send_failure(&worker, &pid, &sid);
+                crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                    &worker, &db, &pid, &sid,
                 );
                 Ok(())
             })
@@ -1008,6 +1060,23 @@ async fn switch(
     let _ = lifecycle(state, "/api/sleepSession", &project_id, &session_id).await;
     give_back(state, &plan, &project_id, &session_id, true).await;
     Err(DomainStateError { code, message })
+}
+
+/// The chat's folder when it is not there, as on a drive that isn't connected. None for a chat of
+/// a removed worktree, which starts in its project's folder.
+fn folder_away(state: &AppState, session: &Value) -> Result<Option<String>, DomainStateError> {
+    let Some(folder) =
+        read_session_text(session, "cwd").filter(|folder| !std::path::Path::new(folder).is_dir())
+    else {
+        return Ok(None);
+    };
+    let db = open(state)?;
+    let project = DomainRepository::new(&db, &state.metadata.server_id)
+        .get_project(&read_session_text(session, "projectId").unwrap_or_default())?
+        .unwrap_or_default();
+    let moves =
+        crate::worktree_sessions::plan_removed_worktree_move(session, &project, "").is_some();
+    Ok((!moves).then_some(folder))
 }
 
 fn log_failure(state: &AppState, plan: &Plan, error: &str) {

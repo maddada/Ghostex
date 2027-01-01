@@ -22,7 +22,7 @@ pub struct SuggestionRating {
     pub word: &'static str,
     /// When an agent gives it.
     pub when: &'static str,
-    /// Its row in the user's menu.
+    /// How high it is, in the user's words: its row in the menu, and what its mark says on hover.
     pub label: &'static str,
 }
 
@@ -31,25 +31,25 @@ pub const SUGGESTION_RATINGS: [SuggestionRating; 4] = [
         id: "p0",
         word: "P0",
         when: "something is lost, broken or unsafe right now. Rare, and the detail says what",
-        label: "P0: broken or unsafe now",
+        label: "P0, highest: broken or unsafe right now",
     },
     SuggestionRating {
         id: "p1",
         word: "P1",
         when: "it hurts many people or comes up every day, and you saw that yourself",
-        label: "P1: worth doing soon",
+        label: "P1, high: hurts many people or comes up every day",
     },
     SuggestionRating {
         id: "p2",
         word: "P2",
         when: "a good change that can wait. Most real problems are this",
-        label: "P2: good, no hurry",
+        label: "P2, medium: good, can wait",
     },
     SuggestionRating {
         id: "p3",
         word: "P3",
         when: "nice to have: polish, a rare case, a small saving",
-        label: "P3: nice to have",
+        label: "P3, low: nice to have",
     },
 ];
 

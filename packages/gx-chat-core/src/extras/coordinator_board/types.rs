@@ -96,7 +96,7 @@ pub struct BoardRow {
     pub title: String,
     /// Its latest status in one line.
     pub detail: String,
-    /// How long ago it last moved ("4m", "26h").
+    /// How long ago it last moved ("4m", "23h").
     pub age: String,
     pub tags: Vec<BoardTag>,
     /// What a click on the card itself does (a question jumps to its card), or `null`: a thread
@@ -280,6 +280,10 @@ pub struct BoardGroup {
     pub not_shown: usize,
     /// Every row the chat has for the group, whatever its fold: one column of the columns view.
     pub column_rows: Vec<BoardRow>,
+    /// The Inbox lists all of it (`work_panel::in_inbox`): the docked panel, whose top is the
+    /// Inbox, leaves the group out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_inbox: bool,
 }
 
 /// The `coordinatorBoard` document value.
@@ -291,6 +295,10 @@ pub struct CoordinatorBoard {
     #[serde(default)]
     pub title: String,
     pub groups: Vec<BoardGroup>,
+    /// The Work panel's bottom fold, `{id, label, count, open, groups}` (`work_panel::AGENT_FOLD`),
+    /// or `null` with nothing in it. A renderer from before it lists those groups by themselves.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub agent_fold: Value,
     /// "2 need you · 1 blocked · 4 in progress", the panel's header line.
     pub meta: String,
     /// The pill's coloured counts, in the order it shows them: needs, blocked, moving, each only

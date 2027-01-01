@@ -10,13 +10,15 @@
 
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    RowCard, RowCardTone, RowSpec, row_card, row_card_reopen, toggle_field_with, with_row_card,
+    RowCard, RowCardTone, RowSpec, keep_answer, last_answer, row_card, row_card_reopen,
+    setting_row, switch_control, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
-use gpui::{AnyElement, Context};
+use super::still;
+use gpui::{AnyElement, Context, SharedString};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -27,8 +29,12 @@ const ENDPOINT: &str = "/api/agentMemory";
 pub(super) struct MemoryState {
     /// gxserver's last `agents` answer, and the machine it is for (`None` is this computer).
     status: Option<(Option<String>, Value)>,
+    /// It answered on this visit; until then `status` is what it said last.
+    fresh: bool,
     /// A call is on its way.
     asking: bool,
+    /// It takes long, so what waits for it is dimmed.
+    late: bool,
     /// The switch value just flipped, per agent, until gxserver answers.
     pending: Option<(&'static str, bool)>,
     /// Why the last call did not work.
@@ -62,7 +68,10 @@ fn list(labels: &[String]) -> String {
     match labels {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => ghostex_i18n::tr_args(
+            "{names} and {last}",
+            &[("names", &rest.join(", ")), ("last", last)],
+        ),
     }
 }
 
@@ -77,12 +86,7 @@ impl AgentsTab {
 
     /// Reads the picked computer's memory settings once per visit and machine.
     pub(super) fn ensure_memory_status(&mut self, cx: &mut Context<Self>) {
-        let current = self
-            .memory
-            .status
-            .as_ref()
-            .is_some_and(|(machine, _)| *machine == self.shown_machine);
-        if !current && !self.memory.asking && self.memory.error.is_none() {
+        if !self.memory.fresh && !self.memory.asking && self.memory.error.is_none() {
             self.ask_memory(json!({ "action": "status" }), cx);
         }
     }
@@ -92,18 +96,41 @@ impl AgentsTab {
         if self.shown_machine.is_some() {
             self.cli_machine_label()
         } else {
-            "this computer".to_string()
+            ghostex_i18n::tr("this computer").to_string()
         }
     }
 
-    /// Forgets the answer, so the next visit or machine reads it again.
-    pub(super) fn reset_memory(&mut self) {
-        self.memory = MemoryState::default();
+    /// Starts with the last answer about the picked computer; this visit reads it again.
+    pub(super) fn recall_memory(&mut self) {
+        let machine = self.shown_machine.clone();
+        let known = last_answer(still::PAGE, machine.as_deref(), still::MEMORY);
+        self.memory = MemoryState {
+            status: known.map(|known| (machine, known)),
+            ..MemoryState::default()
+        };
+    }
+
+    /// Whether the picked computer's answer is known, and whether it failed.
+    pub(super) fn memory_known(&self) -> (bool, bool) {
+        (self.memory.status.is_some(), self.memory.error.is_some())
     }
 
     fn ask_memory(&mut self, params: Value, cx: &mut Context<Self>) {
         self.memory.asking = true;
+        self.memory.late = false;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::super::super::fields::LATE_AFTER)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.memory.asking && !page.memory.late {
+                    page.memory.late = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let machine = self.shown_machine.clone();
         let target = machine.clone();
         let this = cx.weak_entity();
@@ -115,6 +142,10 @@ impl AgentsTab {
             Duration::from_secs(20),
             move |answer, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    // Another computer was picked meanwhile.
+                    if page.shown_machine != machine {
+                        return;
+                    }
                     let memory = &mut page.memory;
                     memory.asking = false;
                     memory.pending = None;
@@ -122,6 +153,13 @@ impl AgentsTab {
                         Ok(answer) => {
                             memory.error = None;
                             let agents = answer.get("agents").cloned().unwrap_or(Value::Null);
+                            keep_answer(
+                                still::PAGE,
+                                machine.as_deref(),
+                                still::MEMORY,
+                                agents.clone(),
+                            );
+                            memory.fresh = true;
                             memory.status = Some((machine, agents));
                         }
                         Err(error) => memory.error = Some(error),
@@ -164,25 +202,27 @@ impl AgentsTab {
             "claude" => (
                 "claudeMemory",
                 "Memory",
-                format!(
-                    "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nThe switch counts for every Claude account on {machine}, also outside Ghostex."
+                ghostex_i18n::tr_args(
+                    "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nThe switch counts for every Claude account on {computer}, also outside Ghostex.",
+                    &[("computer", &machine)],
                 ),
             ),
             _ => (
                 "codexMemory",
                 "Memory",
-                format!(
-                    "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nThe switch counts for every Codex account on {machine}, also outside Ghostex."
+                ghostex_i18n::tr_args(
+                    "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nThe switch counts for every Codex account on {computer}, also outside Ghostex.",
+                    &[("computer", &machine)],
                 ),
             ),
         };
         let mut spec = RowSpec::new(label).description(description);
         if status.is_none() {
-            spec = spec.readout(if self.memory.asking {
-                "Checking\u{2026}"
-            } else {
-                "Couldn't check"
-            });
+            // Whether it is on comes with the answer.
+            spec = spec.coming(true);
+            if !self.memory.asking {
+                spec = spec.readout("Couldn't check");
+            }
         } else if status
             .as_ref()
             .and_then(|status| status.get("found"))
@@ -200,16 +240,40 @@ impl AgentsTab {
         let dismissed = self
             .memory_status(agent)
             .is_some_and(|status| status.get("dismissed").and_then(Value::as_bool) == Some(true));
-        let folded = warning && dismissed && !self.store.read(cx).row_card_reopened(&key);
-        if folded {
+        let reopened = self.store.read(cx).row_card_reopened(&key);
+        // A card that comes after the agent's page was drawn waits behind the i too.
+        let late = |known: fn(&still::HeldPage) -> bool| {
+            self.held.own_page.as_ref().is_some_and(|page| !known(page))
+        };
+        let folded = warning && (dismissed || late(|page| page.memory)) && !reopened;
+        let error_folded =
+            self.memory.error.is_some() && late(|page| page.memory_error) && !reopened;
+        if error_folded {
+            spec = spec.issue_opens(
+                "Couldn't read memory settings",
+                row_card_reopen(&self.store, key.clone()),
+            );
+        } else if folded {
             spec = spec.issue_opens("Memory is on", row_card_reopen(&self.store, key.clone()));
         }
-        let row = toggle_field_with(
+        // What was known from the last visit is only shown; the switch waits for this visit's answer.
+        // An answer that comes at once doesn't dim it first.
+        let waits: Option<SharedString> = if self.memory.asking {
+            (self.memory.late || status.is_none())
+                .then(|| ghostex_i18n::tr("Checking\u{2026}").to_string().into())
+        } else if !self.memory.fresh {
+            let words = ghostex_i18n::tr("Couldn't read memory settings");
+            Some(words.to_string().into())
+        } else {
+            None
+        };
+        let switch = switch_control(
             p,
-            id,
-            spec,
+            SharedString::from(format!("{id}-switch")),
+            ghostex_i18n::tr(label),
             on.unwrap_or(false),
-            None,
+            waits.is_some(),
+            waits,
             move |page: &mut Self, next, _window, cx| {
                 if page.memory.asking {
                     return;
@@ -219,14 +283,20 @@ impl AgentsTab {
             },
             cx,
         );
-        let card = if let Some(error) = self.memory.error.clone() {
+        let row = setting_row(p, id, spec, None, switch, cx);
+        let card = if error_folded {
+            None
+        } else if let Some(error) = self.memory.error.clone() {
             Some(
                 row_card(
                     format!("agents-memory-error-{agent}"),
                     RowCardTone::Error,
                     "Couldn't read memory settings",
                 )
-                .body(format!("Ghostex couldn't read them on {machine}."))
+                .body(ghostex_i18n::tr_args(
+                    "Ghostex couldn't read them on {computer}.",
+                    &[("computer", &machine)],
+                ))
                 .detail(Some(error))
                 .action(
                     NoticeAction::primary(
@@ -310,7 +380,10 @@ impl AgentsTab {
             title = if folders.len() > 1 && on.len() == folders.len() {
                 "Memory is on for every account".to_string()
             } else {
-                format!("Memory is on for {}", list(&labels(&on)))
+                ghostex_i18n::tr_args(
+                    "Memory is on for {names}",
+                    &[("names", &list(&labels(&on)))],
+                )
             };
             let forced: Vec<&Value> = on
                 .iter()
@@ -318,10 +391,7 @@ impl AgentsTab {
                 .filter(|folder| folder.get("why").and_then(Value::as_str) == Some("env"))
                 .collect();
             if agent == "claude" && !forced.is_empty() {
-                detail.push(format!(
-                    "The settings of {} set CLAUDE_CODE_DISABLE_AUTO_MEMORY=0, which turns it on whatever the switch says.",
-                    list(&labels(&forced))
-                ));
+                detail.push(ghostex_i18n::tr_args("The settings of {names} set CLAUDE_CODE_DISABLE_AUTO_MEMORY=0, which turns it on whatever the switch says.", &[("names", &list(&labels(&forced)))]));
             }
         }
         let projects: Vec<String> = status
@@ -344,17 +414,22 @@ impl AgentsTab {
             if title.is_empty() {
                 title = "A project turns memory on".to_string();
             }
-            detail.push(format!(
-                "{} turn{} it back on with {} own {file}.",
-                list(&projects),
-                if projects.len() == 1 { "s" } else { "" },
-                if projects.len() == 1 { "its" } else { "their" },
-            ));
+            detail.push(match projects.as_slice() {
+                [project] => ghostex_i18n::tr_args(
+                    "{project} turns it back on with its own {file}.",
+                    &[("project", project), ("file", file)],
+                ),
+                _ => ghostex_i18n::tr_args(
+                    "{projects} turn it back on with their own {file}.",
+                    &[("projects", &list(&projects)), ("file", file)],
+                ),
+            });
         }
         detail.extend(errors.iter().cloned());
         let name = if agent == "claude" { "Claude" } else { "Codex" };
-        let why = format!(
-            "{name} saves notes from past chats and reads them back in new ones, and old or wrong notes can steer agents off course. Turning it off also applies to {name} outside Ghostex."
+        let why = ghostex_i18n::tr_args(
+            "{name} saves notes from past chats and reads them back in new ones, and old or wrong notes can steer agents off course. Turning it off also applies to {name} outside Ghostex.",
+            &[("name", &name)],
         );
         let can_turn_off = on
             .iter()
@@ -382,17 +457,20 @@ impl AgentsTab {
                         }
                     }),
                 )
-                .busy(self.memory.asking),
+                .busy(self.memory.asking && self.memory.late),
             );
         }
-        card.action(NoticeAction::secondary(
-            "Dismiss",
-            bind_press(cx, move |page: &mut Self, _window, cx| {
-                if !page.memory.asking {
-                    store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
-                    page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
-                }
-            }),
-        ))
+        card.action(
+            NoticeAction::secondary(
+                "Dismiss",
+                bind_press(cx, move |page: &mut Self, _window, cx| {
+                    if !page.memory.asking {
+                        store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
+                        page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
+                    }
+                }),
+            )
+            .busy(self.memory.asking && self.memory.late),
+        )
     }
 }

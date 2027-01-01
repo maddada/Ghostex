@@ -238,7 +238,7 @@ impl NativeChatView {
     }
 
     /// Whether a secret request of this chat waits, its card on screen or not.
-    pub(super) fn secret_request_waits(&self) -> bool {
+    pub(crate) fn secret_request_waits(&self) -> bool {
         self.snapshot["secretRequests"]
             .as_array()
             .is_some_and(|cards| cards.iter().any(|card| card["open"] == true))

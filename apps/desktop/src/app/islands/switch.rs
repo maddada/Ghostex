@@ -98,12 +98,16 @@ pub(crate) struct Islands {
     pub(super) opened: Option<SessionKey>,
     /// The project they unfolded or went to in the sidebar since, by its group id there.
     pub(super) opened_group: Option<String>,
+    /// Where the user was when the sidebar's list last went along with them (open_rows.rs).
+    pub(super) followed: Option<String>,
     /// A swipe is on its way to this chat, which is read once the strip stands there.
     pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
     /// The chats that left the strip and are kept out of sight.
     pub(super) finishing: super::finishing::FinishingChats,
+    /// The strip the window last came to rest at.
+    pub(super) rested_at: Option<LaneId>,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
     /// The panes that wait for what was picked in them.
@@ -126,6 +130,8 @@ pub(crate) struct Islands {
     pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
+    /// The new chats that were still unused when Ghostex quit, until the strip is there.
+    unused_at_quit: Vec<(SessionKey, Vec<String>)>,
 }
 
 /// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
@@ -141,14 +147,15 @@ impl Islands {
     pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
         let available = islands_available();
         let was_on = available && saved.map_or(opens_windows, saved::was_on);
-        #[allow(unused_mut)]
         let mut saved = saved.cloned().unwrap_or_default();
         #[cfg(not(ghostex_web))]
         crate::app::gx_store::linked_drafts::open_chats_on_saved_computers(&mut saved);
         let kept_out = was_on && cef::flow_pages_gave_up();
+        let on = was_on && !kept_out;
+        let unused = saved::take_unused(&mut saved);
         Self {
             available,
-            on: was_on && !kept_out,
+            on,
             kept_out,
             saved,
             stage: None,
@@ -171,9 +178,11 @@ impl Islands {
             focused: None,
             opened: None,
             opened_group: None,
+            followed: None,
             last_focused: None,
             seen_at_rest: None,
             finishing: Default::default(),
+            rested_at: None,
             by_use: Vec::new(),
             picked: Vec::new(),
             left_popup: None,
@@ -185,6 +194,8 @@ impl Islands {
             asked_slot: None,
             new_pane_menu: None,
             keyboard_left_behind: false,
+            // While Classic shows nothing watches them, and Flow may be opened weeks later.
+            unused_at_quit: if on { unused } else { Vec::new() },
         }
     }
 
@@ -217,6 +228,14 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Ghostex quits, and what is saved now is the strip of the next start.
+    pub(crate) fn islands_name_unused_drafts(&mut self, cx: &App) {
+        if self.islands_on() {
+            let unused = self.gx_store_unused_drafts(cx);
+            saved::name_unused(&mut self.islands.saved, &unused);
+        }
+    }
+
     pub(crate) fn set_islands_on(&mut self, on: bool, cx: &mut Context<Self>) {
         if on == self.islands.on || (on && !self.islands_offered()) {
             return;
@@ -236,6 +255,10 @@ impl GhostexGpuiApp {
             self.set_shell_focus(ShellFocusTarget::AgentsPane(
                 self.agents_workspace.focused_pane,
             ));
+            #[cfg(not(target_os = "macos"))]
+            if self.islands.stage.is_some() {
+                self.read_island_pictures(cx);
+            }
             let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
             if stage.read(cx).scene.lanes.all().next().is_none() {
@@ -246,8 +269,11 @@ impl GhostexGpuiApp {
             if let Some(session) = self.islands_focused_session().cloned() {
                 self.gx_store_space_stays_for(&session);
             }
+            self.show_whats_new_once(cx);
         } else {
             self.islands_rest(cx);
+            #[cfg(not(target_os = "macos"))]
+            self.forget_island_pictures(cx);
             self.islands_reconcile(cx);
             self.islands_follow_project(cx);
             self.return_to_todays_window(cx);
@@ -523,6 +549,7 @@ impl GhostexGpuiApp {
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
             this.islands_see_at_rest(cx);
+            this.islands_take_workspace_along(cx);
             if this.islands.asked_slot.is_some() {
                 // Drawing the strip runs it.
                 cx.notify();
@@ -573,8 +600,13 @@ impl GhostexGpuiApp {
         })
         .detach();
         self.islands.stage = Some(stage.clone());
+        for (draft, held_as) in std::mem::take(&mut self.islands.unused_at_quit) {
+            self.gx_store_unused_draft_came_back(draft, held_as);
+        }
         // The lanes may have changed since the window was saved.
         self.islands_follow_lanes(cx);
+        #[cfg(not(target_os = "macos"))]
+        self.read_island_pictures(cx);
         stage
     }
 
@@ -635,6 +667,8 @@ impl GhostexGpuiApp {
                 app.run_asked_island_slot(window, cx)
             });
         }
+        let pointed_at = self.island_pointed_at();
+        stage.update(cx, |stage, cx| stage.point_at(pointed_at, cx));
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,

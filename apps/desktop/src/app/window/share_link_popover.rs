@@ -543,7 +543,9 @@ impl ShareLinkPopoverWindow {
                 created_at_ms: chrono::Utc::now().timestamp_millis(),
                 attempts: 0,
                 failure: None,
+                still_tried: false,
                 waits: None,
+                draft: None,
             },
             cx,
         );
@@ -1333,6 +1335,7 @@ fn show_link_toast(
                         chat: gpui::WeakEntity::new_invalid(),
                         command: json!({ "copyShareLink": action.id }),
                         label: Some("Copy link".to_string()),
+                        clock: Default::default(),
                         run: Some(run),
                     },
                 ))),

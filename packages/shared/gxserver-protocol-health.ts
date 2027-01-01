@@ -233,6 +233,8 @@ export interface GxserverServerHealthResponse extends GxserverMinimalHealthRespo
   serverId: GxserverServerId;
   startedAt: string;
   tools: readonly GxserverToolCapabilityStatus[];
+  /** Set while no thread is free for blocking work, so chats can't be read or sent. */
+  blockingPoolFullMs?: number;
 }
 
 export type GxserverToolName = 'zmx' | 'bd';

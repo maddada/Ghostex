@@ -8,7 +8,7 @@
 //! withdraw/dismiss/ask for changes/reference in chat/copy reference/reply more cohesive it seems
 //! like so many ways to do similar thing". On the options page they picked B, one sorted menu, with
 //! these rows. Pings: Reply, Ask for changes, Mark answered, Snooze, Dismiss, Show in chat, Copy
-//! reference. Review: Approve, Reply, Snooze, Dismiss, Copy reference. Withdraw page, Not needed and
+//! reference. Review: Reply, Snooze, Seen, Copy reference (Merge and Dismiss on what waits for a merge). Withdraw page, Not needed and
 //! Nothing to check are Dismiss now; Reference in chat and Copy as Markdown are left out of the Inbox
 //! (supersedes the 2026-11-13 decision that asked for Copy as Markdown in this menu, the 2026-11-25
 //! Q4918 word Not needed, and the W770 row Withdraw page of 2026-12-21).
@@ -74,7 +74,7 @@ fn rows_of(row: &Value) -> Vec<Value> {
     let review = super::inbox_review::is_review(row);
     let has = |key: &str| row[key].is_object();
     let mut tell = Vec::new();
-    if review {
+    if super::inbox_review::merges(row) {
         tell.push(entry("approve", text(&row["review"]["approve"], "label")));
     }
     if has("reply") {
@@ -92,21 +92,23 @@ fn rows_of(row: &Value) -> Vec<Value> {
     } else if row["snooze"].is_array() {
         off.push(entry("snooze", "Snooze"));
     }
-    // A finished item's own word is Seen; one to review is dismissed: nothing of it is approved. So
-    // is a suggestion.
+    // What is finished or to look at is Seen. A suggestion is dismissed, and so is what waits for a
+    // merge: nothing of it is approved.
     if has("seen") {
-        off.push(if review || text(row, "noteKind") == "suggestion" {
-            entry("seen", "Dismiss")
-        } else {
-            entry("seen", "Seen")
-        });
+        off.push(
+            if super::inbox_review::merges(row) || text(row, "noteKind") == "suggestion" {
+                entry("seen", "Discard")
+            } else {
+                entry("seen", "Seen")
+            },
+        );
         if has(DISMISS_WHY) {
-            off.push(entry(DISMISS_WHY, "Dismiss and say why\u{2026}"));
+            off.push(entry(DISMISS_WHY, "Discard and say why\u{2026}"));
         }
     } else if has("dismiss") {
         let label = Some(text(row, "dismissLabel"))
             .filter(|label| !label.is_empty())
-            .unwrap_or("Dismiss");
+            .unwrap_or("Discard");
         off.push(entry("dismiss", label));
     }
     let mut elsewhere = Vec::new();

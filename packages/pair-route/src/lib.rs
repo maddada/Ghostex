@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod computer_key;
 pub mod easy;
 pub mod mesh;
 pub mod notes;

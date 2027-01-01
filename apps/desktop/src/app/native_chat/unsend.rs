@@ -1,5 +1,6 @@
 //! Unsend in the chat: the three dots, the arrow and the countdown beside a message that still
-//! waits to leave, and the keys that take it back or send it now, named under it. The waiting
+//! waits to leave, a clock that queues it while the agent works, and the keys for all three, named
+//! under it. The waiting
 //! itself is the chat core's (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
@@ -133,6 +134,9 @@ fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> An
                     })
             },
         )
+        .counting_down(std::time::Duration::from_millis(
+            (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0) as u64,
+        ))
         .into_any_element()
 }
 
@@ -238,6 +242,19 @@ impl NativeChatView {
             .on_click(cx.listener(move |chat, _, _, cx| {
                 chat.invoke(json!({"type":"unsend","messageId":taken}), cx);
             }));
+        // The queue's own icon, as in the Send button's popup (send_popup.rs).
+        let queues = waiting["canQueue"] == true;
+        let queued = id.clone();
+        let clock = queues.then(|| {
+            button("unsend-queue", "Queue")
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip(queue_tooltip()).build(window, cx)
+                })
+                .child(icon("titlebar/clock.svg", 15.0, p.foreground))
+                .on_click(cx.listener(move |chat, _, _, cx| {
+                    chat.invoke(json!({"type":"queueWaiting","messageId":queued}), cx);
+                }))
+        });
         let sent = id.clone();
         let last = if waiting["attaching"] == true {
             spinner()
@@ -259,7 +276,8 @@ impl NativeChatView {
                 .into_any_element(),
             )
         };
-        let width = if last.is_some() { 78.0 + APART } else { 50.0 };
+        let width =
+            if last.is_some() { 78.0 + APART } else { 50.0 } + if queues { 26.0 } else { 0.0 };
         let more = button("unsend-more", "More actions")
             .child(icon("titlebar/dots.svg", 13.0, p.muted))
             .on_click(
@@ -287,14 +305,41 @@ impl NativeChatView {
         let row = div().flex().items_center().gap(px(2.0 * s));
         let row = if mirrored {
             row.children(last.map(|last| div().mr(px(APART * s)).child(last)))
+                .children(clock)
                 .child(arrow)
                 .child(more)
         } else {
             row.child(more)
                 .child(arrow)
+                .children(clock)
                 .children(last.map(|last| div().ml(px(APART * s)).child(last)))
         };
         Some((row.into_any_element(), width))
+    }
+
+    /// [`Self::unsend_indicator`] for answers from the chat box, drawn as a card as wide as the chat
+    /// (page_answers.rs): under the card, or under the line it is folded to in Quiet View.
+    pub(super) fn answers_unsend_line(
+        &self,
+        message: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let (indicator, _) = self.unsend_indicator(message, || None, p, cx)?;
+        let keys = self.unsend_keys(&text(message, "id"), p);
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(4.0 * p.scale))
+                .when(p.left_aligned(), |line| line.items_start())
+                .when(!p.left_aligned(), |line| line.items_end())
+                .child(indicator)
+                .children(keys)
+                .into_any_element(),
+        )
     }
 
     /// The keys under the message they act on, in words, while it waits: Esc unsends the newest
@@ -335,6 +380,12 @@ impl NativeChatView {
             .then(|| configured_label(SEND_NOW_HOTKEY))
             .flatten()
             .map(|label| key(label, ghostex_i18n::tr("send now").into()));
+        let queue = self.tab_queues_waiting().then(|| {
+            key(
+                super::keyboard::chat_chord_label("tab"),
+                ghostex_i18n::tr("queue").into(),
+            )
+        });
         Some(
             div()
                 .flex()
@@ -348,6 +399,7 @@ impl NativeChatView {
                     super::keyboard::chat_chord_label("escape"),
                     ghostex_i18n::tr("unsend").into(),
                 ))
+                .children(queue)
                 .children(send_now)
                 .into_any_element(),
         )
@@ -363,6 +415,23 @@ impl NativeChatView {
         true
     }
 
+    /// Esc for a waiting message while the keyboard is in the chat but not in its box: after a click
+    /// on the messages, or in the moment before the box has drawn itself focused. What lies over the
+    /// chat keeps its own Esc: the find bar and Catch up. The key that sends now stays the focused
+    /// box's (packages/gx-chat-core/src/composer/unsend.rs has the user's words).
+    pub(super) fn unsend_on_background_escape(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        key.key == "escape"
+            && !key.modifiers.shift
+            && self.search_input.is_none()
+            && !self.catch_up_keeps_keys(window, cx)
+            && self.unsend_on_escape(cx)
+    }
+
     /// The Unsend hotkey (Ctrl+Z, Cmd+Z on a Mac, unless changed in Settings > Hotkeys). It is the
     /// text field's undo key, so it only counts while the chat box is empty; with words in it the
     /// key undoes typing, as always.
@@ -375,6 +444,34 @@ impl NativeChatView {
             return false;
         }
         self.unsend_on_escape(cx)
+    }
+
+    /// Whether Tab would queue what waits: a message that can be queued, and an empty chat box.
+    fn tab_queues_waiting(&self) -> bool {
+        super::keyboard::tab_queues()
+            && self.draft.is_empty()
+            && !self.attachments_on_their_way()
+            && self.snapshot["unsending"]
+                .as_array()
+                .is_some_and(|waiting| waiting.iter().any(|waiting| waiting["canQueue"] == true))
+    }
+
+    /// Tab in an empty chat box queues every message that still waits and can be queued, as it
+    /// queues the words while there are some. The repeats of a press still held do nothing
+    /// ([`Self::send_waiting_on_key`]). True when the press is used up.
+    pub(super) fn queue_waiting_on_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key.key != "tab" || key.modifiers.modified() || !self.tab_queues_waiting() {
+            return false;
+        }
+        if !held {
+            self.invoke(json!({"type":"queueWaiting"}), cx);
+        }
+        true
     }
 
     /// The Send now hotkey (Cmd+Enter on a Mac, Ctrl+Enter elsewhere, unless changed in Settings >
@@ -445,6 +542,11 @@ fn unsend_tooltip() -> String {
         Some(key) => format!("{name} ({key})"),
         None => name.to_string(),
     }
+}
+
+/// What Queue does in words, since a clock beside a countdown does not say it alone.
+fn queue_tooltip() -> String {
+    ghostex_i18n::tr("Queue until the agent is done").to_string()
 }
 
 /// A hotkey as the user has it now, in this keyboard's keycaps; `None` where they took it away.

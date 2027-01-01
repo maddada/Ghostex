@@ -1,14 +1,20 @@
-//! Who sent a Live page, at the outer end of its window's bar (`bar_group.rs`): the agent's logo and the chat's name; a
-//! click opens that chat where the page was sent.
+//! Who sent a Live page, first in its window's ⋯ menu (`more_menu_panel.rs`): the agent's logo and
+//! "Go to" with the chat's name, as in the Inbox's menus. A click opens that chat where the page was
+//! sent.
 //!
-//! CDXC:SessionChat 2026-12-28 DECISION:
-//! User: "we added on the card which worker agent sent the card, but can we add same thing on the titlebar of live pages please? also clicking should take me to that worker". So every Live page names its sender in its bar, in its own window and beside a chat: the worker when a coordinator passed the page on, else the chat that made it. In a narrow window the name shortens, then only the logo stays. A page someone else opens from a share link has no such bar and doesn't say it.
-//! SEE-ALSO: server/src/visual_pages/source.rs (`sender`), app/gx_store/chat_follow.rs (`open_page_sender`).
+//! CDXC:LivePages 2026-12-29 DECISION:
+//! User, of the sender's name in the bar: "please move the name of the agent in the titlebar of the live page to instead be top of this menu here". So the bar never names the sender, in the page's own window or beside a chat, and the name leads the menu, above every heading. A page whose sender is gone has no such row. Supersedes the 2026-12-28 decisions that put the name in the bar, at its outer end.
+//! Of the name itself, 2026-12-28: "we added on the card which worker agent sent the card, but can we add same thing on the titlebar of live pages please? also clicking should take me to that worker". It is the worker when a coordinator passed the page on, else the chat that made it.
+//! SEE-ALSO: server/src/visual_pages/source.rs (`sender`), app/gx_store/chat_follow.rs (`open_page_sender`), app/native_inbox/sender.rs (`menu_row`, the same words).
 
-use gpui::{AnyElement, Context, div, prelude::*, px, svg};
+use std::rc::Rc;
+
+use gpui::Context;
 use serde_json::Value;
 
-use super::{ControlGlass, GpuiVisualPageModalWindow, VisualPageModalCommand};
+use super::more_menu_panel::MenuRow;
+use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
+use crate::app::screenshot_mode::{masked_string, tooltip};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PageSender {
@@ -46,15 +52,21 @@ impl PageSender {
         (!sender.title.is_empty() && !sender.project_id.is_empty() && !sender.session_id.is_empty())
             .then_some(sender)
     }
-}
 
-/// The button's logo with its padding, and what the name takes beside it.
-const LOGO: f32 = 14.0;
-const PAD: f32 = 8.0;
-const GAP: f32 = 6.0;
-/// A name with less room than this would be a letter or two, so only the logo stays.
-const NAME_LEAST: f32 = 56.0;
-const NAME_MAX: f32 = 260.0;
+    /// Puts the name and the logo on the menu's row.
+    pub(super) fn name_row(&self, row: &mut MenuRow, light: bool) {
+        let name = masked_string(self.title.clone());
+        row.label = format!("Go to {name}").into();
+        if let Some(logo) = crate::app::helpers::workspace_tab_agent_icon_path(&self.agent) {
+            row.icon = Some(logo);
+            row.icon_color = Some(logo_color(&self.agent, light).into());
+        }
+        let tip = format!("Open the chat: {name}");
+        row.tip = Some(Rc::new(move |window, cx| {
+            tooltip(tip.clone()).build(window, cx)
+        }));
+    }
+}
 
 /// The logo's own colour; a white one is dark on a light page, as in the chat (`agent_accent`).
 fn logo_color(agent: &str, light: bool) -> gpui::Rgba {
@@ -65,74 +77,20 @@ fn logo_color(agent: &str, light: bool) -> gpui::Rgba {
 }
 
 impl GpuiVisualPageModalWindow {
-    /// What the count leaves for the sender: at least its logo.
-    pub(super) fn sender_least_room(&self) -> f32 {
-        self.sender.as_ref().map_or(0.0, |_| LOGO + 2.0 * PAD)
-    }
-
-    /// The sender in at most `room` points: its logo and name, shortened, or only the logo.
-    pub(super) fn sender_button(
-        &self,
-        room: f32,
-        glass: ControlGlass,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let sender = self.sender.clone()?;
-        let name_room = room - self.sender_least_room() - GAP;
-        let name = crate::app::screenshot_mode::masked_string(sender.title.clone());
-        let tip = format!("Open the chat: {name}");
-        let (icon, icon_color) =
-            match crate::app::helpers::workspace_tab_agent_icon_path(&sender.agent) {
-                Some(logo) => (logo, logo_color(&sender.agent, self.glass.light).into()),
-                None => ("titlebar/message.svg", glass.icon),
-            };
-        let hover = glass.text.opacity(0.08);
-        Some(
-            div()
-                .id("visual-page-sender")
-                .role(gpui::Role::Button)
-                .aria_label(tip.clone())
-                .flex()
-                .items_center()
-                .gap(px(GAP))
-                .flex_shrink_0()
-                .h(px(28.0))
-                .px(px(PAD))
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .text_size(px(13.0))
-                .text_color(glass.text)
-                .hover(move |style| style.bg(hover))
-                .tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
-                })
-                // The bar behind it moves the window, and a double click there resizes it.
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    svg()
-                        .path(icon)
-                        .flex_none()
-                        .size(px(LOGO))
-                        .text_color(icon_color),
-                )
-                .when(name_room >= NAME_LEAST, |button| {
-                    let most = px(name_room.min(NAME_MAX));
-                    button.child(div().max_w(most).truncate().child(name))
-                })
-                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.close_more_menu(cx);
-                    (this.host)(
-                        VisualPageModalCommand::OpenSender {
-                            project_id: sender.project_id.clone(),
-                            session_id: sender.session_id.clone(),
-                            open: sender.open.clone(),
-                            beside: event.modifiers().alt,
-                        },
-                        cx,
-                    )
-                }))
-                .into_any_element(),
+    /// Opens the sender's chat, `beside` the one on screen with Option or Alt held.
+    pub(super) fn open_sender(&mut self, beside: bool, cx: &mut Context<Self>) {
+        self.close_more_menu(cx);
+        let Some(sender) = self.sender.clone() else {
+            return;
+        };
+        (self.host)(
+            VisualPageModalCommand::OpenSender {
+                project_id: sender.project_id,
+                session_id: sender.session_id,
+                open: sender.open,
+                beside,
+            },
+            cx,
         )
     }
 }

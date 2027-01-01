@@ -18,11 +18,13 @@ use ghostex_gx_chat_core::extras::page_menu::{self, PageAction, PageLine, PageOf
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
-    AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
+    AnyElement, AnyView, App, BoxShadow, Div, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, point, px, svg,
 };
 use std::rc::Rc;
 
+pub(crate) const MENU_TEXT: f32 = 13.0;
 /// The menu's width and inset; the narrower widths of the Snooze lengths and of More.
 pub(crate) const MENU_WIDTH: f32 = 232.0;
 pub(crate) const SUBMENU_WIDTH: f32 = 150.0;
@@ -36,12 +38,29 @@ pub(crate) const ROW_HEIGHT: f32 = 32.0;
 const HEADING_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 9.0;
 const ROW_PADDING_X: f32 = 10.0;
+/// What a row of a menu with arrows has besides its label: border and inset, its padding, icon,
+/// letter and arrow, the gaps between them, and some air, so a name that just fits is not cut.
+const BESIDE_LABEL: f32 =
+    2.0 + 2.0 * (MENU_PADDING + ROW_PADDING_X) + 16.0 + 18.0 + 14.0 + 24.0 + 6.0;
+/// The most the menu widens for the sender's name.
+const MENU_WIDTH_MOST: f32 = 320.0;
+
+/// The menu's width with a label `label` wide in it.
+pub(crate) fn menu_width(label: f32) -> f32 {
+    (label.ceil() + BESIDE_LABEL).clamp(MENU_WIDTH, MENU_WIDTH_MOST)
+}
+
+/// What a row says on hover.
+pub(crate) type RowTip = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
 /// One row: its label, its icon, and whether it opens a panel (a chevron at its right).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct MenuRow {
-    pub(crate) label: &'static str,
+    pub(crate) label: SharedString,
     pub(crate) icon: Option<&'static str>,
+    /// The icon's own colour (an agent's logo); the menu's otherwise.
+    pub(crate) icon_color: Option<Hsla>,
+    pub(crate) tip: Option<RowTip>,
     pub(crate) submenu: bool,
     /// What a press does; `None` on the Snooze lengths, which go by their place.
     pub(crate) action: Option<PageAction>,
@@ -67,8 +86,10 @@ impl MenuLine {
 
 fn row(action: PageAction) -> MenuLine {
     MenuLine::Row(MenuRow {
-        label: action.label(),
+        label: action.label().into(),
         icon: Some(action.icon()),
+        icon_color: None,
+        tip: None,
         submenu: matches!(action, PageAction::Snooze | PageAction::More),
         action: Some(action),
     })
@@ -111,10 +132,12 @@ pub(crate) fn row_actions(lines: &[MenuLine]) -> Vec<Option<PageAction>> {
 
 /// Snooze's lengths, a line and Custom…, the app's one list (gx-protocol snooze.rs).
 pub(crate) fn snooze_lines() -> Vec<MenuLine> {
-    let row = |label| {
+    let row = |label: &'static str| {
         MenuLine::Row(MenuRow {
-            label,
+            label: label.into(),
             icon: None,
+            icon_color: None,
+            tip: None,
             submenu: false,
             action: None,
         })
@@ -161,26 +184,35 @@ pub(crate) fn row_top(lines: &[MenuLine], index: usize) -> f32 {
 
 /// The letter each row is picked with (gx-core menu_letters.rs), counting rows only.
 pub(crate) fn row_letters(lines: &[MenuLine]) -> Vec<Option<MenuLetter>> {
-    let labels: Vec<_> = lines
-        .iter()
-        .filter_map(|line| match line {
-            MenuLine::Row(row) => Some(Some(MenuLabel::english(row.label))),
-            _ => None,
-        })
+    // The sender's label holds a name, which the shared list of letters can't know.
+    let sender = |row: &MenuRow| row.action == Some(PageAction::OpenSender);
+    let rows = lines.iter().filter_map(|line| match line {
+        MenuLine::Row(row) => Some(row),
+        _ => None,
+    });
+    let labels: Vec<_> = (rows.clone())
+        .map(|row| (!sender(row)).then(|| MenuLabel::english(&row.label)))
         .collect();
     menu_letters(&labels)
+        .into_iter()
+        .zip(rows)
+        .map(|(letter, row)| match sender(row) {
+            true => Some(MenuLetter { letter: 'g' }),
+            false => letter,
+        })
+        .collect()
 }
 
 /// A panel of `lines`, filling what holds it; `pick` gets the index of the row pressed (counting
-/// rows only), `open` marks the submenu row whose submenu is open. `find_key` is the hotkey of Find
-/// in page.
+/// rows only) and whether Option or Alt was held, `open` marks the submenu row whose submenu is
+/// open. `find_key` is the hotkey of Find in page.
 pub(crate) fn panel(
     id: &'static str,
     ink: MenuInk,
     lines: Vec<MenuLine>,
     open: Option<usize>,
     find_key: Option<String>,
-    pick: Rc<dyn Fn(usize, &mut App)>,
+    pick: Rc<dyn Fn(usize, bool, &mut App)>,
 ) -> AnyElement {
     let hover = ink.hover;
     let letters = row_letters(&lines);
@@ -221,7 +253,7 @@ pub(crate) fn panel(
                     let mut item = div()
                         .id(gpui::SharedString::from(format!("{id}:{index}")))
                         .role(gpui::Role::MenuItem)
-                        .aria_label(row.label)
+                        .aria_label(row.label.clone())
                         .w_full()
                         .h(px(ROW_HEIGHT))
                         .flex_shrink_0()
@@ -241,7 +273,7 @@ pub(crate) fn panel(
                                 .path(icon)
                                 .size(px(16.0))
                                 .flex_shrink_0()
-                                .text_color(ink.icon),
+                                .text_color(row.icon_color.unwrap_or(ink.icon)),
                         );
                     }
                     item = item.child(div().flex_1().min_w_0().truncate().child(row.label));
@@ -269,9 +301,12 @@ pub(crate) fn panel(
                                 .text_color(ink.muted),
                         );
                     }
-                    item.on_click(move |_, _, cx| {
+                    if let Some(tip) = row.tip {
+                        item = item.tooltip(move |window, cx| tip(window, cx));
+                    }
+                    item.on_click(move |event, _, cx| {
                         cx.stop_propagation();
-                        pick(index, cx);
+                        pick(index, event.modifiers().alt, cx);
                     })
                     .into_any_element()
                 }
@@ -302,6 +337,6 @@ pub(crate) fn frame(id: &'static str, ink: MenuInk) -> Stateful<Div> {
         }])
         .text_color(ink.foreground)
         .font_weight(gpui::FontWeight::NORMAL)
-        .text_size(px(13.0))
+        .text_size(px(MENU_TEXT))
         .line_height(px(16.0))
 }

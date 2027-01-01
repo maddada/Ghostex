@@ -6,7 +6,11 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use ghostex_gx_protocol::snooze::{SnoozeFor, MAX_HOURS};
+use ghostex_gx_protocol::{
+    answer_with_note,
+    snooze::{SnoozeFor, MAX_HOURS},
+    split_note,
+};
 use serde_json::{json, Map, Value};
 
 use super::store::{self, NeedsYouRecord, NewItem};
@@ -53,6 +57,13 @@ fn remember(project_id: &str, session_id: &str, record: &NeedsYouRecord) {
 /// frame or read result. Always present, so an empty list clears a row on every client; a client
 /// from before 2026-11-16 ignores the key.
 pub(crate) fn insert_needs_you(frame: &mut Map<String, Value>, project_id: &str, session_id: &str) {
+    if crate::autopilot::is_supervisor_project_id(project_id) {
+        frame.insert(
+            "needsYou".to_string(),
+            store::frame_value(&NeedsYouRecord::default()),
+        );
+        return;
+    }
     let key = frame_key(project_id, session_id);
     let cached = frames()
         .lock()
@@ -217,7 +228,7 @@ pub(crate) fn todo_question(
         answers: item.answers.clone(),
         asked_at: item.asked_at.clone(),
         outcome: Some(item.outcome.clone()),
-        answer: item.answer.clone(),
+        answer: answer_with_note(&item.answer, &item.answer_note),
     })
 }
 
@@ -364,6 +375,12 @@ fn work_item_ask_floor(db: &rusqlite::Connection, project_id: &str, session_id: 
         .unwrap_or(0)
 }
 
+/// The highest question tag this chat, its page and its work items hold.
+pub(super) fn tag_floor(db: &rusqlite::Connection, key: &crate::coordinators::SessionKey) -> u64 {
+    crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
+        .max(work_item_ask_floor(db, &key.0, &key.1))
+}
+
 fn item_json(item: &store::NeedsYouItem) -> Value {
     let mut value = json!({
         "tag": item.tag,
@@ -417,11 +434,16 @@ pub(crate) fn handle_needs_you_request_with_window(
     }
     require_writer(caller, &project_id, &session_id)?;
     let op = text(params, "op");
+    if matches!(op.as_str(), "add" | "status")
+        && crate::autopilot::is_supervisor_project_id(&project_id)
+    {
+        return Err(bad(crate::autopilot::NOBODY_READS_THIS_CHAT));
+    }
     let key = (project_id.clone(), session_id.clone());
     let thread = super::thread::coordinator_of(db, &key);
     match op.as_str() {
         "add" => {
-            let mut new = NewItem {
+            let new = NewItem {
                 title: text(params, "title"),
                 detail: text(params, "detail"),
                 command: text(params, "command"),
@@ -447,139 +469,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                 screen_target: resolved_window,
             }
             .checked()?;
-            if let Some(thread) = thread {
-                // Its tag follows every question the coordinator's chat asked up to now.
-                let coordinator = thread.coordinator_key();
-                let waiting_window = new.screen_target.clone();
-                crate::session_chat_open_questions::read_up_to_date(
-                    state,
-                    db,
-                    repository,
-                    &coordinator.0,
-                    &coordinator.1,
-                );
-                let holds = new.holds;
-                let ask_title = new.title.clone();
-                let mut added = super::thread::add_for_thread(db, repository, &thread, new)?;
-                if let Some(window) = waiting_window
-                    .as_ref()
-                    .and_then(super::window::item_window_json)
-                {
-                    added["window"] = window;
-                    crate::notification_feed::broadcast_notification_feed_changed(state);
-                }
-                let tag = added["tag"].as_str().unwrap_or_default();
-                for (project_id, session_id) in
-                    crate::coordinators::refresh_coordinator_panels(db, repository)
-                {
-                    crate::server::republish_session_chat(state, &project_id, &session_id);
-                }
-                let _ = crate::server::schedule_presentation_session_delta(
-                    state,
-                    db,
-                    repository,
-                    &coordinator.0,
-                    &coordinator.1,
-                );
-                crate::notification_feed::notify_coordinator_worker_ask(
-                    state,
-                    db,
-                    repository,
-                    &coordinator,
-                    &key,
-                    tag,
-                    &[ask_title],
-                    holds,
-                    holds,
-                );
-                return Ok(added);
-            }
-            let caller_session = session_of(repository, &project_id, &session_id)?;
-            let automation_target =
-                reports_to(repository, &caller_session, &project_id, &session_id);
-            let (owner_pid, owner_sid) = match &automation_target {
-                Some(target) => {
-                    let prefix = format!("From automation \"{}\"", target.automation_name);
-                    if !new.detail.starts_with(&prefix) {
-                        new.detail = if new.detail.trim().is_empty() {
-                            prefix
-                        } else {
-                            format!("{prefix}. {}", new.detail.trim())
-                        };
-                    }
-                    (target.project_id.clone(), target.session_id.clone())
-                }
-                None => (project_id.clone(), session_id.clone()),
-            };
-            crate::session_chat_open_questions::read_up_to_date(
-                state, db, repository, &owner_pid, &owner_sid,
-            );
-            let chat_floor =
-                crate::session_chat_open_questions::highest_question_tag(&owner_pid, &owner_sid);
-            let _lock = store::write_lock();
-            let (record, item, waiting_window, raise_now) =
-                crate::session_chat_queue::with_write_tx(db, |db| {
-                    let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
-                    let session = session_of(&tx_repo, &owner_pid, &owner_sid)?;
-                    let mut record = NeedsYouRecord::of(&session);
-                    let floor = chat_floor.max(work_item_ask_floor(db, &owner_pid, &owner_sid));
-                    let item =
-                        store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
-                    let is_working = session
-                        .pointer("/runtimeSettings/agentActivity/activity")
-                        .and_then(Value::as_str)
-                        == Some("working");
-                    let waiting_window = item.screen_target.clone();
-                    let raise_now = waiting_window.is_some() && !is_working;
-                    // With an unread notification nothing is raised now, so the turn's end still may.
-                    let unread = crate::notification_feed::store::latest_unread_notification_id(
-                        db, &owner_sid,
-                    )
-                    .ok()
-                    .flatten()
-                    .is_some();
-                    if raise_now && !unread {
-                        if let Some(open) = record.open.iter_mut().find(|o| o.tag == item.tag) {
-                            open.notified = true;
-                        }
-                    }
-                    store::write(db, &owner_pid, &owner_sid, &record)?;
-                    Ok((record, item, waiting_window, raise_now))
-                })?;
-            let sync = changed_with_sync(state, db, repository, &owner_pid, &owner_sid, &record);
-            if raise_now && !sync.has_unread_notification {
-                drop(_lock);
-                super::window::maybe_notify_waiting_after_add(
-                    state,
-                    db,
-                    repository,
-                    &owner_pid,
-                    &owner_sid,
-                    &item.title,
-                    sync,
-                    raise_now,
-                );
-            }
-            let mut reply = if let Some(target) = automation_target {
-                json!({
-                    "tag": item.tag,
-                    "title": item.title,
-                    "coordinator": false,
-                    "reportedTo": {
-                        "projectId": target.project_id,
-                        "sessionId": target.session_id,
-                    },
-                })
-            } else {
-                json!({ "tag": item.tag, "title": item.title, "coordinator": false })
-            };
-            if let Some(window) = waiting_window
-                .as_ref()
-                .and_then(super::window::item_window_json)
-            {
-                reply["window"] = window;
-            }
-            Ok(reply)
+            add_checked(state, db, repository, &key, thread, new)
         }
         "status" => {
             // A to-do style status: it asks nothing, so a thread's goes straight onto its
@@ -632,8 +522,15 @@ pub(crate) fn handle_needs_you_request_with_window(
                     &from_thread,
                 );
             }
+            // A pull request known to be ready asks at once, with the chat's next question tag.
+            if !super::review::pull_requests_of([text(params, "link").as_str()]).is_empty() {
+                crate::session_chat_open_questions::read_up_to_date(
+                    state, db, repository, &owner.0, &owner.1,
+                );
+            }
             let _lock = store::write_lock();
             let review = super::review::what_to_check(params.get("review"))?;
+            let look_only = params.get("lookOnly").and_then(Value::as_bool) == Some(true);
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
             let title = text(params, "title");
             // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
@@ -718,6 +615,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                             note.action = Some(act);
                         }
                         stored.review = review.clone().unwrap_or_default();
+                        stored.look_only = look_only;
                         super::review::settle_why(stored);
                         note.review_why = stored.review_why.clone();
                         note.pull_requests = stored.pull_requests.clone();
@@ -728,10 +626,29 @@ pub(crate) fn handle_needs_you_request_with_window(
                         stored.thread_ref = format!("{project_id}:{session_id}");
                     }
                 }
+                if !note.pull_requests.is_empty() {
+                    super::merge_asks::settle(db, &owner, &mut record);
+                }
+                super::news::note(db, &owner, &mut record, &note.id);
                 store::write(db, &owner.0, &owner.1, &record)?;
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            let sender = thread.as_ref().map(|_| crate::coordinators::NewsSender {
+                thread: from_thread.clone(),
+                thread_ref: format!("{project_id}:{session_id}"),
+            });
+            crate::coordinators::note_answer_line(
+                db,
+                &owner,
+                &note.id,
+                &note.title,
+                sender.unwrap_or_default(),
+            );
+            drop(_lock);
+            if !note.pull_requests.is_empty() {
+                super::merge_asks::alert(state, repository, &owner);
+            }
             if !note.review_why.is_empty() {
                 crate::achievements::note(state, "for-your-eyes");
             }
@@ -757,6 +674,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                 "kind": note.kind,
                 "review": !note.review_why.is_empty(),
                 "awaitsPullRequest": super::review::awaits_pull_request(&note),
+                "lookOnly": look_only,
                 "status": true,
                 "coordinator": thread.is_some(),
             }))
@@ -947,6 +865,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                     Some(true) => {}
                 }
+                super::merge_asks::settle(db, &owner, &mut record);
                 store::write(db, &owner.0, &owner.1, &record)?;
                 changed(state, db, repository, &owner.0, &owner.1, &record);
                 return Ok(json!({ "tag": tag, "settled": true }));
@@ -987,10 +906,27 @@ pub(crate) fn handle_needs_you_request_with_window(
             if after_approval::is_card(db, &project_id, &session_id, &tag) {
                 return Err(bad(after_approval::ONLY_THE_USER));
             }
+            if NeedsYouRecord::of(&session_of(repository, &project_id, &session_id)?)
+                .is_from_autopilot(&tag)
+            {
+                return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
+            }
+            if crate::coordinators::main_import_confirm::is_pending_tag(
+                db,
+                &(project_id.clone(), session_id.clone()),
+                &tag,
+            ) {
+                return Err(bad(
+                    "Only the user can approve or cancel taking over another coordinator.",
+                ));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
                 let mut record = NeedsYouRecord::of(&session);
+                if record.merge_of(&tag).is_some() {
+                    return Err(bad(super::merge_asks::ONLY_THE_USER));
+                }
                 let outcome = if op == "drop" { "dropped" } else { "done" };
                 if record
                     .settle(&tag, outcome, "", &crate::coordinators::now_iso())
@@ -1072,6 +1008,149 @@ pub(crate) fn add_ghostex_item(
     Ok(tag)
 }
 
+/// Files a to-do that passed [`NewItem::checked`] for the session `key`, on its coordinator's list
+/// when it is a coordinator's `thread`. Returns what `needs-you add` prints.
+pub(crate) fn add_checked(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    key: &crate::coordinators::SessionKey,
+    thread: Option<crate::coordinators::ThreadRecord>,
+    mut new: NewItem,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = key.clone();
+    if let Some(thread) = thread {
+        // Its tag follows every question the coordinator's chat asked up to now.
+        let coordinator = thread.coordinator_key();
+        let waiting_window = new.screen_target.clone();
+        crate::session_chat_open_questions::read_up_to_date(
+            state,
+            db,
+            repository,
+            &coordinator.0,
+            &coordinator.1,
+        );
+        let holds = new.holds;
+        let ask_title = new.title.clone();
+        let mut added = super::thread::add_for_thread(db, repository, &thread, new)?;
+        if let Some(window) = waiting_window
+            .as_ref()
+            .and_then(super::window::item_window_json)
+        {
+            added["window"] = window;
+            crate::notification_feed::broadcast_notification_feed_changed(state);
+        }
+        let tag = added["tag"].as_str().unwrap_or_default();
+        for (project_id, session_id) in
+            crate::coordinators::refresh_coordinator_panels(db, repository)
+        {
+            crate::server::republish_session_chat(state, &project_id, &session_id);
+        }
+        let _ = crate::server::schedule_presentation_session_delta(
+            state,
+            db,
+            repository,
+            &coordinator.0,
+            &coordinator.1,
+        );
+        crate::notification_feed::notify_coordinator_worker_ask(
+            state,
+            db,
+            repository,
+            &coordinator,
+            key,
+            tag,
+            &[ask_title],
+            holds,
+            holds,
+        );
+        return Ok(added);
+    }
+    let caller_session = session_of(repository, &project_id, &session_id)?;
+    let automation_target = reports_to(repository, &caller_session, &project_id, &session_id);
+    let (owner_pid, owner_sid) = match &automation_target {
+        Some(target) => {
+            let prefix = format!("From automation \"{}\"", target.automation_name);
+            if !new.detail.starts_with(&prefix) {
+                new.detail = if new.detail.trim().is_empty() {
+                    prefix
+                } else {
+                    format!("{prefix}. {}", new.detail.trim())
+                };
+            }
+            (target.project_id.clone(), target.session_id.clone())
+        }
+        None => (project_id.clone(), session_id.clone()),
+    };
+    crate::session_chat_open_questions::read_up_to_date(
+        state, db, repository, &owner_pid, &owner_sid,
+    );
+    let chat_floor =
+        crate::session_chat_open_questions::highest_question_tag(&owner_pid, &owner_sid);
+    let _lock = store::write_lock();
+    let (record, item, waiting_window, raise_now) =
+        crate::session_chat_queue::with_write_tx(db, |db| {
+            let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+            let session = session_of(&tx_repo, &owner_pid, &owner_sid)?;
+            let mut record = NeedsYouRecord::of(&session);
+            let floor = chat_floor.max(work_item_ask_floor(db, &owner_pid, &owner_sid));
+            let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
+            let is_working = session
+                .pointer("/runtimeSettings/agentActivity/activity")
+                .and_then(Value::as_str)
+                == Some("working");
+            let waiting_window = item.screen_target.clone();
+            let raise_now = waiting_window.is_some() && !is_working;
+            // With an unread notification nothing is raised now, so the turn's end still may.
+            let unread =
+                crate::notification_feed::store::latest_unread_notification_id(db, &owner_sid)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if raise_now && !unread {
+                if let Some(open) = record.open.iter_mut().find(|o| o.tag == item.tag) {
+                    open.notified = true;
+                }
+            }
+            store::write(db, &owner_pid, &owner_sid, &record)?;
+            Ok((record, item, waiting_window, raise_now))
+        })?;
+    let sync = changed_with_sync(state, db, repository, &owner_pid, &owner_sid, &record);
+    if raise_now && !sync.has_unread_notification {
+        drop(_lock);
+        super::window::maybe_notify_waiting_after_add(
+            state,
+            db,
+            repository,
+            &owner_pid,
+            &owner_sid,
+            &item.title,
+            sync,
+            raise_now,
+        );
+    }
+    let mut reply = if let Some(target) = automation_target {
+        json!({
+            "tag": item.tag,
+            "title": item.title,
+            "coordinator": false,
+            "reportedTo": {
+                "projectId": target.project_id,
+                "sessionId": target.session_id,
+            },
+        })
+    } else {
+        json!({ "tag": item.tag, "title": item.title, "coordinator": false })
+    };
+    if let Some(window) = waiting_window
+        .as_ref()
+        .and_then(super::window::item_window_json)
+    {
+        reply["window"] = window;
+    }
+    Ok(reply)
+}
+
 /// A question a coordinator asked with its own question tool, filed as the to-do `ghostex
 /// needs-you add` would make of it: the same checks, its choices as answer buttons, and the
 /// recommended one starred (coordinators/question_ping.rs). Returns its tag, or the check's refusal.
@@ -1090,7 +1169,7 @@ pub(crate) fn add_question_item(
     let free_text = answers.is_empty();
     let new = NewItem {
         title: title.to_string(),
-        detail: detail.to_string(),
+        detail: store::shortened_detail(detail),
         command: String::new(),
         answers,
         recommended: recommended.to_string(),
@@ -1137,6 +1216,10 @@ pub(crate) fn add_ghostex_question_item(
     file_question_item(state, db, repository, project_id, session_id, new)
 }
 
+/// What an agent hears about a card Autopilot handed over (server/src/server/autopilot_ask.rs).
+const ONLY_THE_USER_ANSWERS_AUTOPILOT: &str =
+    "Autopilot asked the user this, so only they answer it or put it away.";
+
 /// A question Ghostex asks for itself and acts on the answer of (accounts/reset_asks/).
 pub(crate) struct GhostexQuestion {
     pub(crate) title: String,
@@ -1147,6 +1230,8 @@ pub(crate) struct GhostexQuestion {
     pub(crate) answer_details: std::collections::BTreeMap<String, String>,
     /// The answers that go on in the chat.
     pub(crate) opens_chat: Vec<String>,
+    /// [`store::NeedsYouItem::from_autopilot`].
+    pub(crate) from_autopilot: bool,
 }
 
 /// Files `question` and returns its tag. Its caller alerts the user, so the chat's next turn end
@@ -1184,6 +1269,7 @@ pub(crate) fn add_ghostex_question(
         let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
         if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
             open.opens_chat = question.opens_chat;
+            open.from_autopilot = question.from_autopilot;
             open.notified = true;
         }
         store::write(db, project_id, session_id, &record)?;
@@ -1286,6 +1372,8 @@ pub(crate) struct StatusNoteExtras {
     pub(crate) allow_same_title: bool,
     /// What the agent asked the user to check (`--review`, review.rs).
     pub(crate) review: String,
+    /// It is only to look at (`--look-only`): its pull request is never asked about.
+    pub(crate) look_only: bool,
     /// How much a suggestion counts (gx-protocol `suggestion_ratings`), empty when nobody said.
     pub(crate) rating: String,
     /// Every link of the finished work, whose open pull requests keep it under Review.
@@ -1339,6 +1427,11 @@ pub(crate) fn add_auto_status_note_with_extras(
         .chars()
         .take(3_800)
         .collect();
+    if !super::review::pull_requests_of(extras.links.iter().map(String::as_str)).is_empty() {
+        crate::session_chat_open_questions::read_up_to_date(
+            state, db, repository, project_id, session_id,
+        );
+    }
     let _lock = store::write_lock();
     let wanted = clipped_title.to_ascii_lowercase();
     let owner = (project_id.to_string(), session_id.to_string());
@@ -1401,11 +1494,16 @@ pub(crate) fn add_auto_status_note_with_extras(
             if known {
                 return Ok(None);
             }
-            // The item finished again before the user read its last card: the new words replace it.
+            // The item finished again before the user read its last card: the new words replace it,
+            // whatever its title says now, unless the last one still waits for the user
+            // (news.rs `gives_way`).
             if !item_trimmed.is_empty() && !extras.pre_seen {
-                record
-                    .statuses
-                    .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+                let links =
+                    super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+                record.statuses.retain(|existing| {
+                    let replaced = same_work(existing) || existing.gives_way(item_trimmed, &links);
+                    !(existing.seen_at.is_empty() && replaced)
+                });
             }
         }
         let now = crate::coordinators::now_iso();
@@ -1441,7 +1539,14 @@ pub(crate) fn add_auto_status_note_with_extras(
             added.review = extras.review.clone();
             added.pull_requests =
                 super::review::pull_requests_of(extras.links.iter().map(String::as_str));
+            added.look_only = extras.look_only;
             super::review::settle_why(added);
+        }
+        if !extras.links.is_empty() {
+            super::merge_asks::settle(db, &owner, &mut record);
+        }
+        if !item.trim().is_empty() {
+            super::news::note(db, &owner, &mut record, &note.id);
         }
         store::write(db, project_id, session_id, &record)?;
         Ok(Some((record, note)))
@@ -1449,6 +1554,10 @@ pub(crate) fn add_auto_status_note_with_extras(
     .ok()??;
     let (record, note) = written;
     changed(state, db, repository, project_id, session_id, &record);
+    drop(_lock);
+    if !extras.links.is_empty() {
+        super::merge_asks::alert(state, repository, &owner);
+    }
     if kind == "suggestion" && extras.rating.is_empty() {
         super::suggestion_rater::soon();
     }
@@ -1758,11 +1867,23 @@ pub(crate) fn route_board_answer(
     let mut record = NeedsYouRecord::of(&session);
     if !owner_caller
         && matches!(op.as_str(), "snooze" | "unsnooze")
+        && record.merge_of(&tag).is_some()
+    {
+        return Err(bad(super::merge_asks::ONLY_THE_USER));
+    }
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze")
         && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
     {
         return Err(bad(
             "Only the user can snooze this question about their limit resets.",
         ));
+    }
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze" | "restore")
+        && record.is_from_autopilot(&tag)
+    {
+        return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
     }
     match op.as_str() {
         "snooze" => {
@@ -1816,14 +1937,41 @@ pub(crate) fn route_board_answer(
                 ));
             }
             if !owner_caller
+                && (record.settled_of(&tag)).is_some_and(|settled| settled.merge.is_some())
+            {
+                return Err(bad(super::merge_asks::ONLY_THE_USER));
+            }
+            if !owner_caller
+                && crate::coordinators::main_import_confirm::has_any_pending_tag(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                )
+            {
+                return Err(bad(
+                    "Only the user can restore a takeover confirmation card.",
+                ));
+            }
+            if !owner_caller
                 && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
             {
                 return Err(bad(
                     "Only the user can take back their answer about their limit resets.",
                 ));
             }
+            if record
+                .settled_of(&tag)
+                .is_some_and(super::merge_asks::stays_done)
+            {
+                return Err(bad(
+                    ghostex_gx_chat_core::extras::inbox_hints::STAYS_ANSWERED,
+                ));
+            }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
+            if restored {
+                super::merge_asks::note_restored(&mut record, &tag);
+            }
             // Recent's Ask again later: open again, and put off in the same step.
             let later = params.get("later").and_then(Value::as_object);
             if let Some(length) = later.and_then(SnoozeFor::from_params).filter(|_| restored) {
@@ -1832,6 +1980,11 @@ pub(crate) fn route_board_answer(
                     .map_err(bad)?;
                 record.set_snoozed(&tag, Some(store::snooze_end_iso(back)));
                 crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
+            }
+            // Its pull request may have been merged, or be asked about elsewhere, since.
+            if restored && record.merge_of(&tag).is_some() {
+                let key = (project_id.clone(), session_id.clone());
+                super::merge_asks::settle(db, &key, &mut record);
             }
             if restored {
                 store::write(db, &project_id, &session_id, &record)?;
@@ -1857,6 +2010,11 @@ pub(crate) fn route_board_answer(
                     &tag,
                 );
                 crate::accounts::reset_asks::note_restored(db, &project_id, &session_id, &tag);
+                crate::coordinators::main_import_confirm::restore_dismissed(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                );
             }
             return Ok(Some(json!({ "item": tag, "restored": true })));
         }
@@ -1888,6 +2046,20 @@ pub(crate) fn route_board_answer(
     if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
         return Err(bad(after_approval::ONLY_THE_USER));
     }
+    if !owner_caller && record.is_from_autopilot(&tag) {
+        return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
+    }
+    if !owner_caller
+        && crate::coordinators::main_import_confirm::is_pending_tag(db, &coord_key, &tag)
+    {
+        return Err(bad(
+            "Only the user can approve taking over another coordinator. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
+    // A Merge starts work, so no agent ever answers for the user.
+    if !owner_caller && record.merge_of(&tag).is_some() {
+        return Err(bad(super::merge_asks::ONLY_THE_USER));
+    }
     let open_title = record
         .open
         .iter()
@@ -1913,6 +2085,16 @@ pub(crate) fn route_board_answer(
             format!("This was already answered ({given}), so your answer was not sent.")
         }));
     }
+    let note = text(params, "note");
+    record.note_last_answer(&note);
+    let merge = (record.settled_of(&tag)).and_then(|settled| settled.merge.clone());
+    let job = merge.as_ref().and_then(|ask| {
+        super::merge_asks::note_settled(&mut record, ask, &crate::coordinators::now_iso());
+        (outcome == "answered").then(|| {
+            let said = super::merge_asks::message_for(&open_title, ask, &words, &note);
+            super::review::queue_answer(&mut record, (&project_id, &session_id), &tag, said)
+        })
+    });
     store::write(db, &project_id, &session_id, &record)?;
     changed(state, db, repository, &project_id, &session_id, &record);
     // Mark as read (the to-do's Dismiss) sends the agent nothing now: its next message says so
@@ -1922,6 +2104,20 @@ pub(crate) fn route_board_answer(
         crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
     }
     drop(_lock);
+    if let Some(job) = job {
+        super::review::send(job);
+        // The agent hears it in gxserver's own words (merge_asks.rs), so the clients send none, and
+        // one from a phone app that still does (11.2.1) is dropped.
+        let echo = ghostex_gx_protocol::answer_with_note(&words, &note);
+        crate::coordinators::record_forwarded_ask_echo(&coord_key, "", &tag, &echo);
+        return Ok(Some(json!({
+            "item": tag,
+            "answered": words,
+            "settled": true,
+            "forwardedToThread": true,
+            "noteKept": true,
+        })));
+    }
     crate::accounts::usage_warning::note_todo_settled(state, db, &project_id, &session_id, &tag);
     if let Some(answered) = crate::accounts::reset_asks::note_answered(
         state,
@@ -1930,6 +2126,7 @@ pub(crate) fn route_board_answer(
         &session_id,
         &tag,
         &words,
+        &note,
         owner_caller,
     ) {
         let mut reply = json!({ "item": tag, "answered": words, "settled": true });
@@ -1952,6 +2149,7 @@ pub(crate) fn route_board_answer(
         &tag,
         outcome,
         &words,
+        &note,
         owner_caller,
     ) {
         return Ok(Some(json!({
@@ -1962,11 +2160,24 @@ pub(crate) fn route_board_answer(
             "standingRuleActivated": activated,
         })));
     }
+    if let Some(reply) = crate::coordinators::main_import_confirm::handle_confirm_answer(
+        &std::sync::Arc::new(state.clone()),
+        db,
+        repository,
+        &coord_key,
+        &tag,
+        outcome,
+        &words,
+        owner_caller,
+    )? {
+        return Ok(Some(reply));
+    }
     let mut reply = json!({ "item": tag, "answered": words, "settled": true });
     if outcome != "answered" || !owner_caller {
         return Ok(Some(reply));
     }
-    let start_card = after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words);
+    let start_card =
+        after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words, &note);
     if start_card == Some(true) {
         // The coordinator hears it as its rules starting, so the clients send no message about it
         // and one from a phone app that still does (11.2.1) is dropped.
@@ -1984,7 +2195,7 @@ pub(crate) fn route_board_answer(
                 title: &open_title,
                 again: "",
             },
-            crate::coordinators::approval_in(&open_title, &words),
+            crate::coordinators::approval_with_note(&open_title, &words, &note),
         )
         .note_in(&mut reply);
     }
@@ -2059,6 +2270,13 @@ fn status_seen(
     let now = crate::coordinators::now_iso();
     let why = text(params, "text");
     if record.set_status_seen(&id, (!restore).then_some(now.as_str()), &why) {
+        if !restore && params.get("approved") == Some(&json!(true)) {
+            if let Some(note) = (record.statuses.iter_mut())
+                .find(|note| note.id.eq_ignore_ascii_case(&id) && !note.is_suggestion())
+            {
+                note.answer = "Approved".to_string();
+            }
+        }
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);
         if restore {
@@ -2192,6 +2410,15 @@ pub(crate) fn settle_chat_answers(
         let now = crate::coordinators::now_iso();
         let mut settled_tags: Vec<(String, String)> = Vec::new();
         for (tag, words) in answers {
+            // A pending main-coordinator takeover card can only be decided by clicking its
+            // buttons (never silently closed by a chat reply that does not run the takeover).
+            if crate::coordinators::main_import_confirm::is_pending_tag(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+                &tag,
+            ) {
+                continue;
+            }
             let answer = if !words.is_empty() {
                 words
             } else if pictures > 0 {
@@ -2199,7 +2426,10 @@ pub(crate) fn settle_chat_answers(
             } else {
                 "Answered in the chat".to_string()
             };
-            if record.settle(&tag, "answered", &answer, &now).is_some() {
+            if let Some(item) = record.settle(&tag, "answered", &answer, &now) {
+                if let Some(ask) = &item.merge {
+                    super::merge_asks::note_settled(&mut record, ask, &now);
+                }
                 settled_tags.push((tag, answer));
             }
         }
@@ -2213,14 +2443,16 @@ pub(crate) fn settle_chat_answers(
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
         // Words in a message never spend a reset, whatever they say.
         let _ = crate::accounts::reset_asks::note_answered(
-            state, db, project_id, session_id, tag, words, false,
+            state, db, project_id, session_id, tag, words, "", false,
         );
+        let (answer, note) = split_note(words);
         let _ = crate::coordinators::standing_rules::handle_confirm_answer(
             db,
             &(project_id.to_string(), session_id.to_string()),
             tag,
             "answered",
-            words,
+            answer,
+            note,
             true,
         );
     }
@@ -2251,8 +2483,17 @@ pub(crate) fn withdraw_todos_with(
             .iter()
             .filter(|item| {
                 // Ghostex asked it, not this session: only the user takes it off their list.
-                !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
+                item.merge.is_none()
+                    && !crate::accounts::reset_asks::is_question(
+                        db, project_id, session_id, &item.tag,
+                    )
                     && !after_approval::is_card(db, project_id, session_id, &item.tag)
+                    && !item.from_autopilot
+                    && !crate::coordinators::main_import_confirm::is_pending_tag(
+                        db,
+                        &(project_id.to_string(), session_id.to_string()),
+                        &item.tag,
+                    )
             })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())
@@ -2286,6 +2527,12 @@ pub(crate) fn withdraw_todos_with(
 
 /// How the agent is told of a to-do the user dismissed ("Q61 \"Sign in\" (marked read)").
 fn dismissed_name(record: &NeedsYouRecord, tag: &str) -> String {
+    // The agent never heard of a merge question's tag.
+    if let Some((settled, ask)) =
+        (record.settled_of(tag)).and_then(|settled| Some((settled, settled.merge.as_ref()?)))
+    {
+        return super::merge_asks::dismissed_name(&settled.title, ask);
+    }
     let title: String = record
         .settled_of(tag)
         .map(|settled| settled.title.replace('"', "'").chars().take(80).collect())

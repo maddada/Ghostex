@@ -24,7 +24,7 @@ pub(crate) fn view_order(platform: Platform) -> Section {
         "viewOrder",
         "Views",
         vec![
-            row("titlebarViewOrder", "Arrange views", format!("Reorder built-in, extension, and custom views. New tabs open in this order, and {} through {} follow the tabs in the view panel.", hotkey_words("alt+1", platform), hotkey_words("alt+9", platform))),
+            row("titlebarViewOrder", "Arrange views", format!("Reorder the views you added: websites, extensions, and custom views. In an empty pane, the keys 1 to 9 open them in this order. {} through {} follow the tabs in the view panel.", hotkey_words("alt+1", platform), hotkey_words("alt+9", platform))),
         ],
     )
 }
@@ -48,7 +48,7 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("automate", "Automate", "Turn repeatable project routines into simple workflows you can run whenever you need them."),
         row("bots", "Bots", "Swap the sidebar to your Hermes agents: one row each, with a new session one click away. Needs the Hermes CLI."),
         row("botAutomations", "Bot automations", "A feed of every Hermes cron run, one channel per job, opened from the Bots sidebar. Needs Bots."),
-        row("gbots", "GBots", "Your own team of bots with their own space on the rail, each with its own instructions and memory, running on any agent you have turned on."),
+        row("gbots", "GBots", "Your own team of bots, each a row in the sidebar in any Space you like, with its own instructions and memory, running on any agent you have turned on."),
         row("docs", "Files", "Browse your project’s notes, plans, and reference files together in one focused reading space."),
         row("changes", "Changes", "Review what changed, comment on lines for your agent, revert a hunk, and commit, all beside your sessions."),
         row("terminal", "Terminal", "A command terminal beside your sessions, with its own tabs and splits, that works like the Commands pane but lives in the view panel."),

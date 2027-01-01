@@ -15,7 +15,7 @@
 
 use super::work_cards::{
     DOCK_GAP, DOCK_ROW_PAD_X, StatusSection, dock_group_label, dock_group_line, dock_rows_width,
-    dock_text_cut, dock_text_width, dock_trail_button,
+    dock_text_cut, dock_text_width, dock_trail_button, dock_trail_out, dock_trail_slot,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -82,7 +82,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             section: "statuses:review",
             element: "work-dock-statuses-review",
             more: "work-dock-statuses-review-more",
-            mark: "work-dock-statuses-review-approve-all",
+            mark: "work-dock-statuses-review-mark-seen",
             ink: StatusesInk::Review,
         },
         "suggestions" => StatusesKind {
@@ -244,7 +244,6 @@ impl NativeChatView {
             .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {
@@ -406,22 +405,24 @@ impl NativeChatView {
         // CDXC:Coordinators 2026-12-24 DECISION:
         // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the title is cut, and the age or the buttons stay at the right. The thread's name is in the title's tooltip and on the card (CDXC:Inbox 2026-12-27). Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
         let title = text(row, "title");
-        let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
+        let least_end = dock_trail_slot().max(super::row_rest::AGE_WIDTH);
+        let end_room = DOCK_GAP + least_end.max(dock_text_width(&sent, 14.0, p, cx));
         let word_room = if word.is_empty() {
             0.0
         } else {
             dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
         };
-        // Its rating stands before the time, and gives way to the buttons with it.
-        let rating = super::row_rest::rating_of(row).map(|(word, _)| word);
-        let end_room = end_room
-            + rating
-                .as_ref()
-                .map_or(0.0, |word| dock_text_width(word, 14.0, p, cx) + DOCK_GAP);
+        let rating = super::row_rest::rating_of(row);
+        let word_room = word_room
+            + rating.map_or(0.0, |_| {
+                f32::from(super::row_rest::rating_width(px(14.0))) + DOCK_GAP
+            })
+            + super::row_rest::repeats(&text(row, "count"))
+                .map_or(0.0, |words| dock_text_width(&words, 14.0, p, cx) + DOCK_GAP);
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
-        // A suggestion's Queue it and Dismiss stand in its time's place, which then has no Seen check to
-        // give way to (suggestion_queue.rs).
+        // With a suggestion's Queue it and Dismiss, its time has no Seen check to give way to
+        // (suggestion_queue.rs).
         // They show under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
         let rest_name = format!("status:{key}");
         let at_rest = !self.row_pointed_at(&rest_name);
@@ -429,7 +430,7 @@ impl NativeChatView {
             .then(|| self.row_suggestion_buttons(row, &seen, whole, p, cx))
             .flatten();
         let (buttons_room, buttons) = match own {
-            Some((room, buttons)) => (room + DOCK_GAP - end_room, Some(buttons)),
+            Some((room, buttons)) => (room + DOCK_GAP, Some(buttons)),
             None => (0.0, None),
         };
         let seen = if buttons.is_some() { Value::Null } else { seen };
@@ -447,7 +448,7 @@ impl NativeChatView {
         let end = div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(dock_trail_button() * s))
+            .min_w(px(least_end * s))
             .flex()
             .items_center()
             .justify_end()
@@ -476,7 +477,7 @@ impl NativeChatView {
                         .role(gpui::Role::Button)
                         .aria_label(seen_label.clone())
                         .absolute()
-                        .right_0()
+                        .right(px(-dock_trail_out() * s))
                         .top(gpui::relative(0.5))
                         .mt(px(-dock_trail_button() / 2.0 * s))
                         .size(px(dock_trail_button() * s))
@@ -542,7 +543,7 @@ impl NativeChatView {
             } else {
                 format!("{word}: {}", text(row, "title"))
             })
-            .when_some(rating, |line, rating| line.aria_description(rating))
+            .when_some(rating, |line, rating| line.aria_description(rating.label))
             .w_full()
             .min_w_0()
             .flex()
@@ -550,7 +551,6 @@ impl NativeChatView {
             .gap(px(DOCK_GAP * s))
             .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .when(!context_rows.is_empty(), |el| {
@@ -567,17 +567,23 @@ impl NativeChatView {
                 line.child(div().flex_shrink_0().text_color(p.muted).child(word))
             })
             .child(label)
-            // They take the time's place, as the Seen check does.
-            .when(buttons.is_none(), |line| {
-                line.children(super::row_rest::rating_mark(
-                    row,
-                    px(14.0 * s),
-                    p.muted,
-                    p.foreground,
-                ))
-                .child(end)
-            })
+            // Before the rating and the time, which stay (`rating_mark`).
             .children(buttons)
+            .children(super::row_rest::repeat_mark(
+                format!("dock-status-repeats:{key}"),
+                row,
+                px(14.0 * s),
+                p.muted,
+            ))
+            .children(super::row_rest::rating_mark(
+                format!("dock-status-rating:{key}"),
+                row,
+                px(14.0 * s),
+                p.foreground,
+                p.muted,
+                p.light,
+            ))
+            .child(end)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {
                     this.open_dock_ask_modal(&modal_key, window, cx);
@@ -590,7 +596,7 @@ impl NativeChatView {
 
     /// Opens a Review row the way its button or a press on it does, and tells the core it was
     /// opened: it stays in Review, dimmed, until its button (Approve by then) is pressed.
-    fn open_review_row(
+    pub(super) fn open_review_row(
         &mut self,
         row: &Value,
         command: Value,
@@ -639,7 +645,7 @@ impl NativeChatView {
         } else {
             dock_text_width(&button, 14.0, p, cx)
                 + BUTTON_PAD
-                + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
+                + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_slot())
                 + 2.0 * DOCK_GAP
         };
         let title_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
@@ -689,7 +695,7 @@ impl NativeChatView {
         };
         // When it came, and over it on hover the ⋯ with the row's actions, as on a ping.
         let hover = gpui::SharedString::from(format!("dock-review-hover:{key}"));
-        let stamp = self.row_age_menu(&menu_key, &sent, &hover, row, p, cx);
+        let stamp = self.row_age_menu(&menu_key, &sent, &hover, row, true, p, cx);
         let menu = Self::row_menu(row);
         let line = div()
             .id(gpui::SharedString::from(format!(
@@ -704,7 +710,6 @@ impl NativeChatView {
             .flex()
             .px(px(DOCK_ROW_PAD_X * s))
             .py(px(3.0 * s))
-            .rounded(px(8.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .when(!menu.is_empty(), |el| {

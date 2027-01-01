@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::completion_gate::{assess_item_done_gate, is_finished_item, CompletionGateOutcome};
-use super::records::SessionKey;
+use super::records::{now_iso, sql_error, SessionKey};
 use super::work::{item_number_of, WorkItem};
+use crate::domain::DomainStateError;
 
 /// What a held Finished card needs besides its work item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +69,31 @@ pub fn hold_done_card(db: &Connection, key: &SessionKey, card: HeldDoneCard) {
     cards.retain(|held| held.item != card.item);
     cards.push(card);
     write(db, key, &cards);
+}
+
+/// Moves held Finished cards from `from` to `to` inside the caller's write transaction,
+/// replacing any stale row at `to` and removing `from`'s row.
+pub fn carry_held_done_cards(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = metadata_key(from);
+    let to_key = metadata_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        rusqlite::params![&from_key, &to_key, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
+    Ok(())
 }
 
 /// Item `number` just finished with a card (or a page) of its own that also speaks for the pieces

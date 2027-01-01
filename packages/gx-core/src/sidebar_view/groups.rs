@@ -21,6 +21,7 @@ use super::view::{
     FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, NeedsYou,
     ProjectContextView, RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
 };
+use super::worker_order::WorkerOrder;
 
 /// Where a group's rows come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +80,9 @@ pub(crate) struct ProjectContextInput {
     /// The No project project (`PresentationProject::is_no_project`): drawn only while it
     /// holds a session (`is_empty_no_project` in assemble.rs), and its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
+    /// Only an agent's worker made its folder a project (`PresentationProject::added_by_agent`):
+    /// drawn only while it holds a session (`is_empty_worker_folder` in assemble.rs).
+    pub(crate) added_by_agent: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
     /// project group is never drawn.
@@ -133,6 +137,19 @@ pub(crate) struct GroupPlan {
     pub(crate) lane: Option<(LanePlan, bool)>,
 }
 
+impl GroupPlan {
+    /// Whether only agents' workers made this entry's folders projects, a folded worktree's included.
+    pub(crate) fn is_worker_folder(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|project| project.added_by_agent)
+            && self
+                .folded_worktrees
+                .iter()
+                .all(|worktree| worktree.project.added_by_agent)
+    }
+}
+
 /// A worktree project whose rows a parent project's plan took (`worktree_fold.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FoldedWorktreePlan {
@@ -159,6 +176,8 @@ pub(crate) struct GroupBuild {
     pub(crate) tag_filtered_out: bool,
     /// The next moment a row moves section or place on its own.
     pub(crate) deadline_ms: Option<u64>,
+    /// The order its unfolded coordinators' workers are drawn in; none while the group is folded.
+    pub(crate) worker_order: WorkerOrder,
 }
 
 impl GroupBuild {
@@ -238,6 +257,12 @@ pub(crate) fn build_group(
                 nesting: Default::default(),
                 machine_fold: None,
                 thread_of: None,
+                crew_working: row.counts_its_crew()
+                    && row
+                        .key
+                        .as_ref()
+                        .and_then(|key| thread_tallies.get(key))
+                        .is_some_and(|tally| tally.crew_working),
                 is_multi_selected: ui
                     .selected_session_ids
                     .iter()
@@ -254,6 +279,7 @@ pub(crate) fn build_group(
         mut lead,
         layout,
         tag_filtered_out,
+        worker_order,
         ..
     } = lay_out_group_rows(
         &store_rows,
@@ -279,7 +305,7 @@ pub(crate) fn build_group(
             if session.row.is_chief {
                 let mut dots = session
                     .row
-                    .crew_working_dot(tally.working > 0, tally.needs_you)
+                    .crew_working_dot(tally.crew_working, tally.needs_you)
                     .unwrap_or_default();
                 dots.approval |= tally.needs_you && tally.approval == 0;
                 session.nesting.team_status = dots;
@@ -376,6 +402,11 @@ pub(crate) fn build_group(
             .iter()
             .filter_map(|row| row_deadline_ms(row, now_ms))
             .min(),
+        worker_order: if collapsed {
+            WorkerOrder::default()
+        } else {
+            worker_order
+        },
         core: Arc::new(core),
         store_rows,
         tag_filtered_out,
@@ -430,6 +461,7 @@ pub(crate) struct GroupLayout {
     pub(crate) lead: Option<SessionView>,
     /// The tag filter is on and left the group empty.
     pub(crate) tag_filtered_out: bool,
+    pub(crate) worker_order: WorkerOrder,
 }
 
 /// A group's rows (in the group's own order) as the list draws them: sorted into display order, tag
@@ -492,7 +524,15 @@ pub(crate) fn lay_out_group_rows(
         .filter(|id| lane_lead != Some(id.as_str()))
         .filter(|id| !ui.collapse.expanded_coordinators.contains(id))
         .collect();
-    let (mut sessions, mut section_by_session) = nest_threads(
+    // A lane's coordinator folded by the heading over its threads, which stands only while the lane
+    // has chats of its own.
+    let resting = lane_lead.filter(|lead| {
+        !ui.collapse.expanded_coordinators.contains(*lead)
+            && sessions.iter().any(|session| {
+                session.row.coordinator_parent.is_none() && session.row.sidebar_session_id != **lead
+            })
+    });
+    let (mut sessions, mut section_by_session, worker_order) = nest_threads(
         sessions,
         settings.enable_session_parking,
         settings.group_working_sessions,
@@ -500,6 +540,8 @@ pub(crate) fn lay_out_group_rows(
         &folded_coordinators,
         &ui.collapse.expanded_coordinator_older_threads,
         &ui.opened_last,
+        &ui.worker_order,
+        resting,
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
@@ -542,6 +584,7 @@ pub(crate) fn lay_out_group_rows(
         section_by_session,
         layout,
         tag_filtered_out,
+        worker_order,
     }
 }
 
@@ -550,8 +593,9 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`).
-        if row.counted_working() {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`); its
+        // coordinator counts as working for it (`SessionView::crew_working`).
+        if session.counted_working() {
             summary.working_count += 1;
         }
         if row.waits_muted() {
@@ -563,7 +607,7 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.counted_background_work() {
+        if session.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser
@@ -598,6 +642,7 @@ mod summary_tests {
             nesting: RowNesting::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         }
     }
 

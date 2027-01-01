@@ -36,9 +36,6 @@ pub(crate) struct NativeSidebarSnapshot {
     /// The list shows only Autopilot's rows (gx-core `SidebarMode::Autopilot`).
     #[serde(default)]
     pub(crate) autopilot_mode: bool,
-    /// GBots are on, so the rail draws the GBots button.
-    #[serde(default)]
-    pub(crate) gbots_available: bool,
     /// The list shows only the GBots (gx-core `SidebarMode::Gbots`).
     #[serde(default)]
     pub(crate) gbots_mode: bool,
@@ -124,6 +121,9 @@ pub(crate) struct NativeSidebarGroup {
     /// (gx-core `GroupView::only_coordinator`).
     #[serde(default)]
     pub(crate) only_coordinator: Option<String>,
+    /// Unfolding the project would show nothing else (gx-core `GroupView::nothing_to_unfold`).
+    #[serde(default)]
+    pub(crate) nothing_to_unfold: bool,
     /// The machines a project the one-list sidebar merged is on (gx-core `GroupCore::machine_names`),
     /// drawn after its name.
     /// The chip draws that computer's icon (gx-core `MachineChip`, computer_icons.rs).
@@ -186,6 +186,10 @@ pub(crate) struct NativeSidebarSession {
     /// (`worker_working_dot`; gx-core `SessionRow::shows_status_dot`).
     #[serde(default)]
     pub(crate) hides_status: bool,
+    /// On Ghostex AI's one row: what the Ghostex AI of another computer wants, drawn in place of the
+    /// row's own dot (gx-core `SessionRow::elsewhere_dot`).
+    #[serde(skip)]
+    pub(crate) elsewhere_dot: Option<ghostex_gx_core::TileStatus>,
     /// A coordinator's worker whose thread works: its row draws the yellow working dot and nothing
     /// else of its status (gx-core `SessionRow::shows_worker_working_dot`).
     #[serde(default)]
@@ -195,6 +199,9 @@ pub(crate) struct NativeSidebarSession {
     pub(crate) activity: String,
     #[serde(default)]
     pub(crate) has_background_work: bool,
+    /// A coordinator's news the user has not seen (gx-core `SessionRow::has_unseen_news`).
+    #[serde(default)]
+    pub(crate) has_unseen_news: bool,
     #[serde(default)]
     pub(crate) model_selection_failed: bool,
     /// The session's program reported `error` (OSC 7501) and drives its status.
@@ -426,6 +433,8 @@ pub(crate) struct NativeSidebarHome {
     pub(crate) machine_short_label: String,
     /// That computer's Chief; `None` before its first open.
     pub(crate) chief: Option<NativeSidebarChief>,
+    /// The dot of that row for another computer's Ghostex AI (gx-core `HomeHeaderView::elsewhere_dot`).
+    pub(crate) elsewhere_dot: Option<ghostex_gx_core::TileStatus>,
 }
 
 /// One computer's Chief row (gx-core `ChiefRowView`).

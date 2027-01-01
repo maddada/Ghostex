@@ -106,11 +106,7 @@ fn is_assignment(word: &str) -> bool {
 /// mise's data folder: `MISE_DATA_DIR`, else `$XDG_DATA_HOME/mise`, else `~/.local/share/mise`
 /// (`%LOCALAPPDATA%\mise` on Windows).
 pub(crate) fn mise_data_dir(home: &Path) -> PathBuf {
-    let set = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
+    let set = |name: &str| ghostex_paths::env_dir_for_home(home, name);
     if let Some(dir) = set("MISE_DATA_DIR") {
         return dir;
     }

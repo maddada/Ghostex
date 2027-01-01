@@ -624,10 +624,8 @@ fn resolve(home: &Path, xdg_config: &Path, spec: &str) -> PathBuf {
             Some((default_dir, suffix)) => (default_dir, Some(suffix)),
             None => (remainder, None),
         };
-        let base = std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(default_dir));
+        let base =
+            ghostex_paths::env_dir_for_home(home, name).unwrap_or_else(|| home.join(default_dir));
         return match suffix {
             Some(suffix) => base.join(suffix),
             None => base,
@@ -652,10 +650,7 @@ fn resolve(home: &Path, xdg_config: &Path, spec: &str) -> PathBuf {
 
 /// The XDG config home: `$XDG_CONFIG_HOME` when absolute, else `~/.config`.
 pub fn xdg_config_home(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
+    ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config")
 }
 
 /// The source-of-truth folder, `~/.agents`.

@@ -4,9 +4,9 @@
 //! it without an answer; its answer closes it (gx_store/inbox/run.rs `let_go_of_answered_notice`),
 //! and another row opens in its place.
 
-use super::bar::{queue_icon, run_dismiss, run_item_answers, run_seen};
+use super::bar::{run_dismiss, run_item_answers, run_seen};
 use super::deck::deck_colors;
-use super::item::{answer_key, answer_words, run_title, small};
+use super::item::{answer_key, answer_words, from_line, run_title, small};
 use super::parts::key_of;
 use super::*;
 use crate::app::native_chat::floating_card::{
@@ -14,7 +14,7 @@ use crate::app::native_chat::floating_card::{
     CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CARD_WIDTH, CardFrame, card_band,
     card_button, card_divider, card_icon_button, card_line, card_rim, card_well, foot_wraps,
 };
-use crate::app::native_chat::{answers_explained, short_label};
+use crate::app::native_chat::{answers_explained, queue_answer_icon, short_label};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::parts::age;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
@@ -92,7 +92,7 @@ impl InboxPage {
         let mut body = Vec::new();
         let from = text(row, "from");
         if !from.is_empty() {
-            body.push(small(masked_string(from), p).into_any_element());
+            body.push(from_line(row, &entry.key, from, p).into_any_element());
         }
         body.extend(self.run_text(run, entry, p, cx));
         let mut lead = Vec::new();
@@ -135,18 +135,18 @@ impl InboxPage {
                 if !buttons.is_empty() {
                     buttons.push(card_divider(&colors));
                 }
-                let on = step.id.clone();
+                let (on, row) = (step.id.clone(), row.clone());
                 widths.push(40.0);
                 buttons.push(
                     card_icon_button(
                         "inbox-run-reply",
                         "titlebar/arrow-back-up.svg",
-                        "Reply",
+                        super::bar::run_reply_word(&row),
                         key_of("catchUpReply"),
                         &colors,
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_run_reply(&on, InboxWrite::Reply, window, cx)
+                        this.press_run_reply(&on, &row, window, cx)
                     }))
                     .into_any_element(),
                 );
@@ -169,11 +169,39 @@ impl InboxPage {
             self.card_top(run, &step, &colors, cx),
             head,
         )
+        .track_scroll(self.run_view.card_scroll.clone())
         .foot(lead, buttons, wraps)
         .foot_is_box(self.run_view.reply.is_some());
         if !body.is_empty() {
             frame = frame.body(v_flex().w_full().min_w_0().gap(at(10.0)).children(body));
         }
+        let restore_scroll = {
+            let handle = self.run_view.card_scroll.clone();
+            let pending = self.run_view.restore_card_scroll_y.clone();
+            let page = cx.weak_entity();
+            gpui::canvas(
+                move |_, _, cx| {
+                    if let Some(target) = pending.get() {
+                        let max_y = f32::from(handle.max_offset().y);
+                        if max_y > 0.5 {
+                            pending.set(None);
+                            let current_y = (-f32::from(handle.offset().y)).max(0.0);
+                            if current_y < 1.0 {
+                                let y = target.min(max_y).max(0.0);
+                                handle.set_offset(gpui::point(px(0.0), px(-y)));
+                                let page = page.clone();
+                                cx.defer(move |cx| {
+                                    let _ = page.update(cx, |_, cx| cx.notify());
+                                });
+                            }
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
         let glass = if p.glass {
             crate::app::helpers::card_glass(
                 self.run_view.card_glass.as_ref(),
@@ -205,6 +233,7 @@ impl InboxPage {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(crate::app::element::page_cover())
             .child(frame.draw(None, &colors))
+            .child(restore_scroll)
             .child(card_rim(glass.radius, p.light));
         // Nothing dims the list and nothing covers it: its rows can be pressed beside the card.
         gpui::deferred(
@@ -290,7 +319,9 @@ impl InboxPage {
                 .into_any_element()
         });
         let close = control_button("inbox-notice-close", "titlebar/x.svg", "Close", glass)
-            .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_past_preview(cx, |this, cx| this.stop_run(cx))
+            }))
             .into_any_element();
         let old = age(entry.row["at"].as_i64());
         card_band(Some(mark), old, more, close, false, p)
@@ -365,13 +396,12 @@ impl InboxPage {
                 "Send",
                 0.0,
             );
-            let row = row.clone();
-            presses.push(Box::new(move |this, _, cx| this.send_run_ticks(&row, cx)));
+            presses.push(Box::new(|this, _, cx| this.run_send_reply(cx)));
         } else if row["multiple"] != true {
             for (place, answer) in run_item_answers(&row).iter().enumerate() {
                 let label = short_label(&answer_words(answer).0);
                 let recommended = answer["recommended"] == true;
-                let icon = queue_icon(answer);
+                let icon = queue_answer_icon(answer);
                 let id = ("inbox-run-answer", place);
                 let key = answer_key(place);
                 let extra = if recommended || icon.is_some() {
@@ -424,7 +454,7 @@ impl InboxPage {
         if presses.is_empty()
             && let Some(command) = run_dismiss(&row)
         {
-            let label = "Dismiss";
+            let label = "Discard";
             let id = "inbox-run-dismiss";
             add(
                 card_button(id, label, None, String::new(), false, false, p),
@@ -433,7 +463,7 @@ impl InboxPage {
             );
             let on = on.clone();
             presses.push(Box::new(move |this, _, cx| {
-                let (mark, said) = (InboxMark::NotNeeded, "Dismissed".to_string());
+                let (mark, said) = (InboxMark::NotNeeded, "Discarded".to_string());
                 this.run_answer(on.clone(), mark, said, command.clone(), cx)
             }));
         }

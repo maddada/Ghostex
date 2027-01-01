@@ -330,7 +330,8 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
             opener_session_id: to.1,
             ..link
         };
-        if seen == ThreadState::Waiting {
+        // A cloud session's question reaches its worker with its words (claude_cloud/subworker.rs).
+        if seen == ThreadState::Waiting && session["runtimeSettings"]["claudeCloud"].is_null() {
             // A card only the user can answer is on the coordinator's row and in its chat.
             if let Some(prompt) = waiting_prompt(&session)
                 .filter(|_| !crate::coordinators::thread_needs_user_approval(&session))
@@ -512,7 +513,8 @@ fn tick_remote(state: &AppState, memory: &mut Memory) -> Vec<Question> {
                     && text(row, "sessionId") == link.session_id
             });
             let thread = subworker_key(link);
-            crate::coordinators::note_remote_thread_read(&thread, row.cloned());
+            let read = row.map(|row| crate::coordinators::with_own_key(&thread, row.clone()));
+            crate::coordinators::remote_thread_read_arrived(state, &thread, read, false);
             let seen = row.map_or("closed".to_string(), |row| text(row, "state"));
             let title = row.map(|row| text(row, "title")).unwrap_or_default();
             if seen != link.state || (!title.is_empty() && title != link.title) {

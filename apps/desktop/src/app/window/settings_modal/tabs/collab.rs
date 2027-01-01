@@ -97,8 +97,11 @@ fn ends(expires_at_ms: Option<i64>) -> String {
     let at = expires_at_ms.unwrap_or_default();
     let left = (at - chrono::Utc::now().timestamp_millis()).max(0) / 60_000;
     match left {
-        0..=59 => format!("ends in {left} min"),
-        _ => format!("ends in {} h", (left + 30) / 60),
+        0..=59 => ghostex_i18n::tr_args("ends in {minutes} min", &[("minutes", &left.to_string())]),
+        _ => ghostex_i18n::tr_args(
+            "ends in {hours} h",
+            &[("hours", &((left + 30) / 60).to_string())],
+        ),
     }
 }
 
@@ -287,12 +290,15 @@ impl CollabTab {
             "Uninstalling Collab\u{2026}".to_string()
         } else {
             format!(
-                "Installed{}. Share is in each chat's header: it makes a link that opens the chat in any browser. Uninstalling ends every share at once and removes Collab from this computer.",
+                "{} {}",
                 if version.is_empty() {
-                    String::new()
+                    ghostex_i18n::tr("Installed.").to_string()
                 } else {
-                    format!(" ({version})")
-                }
+                    ghostex_i18n::tr_args("Installed ({version}).", &[("version", &version)])
+                },
+                ghostex_i18n::tr(
+                    "Share is in each chat's header: it makes a link that opens the chat in any browser. Uninstalling ends every share at once and removes Collab from this computer."
+                )
             )
         };
         let uninstall = settings_button(
@@ -418,7 +424,7 @@ impl CollabTab {
                     "The guest page isn't working",
                 )
                 .body("People you share a chat with can't open it until this is fixed.")
-                .detail(Some(message.to_string()))
+                .detail(Some(ghostex_i18n::tr_sent(message)))
                 .render(&settings_notice_colors(p))
             });
         if shares.is_empty() {
@@ -427,10 +433,12 @@ impl CollabTab {
         for share in &shares {
             let id = share["shareId"].as_str().unwrap_or_default().to_string();
             let watching = share["viewers"].as_array().map(Vec::len).unwrap_or(0);
-            let detail = format!(
-                "{} watching \u{b7} link {}",
-                watching,
-                ends(share["expiresAtMs"].as_i64())
+            let detail = ghostex_i18n::tr_args(
+                "{count} watching · link {ends}",
+                &[
+                    ("count", &watching.to_string()),
+                    ("ends", &ends(share["expiresAtMs"].as_i64())),
+                ],
             );
             let stop = settings_button(
                 p,
@@ -481,12 +489,15 @@ impl CollabTab {
 fn ago(at_ms: i64) -> String {
     let minutes = (chrono::Utc::now().timestamp_millis() - at_ms).max(0) / 60_000;
     match minutes {
-        0 => "just now".to_string(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!(
-            "{} ago",
-            ghostex_gx_protocol::plural(minutes / 1440, "day", "days")
+        0 => ghostex_i18n::tr("just now").to_string(),
+        1..=59 => ghostex_i18n::tr_args("{count} min ago", &[("count", &minutes.to_string())]),
+        60..=1439 => {
+            ghostex_i18n::tr_args("{count} h ago", &[("count", &(minutes / 60).to_string())])
+        }
+        1440..=2879 => ghostex_i18n::tr("1 day ago").to_string(),
+        _ => ghostex_i18n::tr_args(
+            "{count} days ago",
+            &[("count", &(minutes / 1440).to_string())],
         ),
     }
 }
@@ -496,17 +507,24 @@ impl CollabTab {
     fn log_entries(&self) -> Vec<(String, String, ListItemStatus)> {
         let mut out = Vec::new();
         for entry in &self.log {
-            let guest = entry["guest"].as_str().unwrap_or("A guest");
+            let guest = entry["guest"]
+                .as_str()
+                .unwrap_or(ghostex_i18n::tr("A guest"));
+            let named: &[(&str, &str)] = &[("guest", guest)];
             let text = entry["text"].as_str().unwrap_or_default();
             let short: String = text.chars().take(90).collect();
             let images = entry["images"].as_u64().unwrap_or(0);
             let (title, status, what) = match (entry["event"].as_str(), entry["outcome"].as_str()) {
                 (Some("message"), outcome) => (
                     if short.is_empty() {
-                        format!(
-                            "{guest}: {}",
-                            ghostex_gx_protocol::plural(images, "picture", "pictures")
-                        )
+                        let pictures = match images {
+                            1 => ghostex_i18n::tr("1 picture").to_string(),
+                            count => ghostex_i18n::tr_args(
+                                "{count} pictures",
+                                &[("count", &count.to_string())],
+                            ),
+                        };
+                        format!("{guest}: {pictures}")
                     } else {
                         format!("{guest}: {short}")
                     },
@@ -524,20 +542,29 @@ impl CollabTab {
                         _ => "Not accepted",
                     },
                 ),
-                (Some("joined"), _) => {
-                    (format!("{guest} joined"), ListItemStatus::Neutral, "Joined")
-                }
-                (Some("left"), _) => (format!("{guest} left"), ListItemStatus::Neutral, "Left"),
+                (Some("joined"), _) => (
+                    ghostex_i18n::tr_args("{guest} joined", named),
+                    ListItemStatus::Neutral,
+                    "Joined",
+                ),
+                (Some("left"), _) => (
+                    ghostex_i18n::tr_args("{guest} left", named),
+                    ListItemStatus::Neutral,
+                    "Left the chat",
+                ),
                 (Some("removed"), _) => (
-                    format!("{guest} was removed"),
+                    ghostex_i18n::tr_args("{guest} was removed", named),
                     ListItemStatus::Neutral,
                     "Removed and blocked",
                 ),
                 _ => continue,
             };
             let detail = format!(
-                "{what} \u{b7} {} \u{b7} {}",
-                entry["title"].as_str().unwrap_or("A chat"),
+                "{} \u{b7} {} \u{b7} {}",
+                ghostex_i18n::tr(what),
+                entry["title"]
+                    .as_str()
+                    .unwrap_or(ghostex_i18n::tr("A chat")),
                 ago(entry["atMs"].as_i64().unwrap_or_default())
             );
             out.push((title, detail, status));
@@ -549,14 +576,15 @@ impl CollabTab {
     /// fields/log_dialog.rs).
     fn log_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let summary = match self.log_entries().into_iter().next() {
-            Some((title, _, _)) => format!("Latest: {title}"),
-            None => "Nothing yet".to_string(),
+            Some((title, _, _)) => ghostex_i18n::tr_args("Latest: {title}", &[("title", &title)]),
+            None => ghostex_i18n::tr("Nothing yet").to_string(),
         };
         let row = settings_log_row(
             p,
             "collab-log-open",
-            "Guest messages log",
+            ghostex_i18n::tr("Guest messages log"),
             summary,
+            false,
             |page: &mut Self, window, cx| {
                 page.log_dialog = Some(open_log_dialog(window, cx));
                 cx.notify();

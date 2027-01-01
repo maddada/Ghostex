@@ -68,6 +68,9 @@ pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
 pub(crate) const OWNER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:owner:";
 /// Ghostex's own question about a usage reset (accounts/reset_asks/), which goes read by itself too.
 pub(crate) const RESET_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:reset:";
+/// A worker its coordinator could not get going again (stuck_worker.rs), which goes read once it
+/// moves.
+pub(crate) const STUCK_WORKER_NOTIFICATION_PREFIX: &str = "worker-ask:stuck:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -102,6 +105,11 @@ pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
 pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
 /// The `projectId` share link rows are stored under.
 pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
+/// A feedback report that waited and is out now (feedback/outbox.rs): the account prefix as above,
+/// and `openView: "feedback"`, which opens Send Bug / Feedback, where its link is.
+pub(crate) const FEEDBACK_NOTIFICATION_SESSION_PREFIX: &str = "account:feedback:";
+/// The `projectId` feedback rows are stored under.
+pub(crate) const FEEDBACK_NOTIFICATION_PROJECT_ID: &str = "feedback";
 /// Rows about an account that runs low (accounts/usage_warning.rs) or a pool of accounts at its limit
 /// (accounts/limit_wait.rs): clients head them "Limit".
 fn is_limit_row(session_id: &str) -> bool {
@@ -391,6 +399,19 @@ pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult
     .map_err(sql_error)
 }
 
+/// Marks every unread row of a project read, its questions too: nobody reads the chats of the
+/// project Autopilot's supervisor runs in (`autopilot::never_asks`).
+pub(crate) fn mark_every_project_notification_read(
+    db: &Connection,
+    project_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE projectId = ?2 AND readAt IS NULL",
+        params![now_iso(), project_id],
+    )
+    .map_err(sql_error)
+}
+
 /// A project was unmuted (inbox_list/mutes.rs): its finished and failed turns are old news, so they
 /// are read. What still waits stays as it was: a question, a message that was not sent, a worker's
 /// question, and a row the user pushed back.
@@ -528,13 +549,14 @@ pub(crate) fn mark_worker_ask_notifications_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5 AND COALESCE(attentionEventId, '') NOT LIKE ?6",
         params![
             now_iso(),
             session_id,
             format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
             format!("{OWNER_ASK_NOTIFICATION_PREFIX}%"),
-            format!("{RESET_ASK_NOTIFICATION_PREFIX}%")
+            format!("{RESET_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{STUCK_WORKER_NOTIFICATION_PREFIX}%")
         ],
     )
     .map_err(sql_error)
@@ -777,7 +799,8 @@ fn approval_waits(db: &Connection, project_id: &str, session_id: &str) -> Domain
     Ok(repository
         .get_session(project_id, session_id)?
         .is_some_and(|session| {
-            crate::session_approval::session_awaits_reported_approval(&session, &now_iso())
+            !crate::autopilot::never_asks(&session)
+                && crate::session_approval::session_awaits_reported_approval(&session, &now_iso())
         }))
 }
 
@@ -919,6 +942,11 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         .is_some_and(|id| id.starts_with(SHARE_LINKS_NOTIFICATION_SESSION_PREFIX))
     {
         item["openView"] = Value::String("shareLinks".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(FEEDBACK_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("feedback".to_string());
     } else if item["sessionId"]
         .as_str()
         .is_some_and(|id| id.starts_with(UPDATE_NOTIFICATION_SESSION_PREFIX))

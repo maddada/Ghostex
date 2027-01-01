@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     agent_hooks::{
         install_agent_hooks, read_agent_hook_status, read_codex_hook_session_identities,
-        uninstall_agent_hooks,
+        uninstall_agent_hooks_for_server,
     },
     agents::{
         agent_metadata_title_revision, apply_created_session_identity,
@@ -120,6 +120,7 @@ pub mod agent_prompt_search_http;
 pub(crate) mod agentbox_http;
 mod app_state;
 mod autopilot_answers;
+mod autopilot_ask;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
 mod autopilot_command_prose;
@@ -131,7 +132,7 @@ mod autopilot_http;
 mod autopilot_judge;
 mod autopilot_limit_words;
 mod autopilot_safe_command;
-mod autopilot_terminal_card;
+pub(crate) mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
 mod agent_default_model_menu;
@@ -152,17 +153,20 @@ pub mod commit_message_generation;
 mod coordinator_active_sends;
 mod coordinator_close;
 mod coordinator_compaction;
+pub(crate) use coordinator_compaction::compaction_holds;
 mod coordinator_copy;
 mod coordinator_held_cards;
 mod coordinator_open_http;
 mod coordinator_remote_note;
+pub(crate) use coordinator_remote_note::unsent_words_of;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
-    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
+    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, send_to_other_computer,
+    shown_elsewhere, sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;
@@ -184,6 +188,7 @@ mod http_dispatch;
 pub mod http_endpoints;
 pub mod http_infra;
 mod lead_runtime;
+mod left_workers_refresh;
 mod link_compression;
 pub(crate) mod machine_integrations_http;
 #[cfg(target_os = "macos")]
@@ -200,6 +205,7 @@ pub mod presentation_delta;
 mod previous_session_restore_http;
 mod session_keep_open;
 mod session_made;
+pub(crate) use session_made::{began as chat_began, own_work, Asked as AskedWork, OwnWork};
 pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 pub(crate) mod held_answers;
@@ -218,6 +224,7 @@ mod port_takeover_linux;
 mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
+mod session_delete_http;
 mod session_idle_compaction_sweep;
 mod session_links_auto_watch;
 mod session_links_sync;
@@ -286,8 +293,8 @@ pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;
 pub(crate) use coordinator_runtime::{
-    note_thread_resumed_after_limit, prepare_coordinator_create_params, send_to_coordinator,
-    start_orchestrator_role,
+    note_thread_resumed_after_limit, pick_start_model, prepare_coordinator_create_params,
+    send_to_coordinator, start_orchestrator_role,
 };
 pub use foreground::*;
 use http_dispatch::*;
@@ -301,12 +308,15 @@ pub(crate) use project_picker::{
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
     note_recent_location, registered_project_paths, visible_project_paths,
 };
+pub(crate) use route_http::broadcast_workspaces;
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
-pub(crate) use session_remove::remove_session_row;
+pub(crate) use session_remove::{
+    note_made_there, note_started, remove_session_row, remove_unstarted_terminal,
+};
 pub(crate) use session_repair_gate::{
     all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
-    run_due_full_repair_passes, run_due_repair_passes,
+    repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,
 };
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};

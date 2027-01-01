@@ -209,6 +209,9 @@ impl GhostexGpuiApp {
             return;
         }
         if crate::app::helpers::gpui_terminal_link_is_web_url(target) {
+            if crate::app::slack_links::open_clicked(target, None, cx) {
+                return;
+            }
             let remote_project = self.native_docs_remote_project();
             self.open_web_link(target, remote_project, false, false, window, cx);
             return;

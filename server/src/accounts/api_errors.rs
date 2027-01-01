@@ -11,8 +11,9 @@ use crate::{
     server::AppState,
     session_chat_history_facts::{history_facts, Newest, Window},
     session_chat_notice::{
-        SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity,
-        SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_STREAM_ERROR,
+        classify_refused_request, RefusedRequest, SessionChatTerminalNotice,
+        SessionChatTerminalNoticeSeverity, SessionChatTerminalNoticeSource, CHAT_FULL_TITLE,
+        SESSION_CHAT_NOTICE_AGENT_ERROR, SESSION_CHAT_NOTICE_STREAM_ERROR,
     },
 };
 use chrono::{DateTime, Utc};
@@ -90,8 +91,25 @@ pub(crate) struct OpenFailure {
 }
 
 impl OpenFailure {
+    /// Set when the call failed because the chat is full; every other failure here is one another
+    /// try can get past.
+    pub(crate) fn refused(&self) -> Option<RefusedRequest> {
+        full_chat(&self.text)
+    }
+
     /// The failure as the notice the recovery pass already understands.
     pub(crate) fn notice(&self) -> SessionChatTerminalNotice {
+        if let Some(refused) = self.refused() {
+            return SessionChatTerminalNotice::new(
+                SESSION_CHAT_NOTICE_AGENT_ERROR,
+                SessionChatTerminalNoticeSeverity::Error,
+                SessionChatTerminalNoticeSource::Screen,
+                CHAT_FULL_TITLE,
+            )
+            .with_detail(self.text.clone())
+            .with_details(Some(self.text.clone()))
+            .with_refused(Some(refused));
+        }
         SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_STREAM_ERROR,
             SessionChatTerminalNoticeSeverity::Warning,
@@ -140,22 +158,40 @@ pub(crate) fn claude_transient_failure(record: &Value) -> bool {
         && record["error"].as_str() == Some(CLAUDE_TRANSIENT_ERROR_CODE)
 }
 
+fn full_chat(text: &str) -> Option<RefusedRequest> {
+    classify_refused_request(None, text).filter(|refused| refused.chat_full())
+}
+
+/// Whether a Claude transcript row is the agent recording that its chat is full.
+fn claude_chat_full(record: &Value) -> bool {
+    record["type"] == "assistant"
+        && record["isApiErrorMessage"] == true
+        && full_chat(&record_text(record)).is_some()
+}
+
 /// What the history file's rows say about a failure (session_chat_history_facts.rs).
 #[derive(Clone, Default)]
 pub(crate) struct FailureFacts {
     /// The newest conversation row: the failure's words when it is one.
     newest: Newest<Option<String>>,
+    /// The newest failure is a full chat, which a compaction ends.
+    newest_full: bool,
     /// The agent's answers that no later row outdates: places rising, times falling.
     replies: Vec<(u64, i64)>,
 }
 
 impl FailureFacts {
     pub(crate) fn row(&mut self, at: u64, record: &Value) {
+        if self.newest_full && crate::session_chat_notice_progress::compaction_record(record) {
+            self.newest_full = false;
+            self.newest.set(at, None);
+        }
         if !conversation_row(record) {
             return;
         }
-        let failure =
-            claude_transient_failure(record).then(|| record_text(record).trim().to_string());
+        self.newest_full = claude_chat_full(record);
+        let failure = (self.newest_full || claude_transient_failure(record))
+            .then(|| record_text(record).trim().to_string());
         self.newest.set(at, failure);
         if record["type"] == "assistant" && record["isApiErrorMessage"] != true {
             if let Some(time) = crate::session_chat::parse_timestamp(record.get("timestamp")) {
@@ -445,8 +481,8 @@ pub(crate) fn chat_state(runtime: &Value) -> Option<Value> {
     }))
 }
 
-/// Whether a quick try is still ahead for this session, so its orchestrator does not hear that
-/// the thread finished its turn while Ghostex is about to resume it.
+/// Whether a quick try or the compaction of a full chat is still ahead for this session, so its
+/// orchestrator does not hear that the thread finished its turn while Ghostex is about to resume it.
 pub(crate) fn quick_retry_pending(session: &Value) -> bool {
     let runtime = &session["runtimeSettings"];
     let recovery = &runtime["accountRecovery"];
@@ -456,6 +492,9 @@ pub(crate) fn quick_retry_pending(session: &Value) -> bool {
         .is_some_and(|since| {
             (Utc::now() - since.with_timezone(&Utc)).num_seconds() >= BLOCKED_GRACE_SECS
         });
+    if super::refused_request::compaction_pending(session) {
+        return true;
+    }
     runtime["accountRecoverySuppressed"] != true
         && is_connection_trigger(recovery)
         && matches!(recovery["status"].as_str(), Some("waiting" | "retrying"))
@@ -481,7 +520,7 @@ pub(crate) fn slow_retry_note(session: &Value) -> Option<String> {
         .map(|at| {
             format!(
                 " (next try at {} UTC)",
-                at.with_timezone(&Utc).format("%H:%M")
+                crate::clock_text::moment(&at.with_timezone(&Utc), "{time}")
             )
         })
         .unwrap_or_default();
@@ -778,11 +817,21 @@ pub(crate) fn announce_episode(
     repo: &DomainRepository<'_>,
     session: &Value,
 ) -> Result<(), DomainStateError> {
+    announce_episode_for(state, repo, session, |_| {})
+}
+
+/// `announce_episode`, with what `note` adds to the recovery state first: why it failed.
+pub(crate) fn announce_episode_for(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    note: impl FnOnce(&mut Value),
+) -> Result<(), DomainStateError> {
     let mut runtime = session["runtimeSettings"]
         .as_object()
         .cloned()
         .unwrap_or_default();
-    let recovery = runtime
+    let mut recovery = runtime
         .get("accountRecovery")
         .filter(|recovery| recovery.is_object())
         .cloned()
@@ -790,6 +839,7 @@ pub(crate) fn announce_episode(
     if announced(&recovery) {
         return Ok(());
     }
+    note(&mut recovery);
     let unannounced = (!owed(&recovery)).then(|| {
         let mut runtime = runtime.clone();
         let mut recovery = recovery.clone();

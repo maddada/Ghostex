@@ -209,7 +209,8 @@ impl GpuiDelayedSendModalWindow {
         let hours = cx.new(|cx| InputState::new(window, cx));
         let minutes = cx.new(|cx| InputState::new(window, cx));
         let specific_date = cx.new(|cx| DatePickerState::new(window, cx).date_format("%Y-%m-%d"));
-        let specific_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:MM"));
+        let specific_time =
+            cx.new(|cx| InputState::new(window, cx).placeholder(ghostex_i18n::clock::time(9, 0)));
         let mut subscriptions = Vec::new();
         subscriptions
             .push(cx.subscribe(&specific_date, |_, _, _: &DatePickerEvent, cx| cx.notify()));
@@ -342,7 +343,11 @@ impl GpuiDelayedSendModalWindow {
             picker.set_date(initial.date_naive(), window, cx);
         });
         self.specific_time.update(cx, |input, cx| {
-            input.set_value(initial.format("%H:%M").to_string(), window, cx);
+            input.set_value(
+                crate::app::helpers::clock::moment(&initial, "{time}"),
+                window,
+                cx,
+            );
         });
         let initial_trigger = self.initial_trigger();
         self.send_enter_enabled = true;
@@ -497,9 +502,9 @@ impl GpuiDelayedSendModalWindow {
     fn delay_ms(&self, cx: &App) -> Option<u64> {
         if self.trigger == DelayedSendTrigger::SpecificTime {
             let date = self.specific_date.read(cx).date().start()?;
-            let time =
-                NaiveTime::parse_from_str(self.specific_time.read(cx).value().trim(), "%H:%M")
-                    .ok()?;
+            let (hour, minute) =
+                ghostex_i18n::clock::parse(self.specific_time.read(cx).value().as_ref())?;
+            let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
             let deadline = Local.from_local_datetime(&date.and_time(time)).earliest()?;
             return (deadline - Local::now()).num_milliseconds().try_into().ok();
         }
@@ -939,7 +944,7 @@ impl GpuiDelayedSendModalWindow {
                             .flex_1()
                             .min_w_0()
                             .gap(px(12.0))
-                            .child(self.render_field_label("Time (24-hour)"))
+                            .child(self.render_field_label("Time"))
                             .child(modal_text_input(&p, &self.specific_time, false, window, cx)),
                     ),
             )

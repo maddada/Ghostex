@@ -1,5 +1,7 @@
 //! The host's calls to gxserver.
 
+use ghostex_agent_tools::session_token::{self, Held};
+
 use super::*;
 
 #[derive(Clone)]
@@ -15,6 +17,7 @@ pub(in crate::acp) struct GxserverEndpoint {
     /// Whether the turn that just ended ran no model reply (CDXC:Notifications 2026-12-05 in
     /// agents/command_turns.rs).
     pub(in crate::acp) no_model_turn: Arc<AtomicBool>,
+    held_id: super::held_id::HeldId,
 }
 
 impl GxserverEndpoint {
@@ -47,16 +50,15 @@ impl GxserverEndpoint {
             })
             .trim_end_matches('/')
             .to_string();
-        let token = env::var("GHOSTEX_SESSION_TOKEN")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| {
-                fs::read_to_string(&paths.auth_token_file)
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_default();
+        let token = match session_token::held() {
+            Held::Token { token, .. } => token,
+            // Never the token file for a session that ended.
+            Held::Ended => String::new(),
+            Held::None => fs::read_to_string(&paths.auth_token_file)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default(),
+        };
+        // The value itself only in a terminal an older gxserver started.
         let channel_secret = file_secret.or_else(|| {
             env::var(super::channel::ACP_CHANNEL_SECRET_ENV)
                 .ok()
@@ -74,6 +76,7 @@ impl GxserverEndpoint {
             instance,
             saw_working: Arc::new(AtomicBool::new(false)),
             no_model_turn: Arc::new(AtomicBool::new(false)),
+            held_id: Default::default(),
         };
         super::screen_input::install(&endpoint);
         Some(endpoint)
@@ -237,12 +240,14 @@ impl GxserverEndpoint {
             }
             params["sessionChatPrompt"] = prompt;
         }
-        let body = json!({
-            "requestId": format!("acp-act-{}", now_ms()),
-            "params": params,
-        });
-        self.post_json("/api/ingestAgentHookEvent", body, Duration::from_secs(5))
-            .is_ok()
+        self.held_id
+            .report(params, super::signals::told_to_end, |params| {
+                let body = json!({
+                    "requestId": format!("acp-act-{}", now_ms()),
+                    "params": params,
+                });
+                self.post_json("/api/ingestAgentHookEvent", body, Duration::from_secs(5))
+            })
     }
 
     pub(in crate::acp) fn ack(&self, id: &str, ok: bool, result: Value, error: Option<&str>) {

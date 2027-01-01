@@ -299,7 +299,8 @@ impl GhostexGpuiApp {
                         percent.unwrap_or(0.0) as f32,
                         text.opacity(0.18),
                         text,
-                        14.0,
+                        crate::app::native_chat::session_details::RING,
+                        crate::app::native_chat::session_details::RING,
                     ),
                 )
                 .child(

@@ -425,10 +425,7 @@ fn custom_ghostty_theme_source(name: &str) -> Option<String> {
     if let Some(relative) = name.strip_prefix("~/") {
         return std::fs::read_to_string(home.join(relative)).ok();
     }
-    let xdg = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".config"));
+    let xdg = ghostex_paths::xdg_dir_for_home(&home, "XDG_CONFIG_HOME", ".config");
     let mut paths = Vec::new();
     if let Some(parent) = crate::shared_settings::ghostex_terminal_config_path().parent() {
         paths.push(parent.join("themes").join(name));

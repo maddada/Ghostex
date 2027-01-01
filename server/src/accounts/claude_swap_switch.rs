@@ -200,11 +200,7 @@ pub(super) fn uv_wrote_launcher(home: &Path, executable: &Path) -> bool {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         path.to_string_lossy().replace('\\', "/").to_lowercase()
     };
-    let env = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
+    let env = |name: &str| ghostex_paths::env_dir_for_home(home, name);
     [
         env("UV_TOOL_DIR"),
         env("XDG_DATA_HOME").map(|data| data.join("uv").join("tools")),

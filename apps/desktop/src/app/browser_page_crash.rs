@@ -34,6 +34,9 @@ pub(crate) fn crash_card(id: String, crash: PageCrash, surface: Entity<CefSurfac
 impl GhostexGpuiApp {
     /// Why the tab's page is gone; `None` while it runs, sleeps or loads again.
     pub(crate) fn browser_tab_crash(&self, tab: BrowserTabId) -> Option<PageCrash> {
+        if crate::cef::gpu_pages_paused() {
+            return None;
+        }
         self.browser_surfaces.get(&tab)?;
         self.browser_tabs.tab(tab)?.runtime_crash
     }

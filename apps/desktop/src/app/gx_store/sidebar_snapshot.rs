@@ -555,7 +555,6 @@ pub(super) fn snapshot_from_view(
         bots_mode: view.bots_mode,
         autopilot_available: view.autopilot_available,
         autopilot_mode: view.autopilot_mode,
-        gbots_available: view.gbots_available,
         gbots_mode: view.gbots_mode,
         autopilot_needs_you: view.autopilot_counts.approval_count
             + view.autopilot_counts.question_count
@@ -613,7 +612,8 @@ fn more_menu(
             continue;
         }
         group.core.group_id.hash(&mut hasher);
-        any_expanded |= !input.collapsed_groups.contains(&group.core.group_id);
+        group.can_fold().hash(&mut hasher);
+        any_expanded |= group.can_fold() && !input.collapsed_groups.contains(&group.core.group_id);
     }
     let identity = (
         hasher.finish(),
@@ -675,7 +675,7 @@ pub(super) fn group_element(
             "inactive": core.summary.inactive,
             "muted": core.project_context.as_ref().is_some_and(|project| project.muted || project.muted_by_space),
         }),
-        collapsed: core.collapsed,
+        collapsed: group.is_folded(),
         hover_actions_expanded: core.hover_actions_expanded,
         menu,
         header_actions,
@@ -733,6 +733,7 @@ pub(super) fn group_element(
             .collect(),
         holds_active_session_group: group.holds_active_session_group,
         only_coordinator: group.only_coordinator.clone(),
+        nothing_to_unfold: group.nothing_to_unfold,
         folder_problem: core
             .project_context
             .as_ref()
@@ -1171,13 +1172,20 @@ fn build_session(
         "isGeneratingFirstPromptTitle".to_string(),
         Value::Bool(row.is_generating_first_prompt_title),
     );
-    // A GBot chat Chief of Staff opened: the row's "Chief" tag (native_sidebar/gbots_rows.rs).
+    // A GBot's chat, and whether Ghostex AI opened it: the row's icon (native_sidebar/icons.rs).
+    if row.is_gbots_chat {
+        details.insert("isGbotsChat".to_string(), Value::Bool(true));
+    }
     if row.opened_by_chief {
         details.insert("openedByChief".to_string(), Value::Bool(true));
     }
     // Its GBot's main chat and what the bot said last (native_sidebar/gbots_rows.rs).
     if row.gbots_main {
         details.insert("gbotsMain".to_string(), Value::Bool(true));
+    }
+    if row.gbots_opened_by_user {
+        let created = row.timing.created_ms.unwrap_or_default();
+        details.insert("gbotsUserOpenedMs".to_string(), Value::from(created));
     }
     if let Some((text, at)) = &row.gbots_last_message {
         details.insert("gbotsLastMessage".to_string(), Value::String(text.clone()));
@@ -1299,11 +1307,13 @@ fn build_session(
         named_by_computer: row.named_by_computer,
         is_coordinator_thread: row.coordinator_parent.is_some() && !row.lead_linked,
         hides_status: !row.shows_status_dot(),
+        elsewhere_dot: row.elsewhere_dot(session.nesting.team_status),
         worker_working_dot: row.shows_worker_working_dot(),
         display_title: Some(row.display_title.clone()),
         alias: row.alias.clone(),
         activity: row.activity.clone(),
         has_background_work: row.has_background_work,
+        has_unseen_news: row.has_unseen_news,
         model_selection_failed: row.model_selection_failed,
         program_status_failed: row.program_status_failed,
         awaiting_approval: row.awaiting_approval,

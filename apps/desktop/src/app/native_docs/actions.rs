@@ -403,16 +403,10 @@ impl GhostexGpuiApp {
                 busy,
                 command("copyFullPath"),
             );
-        // A file on another computer has no location to open here: it is downloaded instead.
-        menu = if is_file && self.native_docs_can_download(path) {
-            menu.menu_with_icon(
-                self.native_docs_download_label(path),
-                "titlebar/download.svg",
-                false,
-                command("download"),
-            )
-        } else {
-            menu.menu_with_icon(
+        // A file on another computer has no location to open here, only Download.
+        let downloadable = is_file && self.native_docs_can_download(path);
+        if !(downloadable && self.native_docs_on_another_computer()) {
+            menu = menu.menu_with_icon(
                 if running("revealInFinder") {
                     "Opening"
                 } else {
@@ -421,8 +415,16 @@ impl GhostexGpuiApp {
                 "titlebar/folder-open.svg",
                 busy,
                 command("revealInFinder"),
-            )
-        };
+            );
+        }
+        if downloadable {
+            menu = menu.menu_with_icon(
+                self.native_docs_download_label(path),
+                "titlebar/download.svg",
+                false,
+                command("download"),
+            );
+        }
         // CDXC:Docs 2026-12-23 DECISION:
         // User: "change add to session context to say "Reference in Session"". The label only; the action keeps its id and its behaviour.
         if is_file {

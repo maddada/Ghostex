@@ -25,6 +25,19 @@ impl GhostexGpuiApp {
         reach: Pixels,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.native_sidebar_menu_hint_on(row, at, text, reach, Placement::Left, cx)
+    }
+
+    /// The same on the side `placement` of it.
+    pub(super) fn native_sidebar_menu_hint_on(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        at: (usize, usize),
+        text: String,
+        reach: Pixels,
+        placement: Placement,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let delay = self.configured_tooltip_delay();
         let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let drawn = bounds.clone();
@@ -39,6 +52,7 @@ impl GhostexGpuiApp {
                     at,
                     bounds.get(),
                     text.clone(),
+                    placement,
                     delay,
                     window,
                     cx,
@@ -72,6 +86,7 @@ impl GhostexGpuiApp {
         at: (usize, usize),
         bounds: Bounds<Pixels>,
         text: String,
+        placement: Placement,
         delay: std::time::Duration,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -87,7 +102,7 @@ impl GhostexGpuiApp {
         let request = gpui_base::TooltipRequest::new(bounds, move |window, cx| {
             crate::app::screenshot_mode::tooltip(text.clone()).build(window, cx)
         })
-        .managed_placement(Placement::Left.into())
+        .managed_placement(placement.into())
         .with_show_delay(delay);
         overlay.update(cx, |overlay, cx| overlay.request_show(request, window, cx));
     }

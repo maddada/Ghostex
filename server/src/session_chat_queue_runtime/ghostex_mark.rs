@@ -168,7 +168,19 @@ mod tests {
             ),
             (
                 include_str!("../coordinators/import.rs"),
-                "Standing instructions, memory rules and playbook overrides were not copied. No action needed.",
+                "Standing instructions, memory rules and playbook overrides were not copied.",
+            ),
+            (
+                include_str!("../coordinators/import.rs"),
+                "Finished work stays here as history.",
+            ),
+            (
+                include_str!("../coordinators/import.rs"),
+                "Your goal, instructions, memory notes, and standing rules were added to the main coordinator with attribution; Control panel settings and finished work stay here.",
+            ),
+            (
+                include_str!("../coordinators/import.rs"),
+                "{policy_tail} No action needed.",
             ),
             (
                 include_str!("../coordinators/handoff/operation.rs"),

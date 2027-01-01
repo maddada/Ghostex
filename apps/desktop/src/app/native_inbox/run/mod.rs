@@ -51,7 +51,7 @@ use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
 use super::parts::{LOOK_AT_FINISHED, at};
 use super::rows::text;
-use crate::app::gx_store::InboxWrite;
+use crate::app::gx_store::{AS_WORDS, InboxWrite};
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_chat::low_room::{AROUND_PAGE, is_low};
@@ -87,6 +87,30 @@ pub(in crate::app::native_inbox) struct ReplyBox {
     _events: Subscription,
 }
 
+/// What [`InboxPage`] captures of an open Inbox card / Catch up item before a restart, so it can
+/// reopen at the exact same scroll position, ticks, and unsent reply/comment text (never secrets).
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InboxRunUiSnapshot {
+    pub(crate) scroll_y: f32,
+    pub(crate) wants_full: bool,
+    pub(crate) reply_write: Option<InboxWrite>,
+    pub(crate) reply_text: Option<String>,
+    pub(crate) tick_labels: Vec<String>,
+}
+
+/// Pending UI state to restore on the matching Inbox item once it draws after a restart.
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Debug)]
+pub(crate) struct PendingInboxRunUiRestore {
+    pub(crate) item_key: String,
+    pub(crate) scroll_y: f32,
+    pub(crate) wants_full: bool,
+    pub(crate) reply_write: Option<InboxWrite>,
+    pub(crate) reply_text: Option<String>,
+    pub(crate) tick_labels: Vec<String>,
+}
+
 /// What the page itself keeps of the run it draws.
 #[derive(Default)]
 pub(in crate::app::native_inbox) struct RunView {
@@ -106,6 +130,15 @@ pub(in crate::app::native_inbox) struct RunView {
     drafts: HashMap<(String, InboxWrite), String>,
     /// The answers ticked where several can be.
     ticks: BTreeSet<usize>,
+    /// Scroll handle for the floating notice card's body (`floating.rs`).
+    card_scroll: ScrollHandle,
+    /// One-shot vertical scroll offset (pixels from top) restored after a restart on the floating
+    /// notice card once layout knows its scrollable height.
+    restore_card_scroll_y: Rc<Cell<Option<f32>>>,
+    /// One-shot UI state (ticks, reply box text, scroll, full-page mode) restored on the reopened
+    /// item after a restart.
+    #[cfg(not(ghostex_web))]
+    pending_restore: Option<PendingInboxRunUiRestore>,
     snooze_button: MenuOwner,
     more_button: MenuOwner,
     /// What was on the page under the floating card, for its glass.
@@ -128,6 +161,77 @@ pub(in crate::app::native_inbox) struct RunView {
 }
 
 impl InboxPage {
+    /// The Live page browser currently mounted in Inbox Catch up, if any (for quit flush).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_live_page_surface(&self) -> Option<Entity<crate::app::element::CefSurface>> {
+        self.run_view.live.surface()
+    }
+
+    /// Captures scroll position, ticked choices, full-page mode, and any non-secret reply/comment
+    /// draft for the currently open Inbox item (for reopening at the same spot after a restart).
+    /// Takes `run` and `floats` directly from the caller (`GhostexGpuiApp`) so calling this during
+    /// `flush_gpui_quit_persistence` never re-entrantly reads `GhostexGpuiApp` while it is being
+    /// updated.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_run_ui_snapshot(
+        &self,
+        run: &InboxRun,
+        floats: bool,
+        cx: &gpui::App,
+    ) -> InboxRunUiSnapshot {
+        let scroll_y = if floats {
+            (-f32::from(self.run_view.card_scroll.offset().y)).max(0.0)
+        } else {
+            self.deck.text.scroll_y()
+        };
+        let (reply_write, reply_text) = if let Some(reply) = &self.run_view.reply {
+            let text = reply.input.read(cx).value().to_string();
+            (Some(reply.write), Some(text))
+        } else if let Some(InboxStepId(key)) = run.current() {
+            // Also keep an unsent draft put aside for the current item, if any.
+            let found = [InboxWrite::Reply, InboxWrite::Comment]
+                .into_iter()
+                .find_map(|write| {
+                    self.run_view
+                        .drafts
+                        .get(&(key.clone(), write))
+                        .filter(|words| !words.is_empty())
+                        .map(|words| (write, words.clone()))
+                });
+            match found {
+                Some((write, words)) => (Some(write), Some(words)),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        let tick_labels = self
+            .run_item(run)
+            .map(|(_, row)| self.run_picks(&row))
+            .unwrap_or_default();
+        InboxRunUiSnapshot {
+            scroll_y,
+            wants_full: self.run_view.wants_full,
+            reply_write,
+            reply_text,
+            tick_labels,
+        }
+    }
+
+    /// Stages UI state to restore once the reopened Inbox item draws after a restart.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn stage_run_ui_restore(&mut self, restore: PendingInboxRunUiRestore) {
+        if let (Some(write), Some(text)) = (restore.reply_write, restore.reply_text.as_ref()) {
+            if !text.is_empty() {
+                self.run_view
+                    .drafts
+                    .insert((restore.item_key.clone(), write), text.clone());
+            }
+        }
+        self.run_view.wants_full = restore.wants_full;
+        self.run_view.pending_restore = Some(restore);
+    }
+
     pub(super) fn run(&self, cx: &gpui::App) -> Option<Rc<InboxRun>> {
         self.app.upgrade()?.read(cx).inbox_run()
     }
@@ -384,6 +488,40 @@ impl InboxPage {
         self.run_view.came = Some(Instant::now());
         self.run_view.asks = None;
         self.run_view.ticks.clear();
+        self.run_view
+            .card_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
+        self.run_view.restore_card_scroll_y.set(None);
+        #[cfg(not(ghostex_web))]
+        if let Some(pending) = self.run_view.pending_restore.take() {
+            if run.current().is_some_and(|on| on.0 == pending.item_key) {
+                if let Some((_, row)) = self.run_item(run) {
+                    if !pending.tick_labels.is_empty() {
+                        let choices = row["choices"].as_array().into_iter().flatten();
+                        self.run_view.ticks = choices
+                            .enumerate()
+                            .filter(|(_, choice)| {
+                                pending
+                                    .tick_labels
+                                    .iter()
+                                    .any(|label| choice["label"] == label.as_str())
+                            })
+                            .map(|(place, _)| place)
+                            .collect();
+                    }
+                }
+                self.run_view.wants_full = pending.wants_full;
+                if pending.scroll_y > 0.5 {
+                    if self.run_floats(cx) {
+                        self.run_view
+                            .restore_card_scroll_y
+                            .set(Some(pending.scroll_y));
+                    } else {
+                        self.deck.text.restore_scroll_y(pending.scroll_y);
+                    }
+                }
+            }
+        }
         self.run_view.reveal.set(true);
         self.put_secret_aside(cx);
         self.take_keyboard_after_draw(window, cx);
@@ -408,6 +546,10 @@ impl InboxPage {
         }
         match write {
             InboxWrite::Reply | InboxWrite::Comment => self.open_run_reply(&on, write, window, cx),
+            InboxWrite::Ticks => {
+                self.take_unsent_reply(&on, write, cx);
+                cx.notify();
+            }
             InboxWrite::Change => self.ask_for_change(text(&row, "title"), cx),
         }
     }
@@ -497,7 +639,9 @@ impl InboxPage {
             .key("Esc")
             .tip("The rest stays in your Inbox")
             .draw("inbox-run-stop", p)
-            .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_past_preview(cx, |this, cx| this.stop_run(cx))
+            }))
             .into_any_element()
     }
 
@@ -639,8 +783,9 @@ impl InboxPage {
         }
     }
 
-    /// The reply or the ticks of the item on screen, on their way.
-    fn run_send_reply(&mut self, extra: (&str, Value), cx: &mut Context<Self>) {
+    /// What was written for the item on screen, what was ticked on it, or both, on their way: words
+    /// beside ticks are the note that goes with them.
+    fn run_send_reply(&mut self, cx: &mut Context<Self>) {
         let Some(run) = self.run(cx) else { return };
         let Some((on, row)) = self.run_item(&run) else {
             return;
@@ -654,17 +799,64 @@ impl InboxPage {
         if !command.is_object() || self.too_soon() {
             return;
         }
-        let words = if extra.0 == "picks" {
-            "Answered".to_string()
-        } else if write == InboxWrite::Comment {
-            crate::app::gx_store::queued_in(&row)
-        } else {
-            "Replied".to_string()
+        let words = self.run_reply_words(cx);
+        let picks = match write {
+            InboxWrite::Comment => Vec::new(),
+            _ => self.run_picks(&row),
         };
-        command[extra.0] = extra.1;
+        if words.is_empty() && picks.is_empty() && write != InboxWrite::Comment {
+            return;
+        }
+        let said = if write == InboxWrite::Comment {
+            crate::app::gx_store::queued_in(&row)
+        } else if picks.is_empty() {
+            "Replied".to_string()
+        } else {
+            "Answered".to_string()
+        };
+        if !picks.is_empty() && !words.is_empty() && row["takesNote"] != true {
+            // An older Ghostex on its computer keeps only the ticks, so both go as words.
+            command[AS_WORDS] = json!(true);
+        }
+        if !words.is_empty() || write == InboxWrite::Comment {
+            command["text"] = json!(words);
+        }
+        if !picks.is_empty() {
+            command["picks"] = json!(picks);
+        }
         self.run_view.drafts.remove(&(on.0.clone(), write));
         self.run_view.reply = None;
-        self.run_answer(on, InboxMark::Answered, words, command, cx);
+        self.run_answer(on, InboxMark::Answered, said, command, cx);
+    }
+
+    /// The words of the reply (or the comment, as `write` says) to `on` that nobody got. What was
+    /// ticked with them is ticked again, unless something else was ticked since.
+    fn take_unsent_reply(
+        &mut self,
+        on: &InboxStepId,
+        write: InboxWrite,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let unsent = (self.app.upgrade())
+            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_reply(on, write)))?;
+        let item = self.run(cx).and_then(|run| self.run_item(&run));
+        let restores = !unsent.picks.is_empty() && self.run_view.ticks.is_empty();
+        if let Some((_, row)) = item.filter(|(own, _)| own == on && restores) {
+            let choices = row["choices"].as_array().into_iter().flatten();
+            self.run_view.ticks = (choices.enumerate())
+                .filter(|(_, choice)| unsent.picks.iter().any(|pick| choice["label"] == **pick))
+                .map(|(place, _)| place)
+                .collect();
+        }
+        Some(unsent.words)
+    }
+
+    /// The answers ticked on `row`, in the order it shows them.
+    fn run_picks(&self, row: &Value) -> Vec<String> {
+        (self.run_view.ticks.iter())
+            .filter_map(|place| row["choices"].get(*place))
+            .map(|choice| text(choice, "label").to_string())
+            .collect()
     }
 
     /// The keys of the page while a run is on. Whether it took this one.
@@ -704,9 +896,11 @@ impl InboxPage {
             return took;
         }
         if keys.key == "escape" && plain {
-            if !self.leave_full_page(cx) {
-                self.stop_run(cx);
-            }
+            self.leave_past_preview(cx, |this, cx| {
+                if !this.leave_full_page(cx) {
+                    this.stop_run(cx);
+                }
+            });
             return true;
         }
         // A key held down goes through nothing on its own.
@@ -812,7 +1006,7 @@ impl InboxPage {
             return false;
         }
         if bound("catchUpReply", keys) && secret::takes_reply(&row) {
-            self.open_run_reply(&on, InboxWrite::Reply, window, cx);
+            self.press_run_reply(&on, &row, window, cx);
             return true;
         }
         let link = text(&row["link"], "url");
@@ -845,7 +1039,7 @@ impl InboxPage {
             return true;
         }
         if keys.key == "enter" && on_page && !self.run_view.ticks.is_empty() {
-            self.send_run_ticks(&row, cx);
+            self.run_send_reply(cx);
             return true;
         }
         false
@@ -868,7 +1062,7 @@ impl InboxPage {
             return true;
         }
         let answers = bar::run_item_answers(row);
-        if (answers.get(place)).is_some_and(|answer| answer["comments"] == true) {
+        if (answers.get(place)).is_some_and(|answer| answer["comment"].is_object()) {
             if !self.too_soon() {
                 self.open_run_reply(&on, InboxWrite::Comment, window, cx);
             }
@@ -879,7 +1073,42 @@ impl InboxPage {
             return false;
         };
         let label = text(answer, "label").to_string();
-        let command = answer["command"].clone();
+        let mut command = answer["command"].clone();
+        // What stands in the reply box goes with the answer, as the note beside it.
+        let comments =
+            (self.run_view.reply.as_ref()).is_some_and(|reply| reply.write == InboxWrite::Comment);
+        let note = match comments {
+            true => String::new(),
+            false => self.run_reply_words(cx),
+        };
+        if !note.is_empty() {
+            if answer["takesNote"] == true {
+                command["note"] = json!(note);
+            } else if answers_question(row, answer) && row["reply"]["command"].is_object() {
+                // An older Ghostex on its computer keeps only the answer, so both go as words.
+                command = row["reply"]["command"].clone();
+                command["text"] = json!(note);
+                command["picks"] = json!([label]);
+                command[AS_WORDS] = json!(true);
+            } else {
+                // An Approve or Allow takes no words, and they may say what has to come first.
+                if !self.too_soon() {
+                    let words = format!(
+                        "\u{201c}{label}\u{201d} can't take your reply along. Send the reply instead, or clear it and press again."
+                    );
+                    self.with_app(cx, move |app, cx| {
+                        app.dispatch_gpui_app_modal_toast("warning", "Nothing sent yet", &words, cx)
+                    });
+                }
+                return true;
+            }
+            // Gone with the answer: an Undo gives back what was sent, not a draft of it.
+            if !self.too_soon() {
+                let draft = (on.0.clone(), InboxWrite::Reply);
+                self.run_view.drafts.remove(&draft);
+                self.run_view.reply = None;
+            }
+        }
         if answer["opensChat"] == true && !self.too_soon() {
             self.with_app(cx, move |app, cx| {
                 app.inbox_run_answer_in_chat(&on, &label, command, cx)
@@ -888,6 +1117,8 @@ impl InboxPage {
         }
         let (mark, said) = if answer["approves"] == true {
             (InboxMark::Approved, "Approved".to_string())
+        } else if answer["sees"] == true {
+            (InboxMark::Read, "Seen".to_string())
         } else if answer["queues"] == true {
             (InboxMark::Answered, crate::app::gx_store::queued_in(row))
         } else {
@@ -895,18 +1126,6 @@ impl InboxPage {
         };
         self.run_answer(on, mark, said, command, cx);
         true
-    }
-
-    fn send_run_ticks(&mut self, row: &Value, cx: &mut Context<Self>) {
-        let picks: Vec<&Value> = self
-            .run_view
-            .ticks
-            .iter()
-            .filter_map(|place| row["choices"].get(*place).map(|choice| &choice["label"]))
-            .collect();
-        if !picks.is_empty() {
-            self.run_send_reply(("picks", json!(picks)), cx);
-        }
     }
 
     /// How much finished work the end of the main Catch up offers, once nothing else is left.
@@ -940,6 +1159,21 @@ impl InboxPage {
             self.stop_run(cx);
         }
     }
+}
+
+/// Whether `answer` answers what `row` asks, and does not allow, queue or open something.
+fn answers_question(row: &Value, answer: &Value) -> bool {
+    let command = &answer["command"];
+    let asked = match text(command, "type") {
+        "coordinatorBoardAnswer" | "inlineAnswer" => true,
+        "answer" => command["answer"]["kind"] == "question",
+        _ => false,
+    };
+    asked
+        && text(row, "kind") != "approval"
+        && ["approves", "sees", "queues", "opensChat"]
+            .iter()
+            .all(|own| answer[*own] != true)
 }
 
 /// What an item is called in the line over it.

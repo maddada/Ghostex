@@ -18,11 +18,13 @@ agent switch itself. Everything else in the daemon asks here rather than
 testing the key.
 
 CDXC:Drafts 2026-08-29 (drafts are durable):
-A draft is never thrown away on its own. It survives navigating to another
-session, sleeping, and daemon restarts, whether or not anything has been typed
-into it, and leaves the sidebar by exactly two routes: the user deletes it, or
-it is promoted. There is no navigate-away discard and no boot-time sweep of
-empty drafts any more — an empty draft is a session the user made on purpose.
+gxserver never throws a draft away on its own. It survives sleeping and daemon
+restarts, whether or not anything has been typed into it, and leaves the sidebar
+when the user deletes it or it is promoted. There is no boot-time sweep of empty
+drafts any more. One that is completely empty also goes when the user leaves it:
+the client that opened it asks for that (`unused` of `/api/draftWorktree`), and
+gxserver refuses while anything may be in it and once anyone else ever opened it
+(`draft_is_unused` in empty_session_cleanup.rs).
 Since 2026-10-04 one more route exists, off by default since 2026-10-09: with the
 advanced `closeEmptySessionsOnNew` setting on and a Chat agent, the user's next new
 session in the same project closes it while it is still fully empty (CDXC:Sessions
@@ -450,7 +452,11 @@ pub(crate) fn switch_draft_agent(
     // Not only drafts: a coordinator before Start and an agent that has recorded no prompt switch
     // in place too (CDXC:Drafts 2026-11-21 in agents/no_conversation.rs). Each keeps what it is:
     // a draft stays a draft, the others stay off the Drafts shelf.
-    if !session_has_no_conversation(db, &session) {
+    if !crate::accounts::apart::has_no_conversation(
+        db,
+        &crate::accounts::store::read(db)?,
+        &session,
+    )? {
         return Err(DomainStateError {
             code: "invalidState",
             message:
@@ -588,6 +594,10 @@ pub(crate) fn switch_draft_agent(
         if let Some(value) = params.get(key).filter(|value| !value.is_null()) {
             create_params.insert(key.to_string(), value.clone());
         }
+    }
+    let models_key = crate::coordinators::THREAD_MODELS_KEY;
+    if let Some(models) = session.pointer(&format!("/runtimeSettings/{models_key}")) {
+        create_params.insert(models_key.to_string(), models.clone());
     }
     // CDXC:AgentProviders 2026-09-16 DECISION:
     // User: switching Codex to Claude or Claude to Codex must choose the same account as launching the target agent from the sidebar button.
@@ -998,6 +1008,8 @@ pub(crate) fn move_draft_session(
         .map_err(|error| DomainStateError::corrupt_state(format!("JSON encode error: {error}")))?;
     let incoming_text = params.get("text").and_then(Value::as_str);
 
+    let _threads_guard = crate::coordinators::CoordinatorThreadsWriteGuard::new();
+    let _remote_threads_guard = crate::coordinators::RemoteThreadsWriteGuard::new();
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|error| DomainStateError::corrupt_state(format!("SQLite error: {error}")))?;
@@ -1051,13 +1063,15 @@ pub(crate) fn move_draft_session(
         "UPDATE session_chat_draft_handoffs SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
         "UPDATE session_chat_model_selections SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
         "UPDATE session_chat_resources SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE coordinators SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
     ] {
         transaction.execute(
             sql,
             rusqlite::params![&target_project_id, &lifecycle.project_id, &lifecycle.session_id],
         ).map_err(crate::domain::sql_error)?;
     }
+    let from_key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+    let to_key = (target_project_id.clone(), lifecycle.session_id.clone());
+    crate::coordinators::carry_coordinator_in_transaction(&transaction, &from_key, &to_key, true)?;
     if let Some((model, effort)) = runtime_pick {
         // Preserve independent queued options and the selection's scope. An applying pick on
         // the old host is still pending on the new one.
@@ -1111,6 +1125,9 @@ pub(crate) fn move_draft_session(
             ))
         })?;
     transaction.commit().map_err(crate::domain::sql_error)?;
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
+    crate::coordinators::finish_coordinator_carry(&from_key, &to_key);
     // The old zmx name includes the source project. Stop it only once the move is durable.
     kill_draft_session_provider(&session);
     Ok(AgentEndpointOutput {
@@ -1249,7 +1266,7 @@ mod first_activity_tests {
 }
 
 /// The runtime settings a draft's agent owns, gone when the draft gets another agent.
-const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
+const DRAFT_AGENT_RUNTIME_KEYS: [&str; 26] = [
     "accountId",
     "accountName",
     "accountColor",
@@ -1279,6 +1296,10 @@ const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
     // The old agent's model: kept, a Claude draft switched to fx without a model started fx
     // with `--model sonnet`. A model picked for the new agent rides `agentModel`.
     crate::agent_model_pins::SESSION_PIN_KEY,
+    // Where a conversation found outside Ghostex lives: kept, the next agent was started
+    // Terminal-based in that folder (GitHub #3522, joined_chat/outside_mark.rs).
+    "externalSession",
+    "externalAgentHome",
 ];
 
 /// The launch settings an agent owns.

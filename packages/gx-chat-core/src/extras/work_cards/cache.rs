@@ -255,11 +255,17 @@ pub struct DockInputs {
     threads: u64,
     held_threads: Option<crate::document::SharedValue>,
     own_work: crate::state::Stamped<Option<Value>>,
+    /// Which questions the chat box answers now (`questions::box_answers::mark_rows`).
+    in_box: crate::state::Stamped<crate::questions::box_answers::InBox>,
     needs_you: Option<Value>,
     askers: crate::state::Stamped<Vec<crate::transcript::open_questions::Asker>>,
     questions: crate::questions::forms::QuestionsInputs,
     pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
     prompt_key: Option<String>,
+    /// The approval's reason line and button as drawn (`questions::approval_why`), and the card
+    /// whose notice is open, which may be a worker's.
+    approval_why: Option<Value>,
+    stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     notice_error: Option<String>,
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,
@@ -312,6 +318,7 @@ pub struct DockInputs {
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
     being_built_restarted: std::collections::BTreeSet<String>,
+    inbox_search: bool,
     inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
     taken_back_notice: Option<crate::state::TakenBackNotice>,
@@ -340,11 +347,14 @@ impl DockInputs {
             threads: state.session.coordinator_threads.stamp(),
             held_threads: (*state.session.coordinator_threads).clone(),
             own_work: state.session.session_work.clone(),
+            in_box: state.composer.in_box.clone(),
             needs_you: state.session.needs_you.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
             pending_approval: state.questions.pending_approval.clone(),
             prompt_key: state.questions.prompt_key.clone(),
+            approval_why: crate::questions::approval_why::project(state),
+            stop_asking_open: state.questions.stop_asking_open.clone(),
             notice_error: state.questions.notice_error.clone(),
             settled_approval: state.questions.settled_approval.clone(),
             terminal_notice: state.session.terminal_notice.clone(),
@@ -392,6 +402,7 @@ impl DockInputs {
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
             being_built_restarted: p.being_built.restarted.clone(),
+            inbox_search: p.inbox_search,
             inbox_catch_up: p.inbox_catch_up.clone(),
             last_mark_all_read: p.last_mark_all_read.clone(),
             taken_back_notice: p.taken_back_notice.clone(),
@@ -412,11 +423,14 @@ impl DockInputs {
             threads,
             held_threads,
             own_work,
+            in_box,
             needs_you,
             askers,
             questions,
             pending_approval,
             prompt_key,
+            approval_why,
+            stop_asking_open,
             notice_error,
             settled_approval,
             terminal_notice,
@@ -464,6 +478,7 @@ impl DockInputs {
             being_built_reading,
             being_built_dropped,
             being_built_restarted,
+            inbox_search,
             inbox_catch_up,
             last_mark_all_read,
             taken_back_notice,
@@ -483,11 +498,14 @@ impl DockInputs {
             && *utc_offset_minutes == context.utc_offset_minutes
             && *clock_format == context.clock_format
             && own_work.same_as(&state.session.session_work)
+            && in_box.same_as(&state.composer.in_box)
             && *needs_you == state.session.needs_you
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
             && *pending_approval == state.questions.pending_approval
             && *prompt_key == state.questions.prompt_key
+            && *stop_asking_open == state.questions.stop_asking_open
+            && *approval_why == crate::questions::approval_why::project(state)
             && *notice_error == state.questions.notice_error
             && *settled_approval == state.questions.settled_approval
             && *terminal_notice == state.session.terminal_notice
@@ -546,6 +564,7 @@ impl DockInputs {
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
             || *being_built_restarted != p.being_built.restarted
+            || *inbox_search != p.inbox_search
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
             || *taken_back_notice != p.taken_back_notice
@@ -639,12 +658,10 @@ fn dock_changes_at(
         for item in items {
             if let Some(at) = at_ms(text(item, "at")) {
                 note(next_age(at));
-                note(at + DAY_MS + 1);
             }
             for ask in item["asks"].as_array().into_iter().flatten() {
                 if let Some(at) = at_ms(text(ask, "askedAt")) {
                     note(next_age(at));
-                    note(at + DAY_MS + 1);
                 }
                 if let Some(at) = at_ms(text(ask, "settledAt")) {
                     note(next_age(at));
@@ -669,7 +686,6 @@ fn dock_changes_at(
         for item in items {
             if let Some(at) = at_ms(text(item, "askedAt")) {
                 note(next_age(at));
-                note(at + DAY_MS + 1);
             }
             if let Some(at) = at_ms(text(item, "settledAt")) {
                 note(next_age(at));
@@ -680,7 +696,6 @@ fn dock_changes_at(
     for asker in state.transcript_view.askers.iter() {
         if let Some(at) = asker.outside_answered_at.or(asker.at) {
             note(next_age(at));
-            note(at + DAY_MS + 1);
             note(at + super::recent_answers::RECENT_KEPT_MS + 1);
         }
     }

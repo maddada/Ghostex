@@ -86,6 +86,10 @@ pub(crate) mod gx_chat {
         pub(crate) fn computer_icon(_server_id: &str) -> crate::native_modal_kit::ComputerGlyph {
             crate::native_modal_kit::ComputerGlyph::PLAIN
         }
+
+        pub(crate) fn this_computer_icon() -> Option<crate::native_modal_kit::ComputerGlyph> {
+            None
+        }
     }
 }
 
@@ -152,9 +156,18 @@ mod indicator_animation;
 #[allow(dead_code)]
 #[path = "../../app/helpers/menu_letters.rs"]
 pub(crate) mod menu_letters;
+// How the app writes a time of day; the preview opens no settings, so it is `1:30 PM`.
+#[allow(dead_code)]
+#[path = "../../app/helpers/clock.rs"]
+pub(crate) mod clock;
 
 pub(crate) mod helpers {
-    pub(crate) use super::menu_letters;
+    pub(crate) use super::{clock, menu_letters};
+
+    /// The preview's Mac (os_cli/spaceo_status.rs reads the real one's).
+    pub(crate) fn gpui_macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
+        ghostex_gx_protocol::remote_screen::MacosVersion::parse("27.3")
+    }
 
     /// The app's read also logs a slow one (helpers/clipboard_read.rs).
     pub(crate) fn gpui_read_clipboard(
@@ -791,6 +804,9 @@ pub(crate) mod titlebar {
 
     /// app/titlebar/in_window_popup.rs: the preview's usage pop-up is always its own window.
     pub(crate) mod in_window_popup {
+        pub(crate) const IN_WINDOW_POPUP_PRIORITY: usize = 25;
+        pub(crate) const IN_WINDOW_POPUP_MENU_PRIORITY: usize = IN_WINDOW_POPUP_PRIORITY + 1;
+
         pub(crate) fn titlebar_popup_viewport_height(window: &gpui::Window) -> gpui::Pixels {
             window.viewport_size().height
         }
@@ -1186,10 +1202,14 @@ pub(crate) mod broadcast_cover {
 pub(crate) mod remote_screen_state {
     pub(crate) fn remote_screen_permission_hint(_machine_id: &str, name: &str) -> Option<String> {
         let state = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").unwrap_or_default();
-        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+        let permissions = ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
             screen_recording: true,
             accessibility: state != "remote-screen-machine-permission",
-        }
-        .hint(name)
+        };
+        crate::app::window::settings_modal::tabs::remote::still_needs(
+            permissions,
+            crate::app::helpers::gpui_macos_version(),
+            name,
+        )
     }
 }

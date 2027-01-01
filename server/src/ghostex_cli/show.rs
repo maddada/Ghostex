@@ -18,11 +18,17 @@ use crate::visual_pages::{
     PAGE_VERSION_META_TAG, PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
 };
 
+// CDXC:SessionChat 2026-12-30 DECISION (Q3743):
+// User, after one week in which 73% of the page checks agents ran themselves found nothing and `ghostex show` ran the same check again: "Let the agent decide. When it's creating a live page, we say in its instructions that it can look at the page to make sure that it's good, but don't block the agent from sending it without looking first." So no text orders `ghostex visual check` on a page any more (the guide, the builder's next step, these refusals); this command's own check stays and is the one every page passes.
+
 /// Minimum non-whitespace character count for `--allow-broken --reason "..."` so the emergency
 /// skip flag always records a real explanation.
 const MIN_SKIP_REASON_CHARS: usize = 10;
 
-/// `ghostex show <file.html> [--title <text>] [--json]`: repairs safe mechanical slips, runs the
+/// Stands in every page made of ready-made parts (visual_pages/parts/page.rs).
+const PARTS_MARK: &str = "<!--gx-parts-->";
+
+/// `ghostex show <page.json|file.html> [--title <text>] [--json]`: repairs safe mechanical slips, runs the
 /// full six-size check before publishing, publishes a self-contained HTML page through gxserver,
 /// and prints the ```visual block that shows it as a card in the chat.
 ///
@@ -64,16 +70,22 @@ fn collect_single_value_flag(args: &[String], flag_name: &str) -> CliResult<Vec<
 }
 
 pub fn show_command(args: &[String]) -> CliResult<()> {
-    show_command_inner(args, false)
+    show_command_inner(args, false, false)
 }
 
 /// Internal entry point for built-in Ghostex pages (`ghostex coordinator explain`) so they do not
 /// require the CLI emergency skip flag or headless Chrome.
 pub fn show_shipped_page(args: &[String]) -> CliResult<()> {
-    show_command_inner(args, true)
+    show_command_inner(args, true, false)
 }
 
-fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
+/// The same for a page that goes only into the Inbox, whose command says itself what comes next
+/// (`ghostex coordinator progress`): prints nothing, so no block to paste either.
+pub fn show_shipped_page_in_inbox(args: &[String]) -> CliResult<()> {
+    show_command_inner(args, true, true)
+}
+
+fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -> CliResult<()> {
     if matches!(args.first().map(String::as_str), Some("help")) {
         println!("{}", crate::ghostex_cli::usage::command_usage("show"));
         return Ok(());
@@ -87,6 +99,20 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             )));
         }
     }
+    // `--about <page>#<card>`: the card of another page that asked for this one
+    // (server/src/visual_pages/card_pages.rs); its line there links to it.
+    let about = match collect_single_value_flag(args, "--about")?.as_slice() {
+        [] => None,
+        [card] if card.split_once('#').is_some_and(|(page, card)| {
+            crate::ghostex_cli::page::looks_like_page_ref(page) && !card.trim().is_empty()
+        }) => Some(card.clone()),
+        _ => {
+            return Err(CliError::Other(
+                "--about names a page and one of its cards, once: --about <page id>#<Q12> (both are in the message that asked for this page)."
+                    .to_string(),
+            ))
+        }
+    };
     // `--purpose <word>`: what the page is for, so a Finished card linking it names it
     // (server/src/coordinators/link_purpose.rs). Never guessed: only what the agent declares.
     let purpose = match collect_single_value_flag(args, "--purpose")?.as_slice() {
@@ -107,12 +133,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     // `--allow-broken` -> `allowBroken`).
     if !shipped_page && (parsed.flags.contains("noCheck") || parsed.flags.contains("no-check")) {
         return Err(CliError::Other(
-            "--no-check no longer skips the publish check. Fix what fails (run `ghostex visual check <file>`), or for a rare emergency pass --allow-broken --reason \"<why>\"."
+            "--no-check no longer skips the publish check. Fix what it lists and run `ghostex show` again, or for a rare emergency pass --allow-broken --reason \"<why>\"."
                 .to_string(),
         ));
     }
-    // `--browser` and `--allow-broken` take no value, but the shared parser reads the next word as
-    // one when the file comes after them.
+    // `--browser`, `--allow-broken` and `--keep-local` take no value, but the shared parser reads
+    // the next word as one when the file comes after them.
     let switch_value = |name: &str| {
         parsed
             .flags
@@ -126,11 +152,18 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .cloned()
         .or_else(|| switch_value("browser"))
         .or_else(|| switch_value("allowBroken"))
-        .or_else(|| switch_value("allow-broken"));
+        .or_else(|| switch_value("allow-broken"))
+        .or_else(|| switch_value("keepLocal"))
+        .or_else(|| switch_value("keep-local"));
     let popup = !parsed.flags.contains("browser");
+    let keep_local = match parsed.flags.get("keepLocal") {
+        Some(crate::ghostex_cli::args::FlagValue::Bool(flag)) => *flag,
+        Some(crate::ghostex_cli::args::FlagValue::Text(value)) => value != "false",
+        None => false,
+    };
     let Some(file) = file.as_ref() else {
         return Err(CliError::Other(
-            "show needs an HTML file: ghostex show <file.html> [--title <text>] [--json]"
+            "show needs a file: ghostex show <page.json|file.html> [--title <text>] [--json]"
                 .to_string(),
         ));
     };
@@ -161,11 +194,14 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         None
     };
     let skip_gate = shipped_page || skip_reason.is_some();
-    let computer = parsed
-        .flags
-        .text("computer")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value != "true");
+    let computer = super::computers::explicit_computer_arg(args)?;
+    // A page made of parts can be published from its list (visual_page_build.rs).
+    let built = match &computer {
+        None => super::visual_page_build::page_of_spec(file)?,
+        Some(_) => None,
+    };
+    let built = built.map(|path| path.to_string_lossy().into_owned());
+    let file = built.as_ref().unwrap_or(file);
     let page = match &computer {
         Some(computer) => remote_page(&parsed.flags, computer, file)?,
         None => local_page(file)?,
@@ -197,7 +233,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if is_worker_thread && !page.current_layout {
             return Err(CliError::Other(
-                "Refused: worker Live pages must use the Ghostex v2 page kit (`<meta name=\"ghostex-page\" content=\"v2\">` and `<gx-page>`). Build from a JSON spec with `ghostex visual build` (`--example` or `--example status`)."
+                "Refused: worker Live pages must use the Ghostex v2 page kit. Make the page of ready-made parts (`ghostex visual parts` lists them) and publish the list with `ghostex show page.json`."
                     .to_string(),
             ));
         }
@@ -239,6 +275,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         overlap_hints,
         ..
     } = gate;
+    // How the parts fold on a narrow screen is theirs to do well: the agent has nothing to clean up there.
+    let phone = if page.html.contains(PARTS_MARK) {
+        Vec::new()
+    } else {
+        phone
+    };
     // Read from the page's HTML (works for local and `--computer` remote pages alike).
     let media = if skip_gate {
         Vec::new()
@@ -271,8 +313,19 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     if !replaces.is_empty() {
         params["replaces"] = json!(replaces);
     }
+    if let Some(about) = about {
+        params["about"] = json!(about);
+    }
     if let Some(purpose) = purpose {
         params["purpose"] = json!(purpose.as_str());
+    }
+    if keep_local {
+        params["keepLocal"] = Value::Bool(true);
+    }
+    // A page with one question goes out as a buttons card (server/src/visual_pages/one_question.rs).
+    // Only a `ghostex` that can say so asks for it.
+    if !shipped_page {
+        params["oneQuestionCard"] = Value::Bool(true);
     }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {
@@ -297,6 +350,10 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .filter(|title| !title.is_empty())
         .unwrap_or(title.as_str());
     let url = format!("{}{page_path}", target.base_url.trim_end_matches('/'));
+    if let Some(card) = result.get("questionCard") {
+        print_question_card(card, id, title, &url, parsed.flags.truthy("json"));
+        return Ok(());
+    }
     // A Windows path read on another computer (`--computer`) splits on either slash.
     let identity = if computer.is_some() {
         crate::visual_pages::with_forward_slashes_if_windows_path(&path)
@@ -334,7 +391,10 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
     let forwarded_to_lead = result.get("forwardedToLead") == Some(&Value::Bool(true));
     let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
-    let hint = old_layout_hint(page.current_layout);
+    if says_nothing {
+        return Ok(());
+    }
+    let hint = old_layout_hint(page.current_layout).or_else(|| by_hand_hint(&page.html));
     if parsed.flags.truthy("json") {
         let hint = hint
             .as_deref()
@@ -460,6 +520,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 "Published \"{title}\".\n{hint}Put the ```visual block printed on stdout in your reply where the page should appear (the chat shows it as a Live page card that opens where the reader's Open Live pages in setting says, a floating window over the chat by default)."
             );
         }
+        if let Some(why) = result.get("staysPage").and_then(Value::as_str) {
+            eprintln!("It asks one question, which normally goes out as a card with buttons; this one stays a page: {why}.");
+        }
         if let Some(tags) = assigned_tags.as_deref() {
             eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
         }
@@ -488,6 +551,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         {
             let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
             eprintln!("Warning: --replaces page not found: {}.", names.join(", "));
+        }
+        if let Some(why) = result.get("aboutProblem").and_then(Value::as_str) {
+            eprintln!("Warning: {why} The page is published all the same.");
         }
         if let Some(forbidden) = result
             .get("retireForbidden")
@@ -546,6 +612,40 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     Ok(())
 }
 
+/// What the agent is told when its page's one question went out as a buttons card. Nothing goes to
+/// stdout but the JSON it asked for: there is no block to paste.
+fn print_question_card(card: &Value, id: &str, title: &str, url: &str, as_json: bool) {
+    let tag = card["tag"].as_str().unwrap_or_default();
+    let answers: Vec<&str> = card["answers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let place = if card["coordinator"] == true {
+        "in your coordinator's Inbox"
+    } else {
+        "above your chat box and in the Inbox"
+    };
+    let link = if card["linked"] == true {
+        " The card links to the page for the rest."
+    } else {
+        ""
+    };
+    let note = format!(
+        "This page asks one question, so the user got it as a card with buttons ({tag}: {}) {place}, and no page card.{link} The answer comes to you as a message, as \"{tag}: <choice>\". Don't ask it again and paste no ```visual block. To take it back: ghostex needs-you drop {tag}.",
+        answers.join(", ")
+    );
+    if as_json {
+        println!(
+            "{}",
+            json!({ "ok": true, "id": id, "title": title, "url": url, "block": "", "questionCard": card, "note": note })
+        );
+    } else {
+        eprintln!("{note}\nThe page itself, without the question: {url}");
+    }
+}
+
 /// How many numbered lines `ghostex show` prints; the rest are a command away.
 const NUMBERS_SHOWN: usize = 40;
 
@@ -571,10 +671,10 @@ fn numbers_note(id: &str, result: &Value) -> Option<String> {
 fn refusal_note(blocking: &[String], file: &str, computer: Option<&str>) -> String {
     let check_hint = match computer {
         Some(computer) => format!(
-            "Ask the thread on {computer} to fix these issues, verify with `ghostex visual check {file}`, and publish again."
+            "Ask the thread on {computer} to fix these issues in {file}, then publish again."
         ),
         None => format!(
-            "Fix these issues, verify with `ghostex visual check {file}`, and run `ghostex show` again."
+            "Fix these issues in {file} and run `ghostex show` again; it checks the page itself."
         ),
     };
     let mut note = format!(
@@ -777,7 +877,7 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
 /// User: fix pages for phones "for customers and all future inline htmls like we did previously for light dark etc". The kit fits any page, and the agent is told right where it reads `ghostex show`'s result when its page needed fitting, so its next page is written for a phone; `--no-check` skips the check.
 fn phone_note(findings: &[String], file: &str) -> String {
     let mut note = format!(
-        "Responsive fit notes ({}px, {}px, {}px, {}px, and {}px/{}px with text at {:.0}%): the page passed the publish gate, but the kit had to adjust these on narrow screens. Clean them up and verify with `ghostex visual check {file}` when you update the page.",
+        "Responsive fit notes ({}px, {}px, {}px, {}px, and {}px/{}px with text at {:.0}%): the page passed the publish gate, but the kit had to adjust these on narrow screens. Clean them up in {file} when you update the page.",
         visual_page_check::PHONE_WIDTH,
         visual_page_check::SMALL_TABLET_WIDTH,
         visual_page_check::FOLDABLE_WIDTH,
@@ -797,7 +897,7 @@ fn phone_note(findings: &[String], file: &str) -> String {
 /// (visual_page_check/pick_findings.rs `pick_findings`). A warning: the page is published and still works.
 fn picks_note(findings: &[String], file: &str) -> String {
     let mut note = format!(
-        "Pick buttons: the reader cannot pick on the cards (or at all). Fix it, look with `ghostex visual check {file}`, then run ghostex show again and reply with the new block."
+        "Pick buttons: the reader cannot pick on the cards (or at all). Fix it in {file}, then run ghostex show again and reply with the new block."
     );
     for finding in findings {
         note.push_str("\n- ");
@@ -814,8 +914,20 @@ fn picks_note(findings: &[String], file: &str) -> String {
 fn old_layout_hint(current_layout: bool) -> Option<String> {
     (!current_layout).then(|| {
         format!(
-            "Note: this page has no {PAGE_VERSION_META_TAG}, so it was written for the old page layout and the reader sees a notice saying so. Run `ghostex visual guide pages` and start your next page from its skeleton."
+            "Note: this page has no {PAGE_VERSION_META_TAG}, so it was written for the old page layout and the reader sees a notice saying so. Make your next page of ready-made parts: `ghostex visual parts` lists them, `ghostex visual guide pages` has the rest."
         )
+    })
+}
+
+/// What the publishing agent is told when it wrote the whole page itself: the page is published, the
+/// next one can be easier.
+///
+/// CDXC:LivePages 2026-12-30 DECISION:
+/// User (Q3799): "discourage building by hand unless really necessary".
+fn by_hand_hint(html: &str) -> Option<String> {
+    let made = [PARTS_MARK, "name=\"generator\"", "data-gx-app"];
+    (!made.iter().any(|mark| html.contains(mark))).then(|| {
+        "Note: you wrote this page's HTML yourself. Nearly every page can be made of ready-made parts, which fit a phone by themselves and get later repairs; a drawing of your own goes into a `canvas`. Start the next one with `ghostex visual parts`.".to_string()
     })
 }
 
@@ -946,5 +1058,17 @@ mod tests {
             "<html><head><meta name=\"ghostex-page\" content=\"v2\"></head><body><gx-page></gx-page></body></html>"
         ))
         .is_none());
+    }
+
+    #[test]
+    fn a_page_written_by_hand_is_told_of_the_parts_and_one_made_of_them_is_not() {
+        let hint = by_hand_hint("<gx-page><h1>Mine</h1></gx-page>").expect("a hint");
+        assert!(hint.contains("ghostex visual parts"));
+        for made in [
+            "<!--gx-parts--><script type=\"application/json\" id=\"gx-parts\">{}</script>",
+            "<meta name=\"generator\" content=\"ghostex visual build\">",
+        ] {
+            assert!(by_hand_hint(made).is_none());
+        }
     }
 }

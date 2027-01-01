@@ -21,7 +21,7 @@ use crate::util::{
 };
 use crate::{bail, codesign, gxserver};
 
-mod health;
+pub(crate) mod health;
 #[cfg(unix)]
 mod relay;
 
@@ -52,6 +52,7 @@ pub fn run(args: &[String]) -> Res<i32> {
         bail!("cargo xtask rebuild runs on macOS and Linux; use cargo xtask start elsewhere.");
     }
     let opts = parse_options(args)?;
+    crate::start::refuse_test_shell()?;
     let began = Instant::now();
     let kept_app = kept_app_summary(&opts.start_args);
 
@@ -110,56 +111,13 @@ pub fn run(args: &[String]) -> Res<i32> {
         println!("Rebuild refused: {}", stale_session_advice(&problem));
         return Ok(3);
     }
-    // Linux: nothing to sign, but the build needs its tools and the app has to open in the desktop session.
-    let desktop = if cfg!(target_os = "linux") {
-        let missing = if kept_app.is_some() {
-            Vec::new()
-        } else {
-            missing_linux_build_tools()
-        };
-        if !missing.is_empty() {
-            println!(
-                "Rebuild refused: the Linux build needs {} on PATH (Arch: `sudo pacman -S {}`; bun from bun.sh, cargo from rustup).",
-                missing.join(", "),
-                missing
-                    .iter()
-                    .filter(|tool| ["cmake", "go", "ninja"].contains(*tool))
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
+    let Ready { desktop, identity } = match ready_to_start(kept_app.is_some(), true)? {
+        Ok(ready) => ready,
+        Err(why) => {
+            println!("Rebuild refused: {why}");
             return Ok(3);
         }
-        let installed = crate::start::linux_installed_app_path();
-        if !user_can_write(&installed) {
-            println!(
-                "Rebuild refused: {} isn't writable by this user, so the install would ask for sudo, which an unattended rebuild can't answer; make it yours once (`sudo chown -R \"$USER\": {}`) or run cargo xtask start in a terminal.",
-                installed.display(),
-                installed.display()
-            );
-            return Ok(3);
-        }
-        match crate::linux_desktop::find() {
-            Ok(desktop) => Some(desktop.summary),
-            Err(why) => {
-                println!("Rebuild refused: {why}.");
-                return Ok(3);
-            }
-        }
-    } else {
-        None
     };
-    let identity = if cfg!(target_os = "macos") {
-        env_trimmed("GHOSTEX_GPUI_SIGN_IDENTITY").or_else(codesign::remembered)
-    } else {
-        None
-    };
-    if let Some(identity) = identity.as_deref().filter(|identity| *identity != "-") {
-        if let Some(failure) = codesign::signing_failure(identity) {
-            println!("Rebuild refused: {}", signing_advice(&failure));
-            return Ok(3);
-        }
-    }
 
     let log_path = next_log_path(&opts.log_dir)?;
     let mut start = Command::new(std::env::current_exe()?);
@@ -266,21 +224,11 @@ pub fn run(args: &[String]) -> Res<i32> {
     );
     let mut code = run_start(&mut start, &log_path, "")?;
     let mut log_text = fs::read_to_string(&log_path).unwrap_or_default();
-    let mut retry = None;
-    if code != 0 {
-        if cfg!(target_os = "macos") && cef_kache_failure(&log_text) {
-            // CMake can keep the absolute path to kache's c++ shim. Disabling Cargo's
-            // rustc wrapper alone would still send the CEF build through kache.
-            start.env("KACHE_DISABLED", "1").env("RUSTC_WRAPPER", "");
-            retry = Some(format!(
-                "without kache after cef-dll-sys hit \"{KACHE_CXX_FLAKE}\""
-            ));
-        } else if log_text.contains(KACHE_RUSTC_FLAKE) {
-            retry = Some(format!(
-                "after kache's \"{KACHE_RUSTC_FLAKE}\" (kunobi-ninja/kache#1810)"
-            ));
-        }
-    }
+    let retry = if code == 0 {
+        None
+    } else {
+        kache_retry(&mut start, &log_text)
+    };
     let mut attempt_start = 0;
     if let Some(reason) = &retry {
         attempt_start = log_text.len();
@@ -380,6 +328,80 @@ pub fn run(args: &[String]) -> Res<i32> {
     Ok(if unhealthy { 4 } else { code })
 }
 
+/// What a start from this shell needs, found before anything is built.
+pub(crate) struct Ready {
+    /// Linux: the desktop session the app opens in.
+    desktop: Option<String>,
+    /// macOS: the certificate to sign with, when one is known.
+    pub(crate) identity: Option<String>,
+}
+
+/// Linux: the build tools (unless a kept app is installed), an app folder this user can write and a desktop to open it in. macOS: a certificate this shell can sign with. The error says what to do.
+pub(crate) fn ready_to_start(kept_app: bool, installs: bool) -> Res<Result<Ready, String>> {
+    let mut ready = Ready {
+        desktop: None,
+        identity: None,
+    };
+    if cfg!(target_os = "linux") {
+        let missing = if kept_app {
+            Vec::new()
+        } else {
+            missing_linux_build_tools()
+        };
+        if !missing.is_empty() {
+            return Ok(Err(format!(
+                "the Linux build needs {} on PATH (Arch: `sudo pacman -S {}`; bun from bun.sh, cargo from rustup).",
+                missing.join(", "),
+                missing
+                    .iter()
+                    .filter(|tool| ["cmake", "go", "ninja"].contains(*tool))
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )));
+        }
+        if !installs {
+            return Ok(Ok(ready));
+        }
+        let installed = crate::start::linux_installed_app_path();
+        if !user_can_write(&installed) {
+            return Ok(Err(format!(
+                "{} isn't writable by this user, so the install would ask for sudo, which an unattended rebuild can't answer; make it yours once (`sudo chown -R \"$USER\": {}`) or run cargo xtask start in a terminal.",
+                installed.display(),
+                installed.display()
+            )));
+        }
+        match crate::linux_desktop::find() {
+            Ok(desktop) => ready.desktop = Some(desktop.summary),
+            Err(why) => return Ok(Err(format!("{why}."))),
+        }
+    }
+    // A kept app has its signature.
+    if cfg!(target_os = "macos") && !kept_app {
+        ready.identity = env_trimmed("GHOSTEX_GPUI_SIGN_IDENTITY").or_else(codesign::remembered);
+        if let Some(identity) = ready.identity.as_deref().filter(|name| *name != "-") {
+            if let Some(failure) = codesign::signing_failure(identity) {
+                return Ok(Err(signing_advice(&failure)));
+            }
+        }
+    }
+    Ok(Ok(ready))
+}
+
+/// Prepares `start` for one more try when the log shows a failure of kache that passes the second time, and says why.
+pub(crate) fn kache_retry(start: &mut Command, log: &str) -> Option<String> {
+    if cfg!(target_os = "macos") && cef_kache_failure(log) {
+        // CMake can keep the absolute path to kache's c++ shim. Disabling Cargo's
+        // rustc wrapper alone would still send the CEF build through kache.
+        start.env("KACHE_DISABLED", "1").env("RUSTC_WRAPPER", "");
+        return Some(format!(
+            "without kache after cef-dll-sys hit \"{KACHE_CXX_FLAKE}\""
+        ));
+    }
+    log.contains(KACHE_RUSTC_FLAKE)
+        .then(|| format!("after kache's \"{KACHE_RUSTC_FLAKE}\" (kunobi-ninja/kache#1810)"))
+}
+
 fn parse_options(args: &[String]) -> Res<Options> {
     let mut opts = Options {
         dry_run: false,
@@ -465,7 +487,7 @@ fn dirty_build_inputs() -> Res<Vec<String>> {
     Ok(paths)
 }
 
-fn is_build_input(path: &str) -> bool {
+pub(crate) fn is_build_input(path: &str) -> bool {
     const NOT_BUILT: [&str; 5] = ["ai/", "docs/", ".github/", "apps/mobile/", "apps/gpui-web/"];
     // Markdown under skills/ is bundled, and under server/src/ compiled in (include_str!: the
     // guides `ghostex … guide` prints, CDXC:AgentSkills 2026-11-20); everywhere else it is notes.
@@ -486,13 +508,13 @@ fn print_paths(paths: &[String]) {
 
 /// Why this shell is outside the current desktop login, when it is: `launchctl print gui/<uid>` fails ("141: Reentrancy avoided") from a security session that ended. macOS only: a Linux rebuild checks for a desktop to open the app in instead (linux_desktop::find).
 #[cfg(not(target_os = "macos"))]
-fn stale_login_session() -> Option<String> {
+pub(crate) fn stale_login_session() -> Option<String> {
     None
 }
 
 /// Why this shell is outside the current desktop login, when it is: `launchctl print gui/<uid>` fails ("141: Reentrancy avoided") from a security session that ended.
 #[cfg(target_os = "macos")]
-fn stale_login_session() -> Option<String> {
+pub(crate) fn stale_login_session() -> Option<String> {
     let uid = unsafe { libc::getuid() };
     let out = output(Command::new("launchctl").args(["print", &format!("gui/{uid}")])).ok()?;
     if out.status.success() {
@@ -597,7 +619,7 @@ fn cef_kache_failure(log: &str) -> bool {
 }
 
 /// The lines most likely to say why the start failed, or the end of the log.
-fn error_lines(log: &str) -> Vec<String> {
+pub(crate) fn error_lines(log: &str) -> Vec<String> {
     const KEEP: usize = 12;
     let lines: Vec<&str> = log
         .lines()
@@ -625,8 +647,8 @@ fn error_lines(log: &str) -> Vec<String> {
         .collect()
 }
 
-struct GxserverRun {
-    pid: u64,
+pub(crate) struct GxserverRun {
+    pub(crate) pid: u64,
     /// The `/api/health/server` answer.
     health: serde_json::Value,
 }
@@ -644,7 +666,7 @@ fn recorded_gxserver() -> Option<(u64, String)> {
 }
 
 /// The gxserver that runtime/server.json records, when it answers its health check.
-fn read_gxserver() -> Option<GxserverRun> {
+pub(crate) fn read_gxserver() -> Option<GxserverRun> {
     let (pid, base_url) = recorded_gxserver()?;
     let token = gxserver::read_token()?;
     let health = gxserver::health(&base_url, &token, Duration::from_secs(2))?;
@@ -666,7 +688,7 @@ fn gxserver_missing() -> String {
     }
 }
 
-fn wait_for_gxserver() -> Option<GxserverRun> {
+pub(crate) fn wait_for_gxserver() -> Option<GxserverRun> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(run) = read_gxserver() {
@@ -684,9 +706,11 @@ fn describe_gxserver(run: Option<GxserverRun>) -> String {
 }
 
 /// The app a plain start installs over.
-fn installed_app() -> PathBuf {
+pub(crate) fn installed_app() -> PathBuf {
     if cfg!(target_os = "macos") {
         PathBuf::from("/Applications/Ghostex.app")
+    } else if cfg!(windows) {
+        crate::start::windows_installed_app_path()
     } else {
         crate::start::linux_installed_app_path()
     }
@@ -745,7 +769,7 @@ pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
 }
 
 /// kache, which the crates' `.cargo/config.toml` name as cargo's rustc wrapper.
-fn build_cache() -> Option<PathBuf> {
+pub(crate) fn build_cache() -> Option<PathBuf> {
     on_path("kache")
 }
 

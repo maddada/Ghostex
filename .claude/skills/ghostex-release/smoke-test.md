@@ -58,7 +58,8 @@ saved cswap accounts (see "Claude on a saved cswap account").
   yet).
 - **Windows and Linux** run a short GUI pass of their own in parallel (see
   "Windows pass" and "8. Linux GUI pass" below), and the phone gets its own
-  step (7), on the Android emulator on m7-arch.
+  step (7), on the Android emulator on m7-arch. 8.1 (windows on several screens)
+  runs on m7-arch too and is required.
 
 ### Prepare a private test copy
 
@@ -427,7 +428,7 @@ say them in the report. `$ref` is a step's `globalRef` (`$S show`).
 | 3.1, 3.2 | Warn |
 | 4.1, 4.2 | Stop if keys don't land; otherwise Warn |
 | 5.1 to 5.4 | Stop |
-| 5.5 Settings pages an extension hides | Warn; its Collab half is an expected NOT RUN when Install asks for approval (not a Stop) |
+| 5.5 Settings pages an extension hides | Warn; Collab installs with one click |
 | 6.1, 6.2 | Stop if stray text is left in the input box; otherwise Warn |
 | 7.1 Phone launch | Stop on a crash |
 | 7.2 Phone connect and chat | Warn; NOT RUN only if the pairing itself fails |
@@ -650,14 +651,10 @@ must not list either page among the ones Settings shows.
    page list and opens.
 4. **Shared Chats appears** (a fresh home only: never install or uninstall
    Collab in the user's real app, where Uninstall ends every share). Press
-   the Collab card's `Install` by its token. Install waits for the owner's
-   approval ("Approve on this computer or your phone to install Collab"),
-   and the smoke agent never answers an approval (the one exception is
-   7.2's pairing): leave it unanswered (it lapses, and the test server's
-   removal deletes it) and report this half `NOT RUN: Collab's install needs
-   the owner's approval`. That NOT RUN is expected and counts as neither a
-   Stop nor a Warn. If Collab installs without asking, `$S add collab`, and
-   **Pass:** Shared Chats is in the page list and opens.
+   the Collab card's `Install` by its token. One click installs it, without an
+   approval (user decision Q2140). Then `$S add collab`, and **Pass:** Shared
+   Chats is in the page list and opens. If an approval does come up, leave it
+   unanswered (the smoke agent never answers one) and report it as a Warn.
 5. **The search row** (from the first release that ships
    `apps/desktop/src/app/window/settings_modal/search_hits.rs`: `git log
    --oneline <release point> -- <that file>` prints a commit; skip it
@@ -902,6 +899,44 @@ don't count as a Stop; any other `NOT RUN` on a Linux Stop step counts as a
 Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 `Linux`.
 
+### 8.1 Windows stay in sight on several screens (Linux, required)
+
+User, 2026-12-29, after 15.0.0 opened Live pages outside every screen on Hyprland (issue #3243):
+"i would like if we would test this kind of thing to avoid it happening again. add it to our
+testing steps before a release." It runs on m7-arch for every release, before the dispatch, on
+the app built from the release commit:
+
+```bash
+~/.local/share/agent-work/Ghostex/build-slot cargo xtask start --build-only   # opens and installs nothing
+tooling/test-slot app python3 .claude/skills/ghostex-release/scripts/linux/screens-check.py apps/desktop/build/linux/Ghostex
+```
+
+- **What it does:** opens a Live page, Settings and a session's own window, leaves them on the other
+  screen, opens them again, starts Ghostex anew and opens them once more. A window must be in
+  sight, where it was left and as large. It drags Floating Capture's button to the other screen
+  with the mouse, leaves the prompt box, the picture editor and a floating main window there, ends
+  an area picture with Escape and takes one on the other screen. Hyprland: screens above each
+  other, side by side with the right one connected first, side by side with one that is gone later
+  (then over the main window), one connected while Ghostex runs, and two layouts with different
+  scales. KDE: screens above each other, and a screen that is gone.
+- **How long:** about 5 minutes for all eight layouts, without the build. It starts at most two at
+  once, fewer when memory is short, and one run at a time per computer.
+- **Nothing real is touched:** hidden desktops, a made-up profile and a stand-in for Claude, in
+  sealed rooms without the real home, screen or logins. Only the first room, which makes the
+  profile, has the Internet (and so the home network, but not this computer); the others have no
+  network. It also takes a release's `.tar.zst`.
+- **Stop rule:** `FAIL` (exit 1) stops the release: a window was out of sight or Ghostex crashed.
+  `STOPPED` and `NOT RUN` (exit 2) mean that nothing is known: read the log in the folder the last
+  line names and run it once more. Twice is a Stop too, because a page that doesn't open at all
+  looks like that. `NOT COVERED: KDE` alone is a warning.
+- **When it was made:** the official 15.0.0 failed 16 of 57 checks, the same app with the repair
+  that is in 15.0.1 none.
+- **Still by hand, when the release changed how windows open or remember their place:** dragging
+  a window (not Capture's button) to the other screen with a real mouse; GNOME and niri (niri
+  opens only one hidden screen); different scales on KDE; three screens; Capture's list of
+  sessions and, on KDE, its prompt box, picture editor and area picture (KDE asks first); macOS and
+  Windows with two screens. Name in the report what nobody looked at.
+
 ### Windows pass: steps 2, 4 and 5 (runs beside the Mac smoke)
 
 *From Win Chungus's trial; its text, with the script paths changed to the
@@ -1142,6 +1177,7 @@ Claude account: real accounts | #N <email> (cswap bridge on the test server)
 5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
+8.1 PASS  8 layouts, 258 checks; by hand: <what was looked at, or not needed>
 9.1 PASS  <published> -> signed <commit> -> <published>, 3 terminals, same processes, no line lost
 Crashes: none | <step, file or panic line>
 Stops: none | <step list>     Warnings: none | <step list>
@@ -1191,6 +1227,6 @@ palette half, so it doesn't count either, though all four checks passed in it):
 - A crash fixed in a release adds a step in section 1 with the same columns.
   Steps 2 to 6 are permanent: the user's list. Step 7 and the Windows and
   Linux pass are coverage the user added (2026-11-20), not crash checks, so
-  they don't expire either. Neither does 9.1.
+  they don't expire either. Neither do 8.1 and 9.1.
 - The model-change, terminal-paste and long-message fixes live in 4.1, 5.4, 6.1
   and 6.2, which stay because they are the user's permanent list.

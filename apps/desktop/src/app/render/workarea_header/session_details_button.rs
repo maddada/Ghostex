@@ -15,22 +15,27 @@ use gpui_component::ElementExt as _;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::islands::middle::LineOnMiddle;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::native_chat::session_details::{session_details_ring, session_details_ring_label};
+use crate::app::native_chat::session_details::{
+    RING, session_details_ring, session_details_ring_label,
+};
 
 impl GhostexGpuiApp {
     pub(crate) fn render_workarea_header_session_details_button(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_session_details_button(self.session_details_target_session()?, 1.0, cx)
+        self.render_session_details_button(self.session_details_target_session()?, 1.0, None, cx)
     }
 
     /// The button for the chat of `session`, which is the one in front, `scale` times as big.
+    /// `on_middle`: the room its ring has and how its percentage is drawn in a Flow pane's bar.
     pub(crate) fn render_session_details_button(
         &self,
         session: TerminalSessionId,
         scale: f32,
+        on_middle: Option<(f32, LineOnMiddle)>,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let chat = self.native_chat_view_for_shell_session(session)?;
@@ -83,10 +88,17 @@ impl GhostexGpuiApp {
                             percent.unwrap_or(0.0) as f32,
                             text.opacity(0.18),
                             text,
-                            14.0 * scale,
+                            RING * scale,
+                            on_middle.map_or(RING * scale, |(room, _)| room),
                         )),
                 )
-                .child(session_details_ring_label(label, text, scale))
+                .child({
+                    let label = session_details_ring_label(label, text, scale);
+                    match on_middle {
+                        Some((_, line)) => line.of(label),
+                        None => label,
+                    }
+                })
                 .tooltip(move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })

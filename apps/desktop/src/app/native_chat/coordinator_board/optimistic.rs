@@ -1,6 +1,7 @@
 //! Shows a fold or a tick at once, before the core answers.
 
 use super::*;
+use ghostex_gx_chat_core::extras::work_panel::AGENT_FOLD;
 
 /// One in-flight optimistic UI toggle: shows `target` immediately while `pending_flips` core
 /// transitions are still in flight, then hands control cleanly back to the core's snapshot.
@@ -107,6 +108,7 @@ impl NativeChatView {
             let focused_group = text(&board["focus"], "group");
             if !focused_group.is_empty() {
                 self.board.board_group_open_overrides.remove(&focused_group);
+                self.board.board_group_open_overrides.remove(AGENT_FOLD);
             } else {
                 // Card jump may open any folded group holding that card.
                 self.board.board_group_open_overrides.clear();
@@ -117,6 +119,10 @@ impl NativeChatView {
         {
             if let Some(groups) = board["groups"].as_array() {
                 self.board.board_group_open_overrides.retain(|id, ov| {
+                    if id == AGENT_FOLD {
+                        let fold = &board["agentFold"];
+                        return fold.is_object() && !ov.reconcile(fold["open"] == true);
+                    }
                     groups
                         .iter()
                         .find(|group| group["id"] == id.as_str())
@@ -294,7 +300,7 @@ impl NativeChatView {
 
     /// Repaints the docked board column without notifying `NativeChatView` (and thus without
     /// re-rendering `TranscriptHost`) when the board is docked; falls back to `cx.notify()` for
-    /// floating/columns views that observe `NativeChatView`.
+    /// floating view that observe `NativeChatView`.
     pub(super) fn notify_board_dock(&mut self, cx: &mut Context<Self>) {
         if self.board.docked {
             gpui::App::notify(cx, self.board_dock_host.entity_id());

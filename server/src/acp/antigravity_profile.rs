@@ -329,10 +329,7 @@ fn link_in(target: &Path, link: &Path) -> std::io::Result<()> {
 /// The user's own config folder: `$XDG_CONFIG_HOME` when it is absolute, else `~/.config`.
 #[cfg(unix)]
 fn user_config_dir(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
+    ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config")
 }
 
 /// Links every entry of the user's config folder into the profile's, except agy's own (the

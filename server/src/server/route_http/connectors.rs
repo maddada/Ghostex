@@ -45,7 +45,6 @@ pub(super) async fn route_connectors_http(
         "/api/cancelExecutorCliSignIn" => Some(cancel_executor_cli_sign_in),
         "/api/signOutExecutorCli" => Some(sign_out_executor_cli),
         "/api/removeOldExecutor" => Some(remove_old_executor),
-        "/api/listConnectorAgentTools" => Some(list_connector_agent_tools),
         "/api/cancelConnectorAgentToolCall" => Some(cancel_connector_agent_tool_call),
         "/api/readConnectorRules" => Some(read_connector_rules),
         "/api/setConnectorRule" => Some(set_connector_rule),
@@ -73,9 +72,11 @@ pub(super) async fn route_connectors_http(
         "/api/finishClaudeSlackSignIn" => Some(crate::connectors::finish_claude_slack_sign_in),
         "/api/cancelClaudeSlackSignIn" => Some(crate::connectors::cancel_claude_slack_sign_in),
         "/api/signOutClaudeSlack" => Some(crate::connectors::sign_out_claude_slack),
-        // Answered on their own below: a call may wait on the user's card for 30 minutes, and a
-        // helper's wait for a change for a few.
-        "/api/callConnectorAgentTool" | "/api/waitConnectorAgentTools" => None,
+        // Answered on their own below: a call may wait on the user's card for 30 minutes, a helper's
+        // wait for a change for a few, and its tool list on another helper's lookup.
+        "/api/callConnectorAgentTool"
+        | "/api/waitConnectorAgentTools"
+        | "/api/listConnectorAgentTools" => None,
         _ => return Err(request),
     };
     let RouteHttpRequest {
@@ -159,6 +160,16 @@ pub(super) async fn route_connectors_http(
             ))
         });
         return Ok(match result {
+            Ok(value) => routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, value),
+            ),
+            Err(error) => domain_error_response(endpoint.path, request_id, error),
+        });
+    }
+    if endpoint.path == "/api/listConnectorAgentTools" {
+        return Ok(match list_connector_agent_tools(state, params).await {
             Ok(value) => routed_json(
                 Some(endpoint.path),
                 StatusCode::OK,

@@ -56,9 +56,48 @@ pub fn command_usage(command_name: &str) -> String {
     if command_name == "page" {
         text.push_str(PAGE_HELP);
     }
+    if command_name == "projects" {
+        text.push_str(PROJECTS_HELP);
+    }
+    if command_name == "show" {
+        text.push_str(SHOW_HELP);
+    }
     text.push_str("\nEveryday commands: ghostex --help  (all commands: ghostex --help --all)");
     text
 }
+
+const PROJECTS_HELP: &str = "
+Subcommands:
+  ghostex projects [--all] [--json] [--computer <name>]
+  ghostex projects close <project> [--dry-run] [--json]
+  ghostex projects close --unused-for <30d|4w> [--dry-run] [--json]
+  ghostex projects reopen <project> [--dry-run] [--json]
+  ghostex projects find <name> | open <project>
+
+--dry-run prints what close or reopen would change without changing anything.
+";
+
+const SHOW_HELP: &str = "
+Publishes a Live page as a chat card. page.json is a list of ready-made parts, which Ghostex
+draws first (ghostex visual parts); file.html is a page written by hand. Both are checked
+across six screen sizes.
+
+Options:
+  --title <text>             Override the page's <title>.
+  --replaces <page>          Retire an older Live page (id, /visual/<id> URL, or HTML path) and
+                             carry its draft picks over (repeatable).
+  --about <page>#<card>      The card (Q12) of another Live page this page explains, when the user
+                             asked for it there: the card then links to it.
+  --purpose <word>           Label a Finished card's button: request, approved-design, preview,
+                             or report. Leave out for other pages.
+  --keep-local               For a worker of a lead (such as a sub-lead): keep the page in this
+                             chat instead of forwarding it to the lead. Refused for threads of a
+                             coordinator, whose pages always go to their coordinator's Inbox.
+  --browser                  Legacy hint for older Ghostex apps to open in a browser.
+  --allow-broken --reason \"<why>\"
+                             Rare emergency escape hatch when the layout check fails.
+  --json                     Print the result as JSON.
+";
 
 const PAGE_HELP: &str = "
 Examples:
@@ -104,7 +143,8 @@ Whole-thread reader (any of these flags switches to it):
   --context <n>         Keep n rows before and after each match.
   --before <n>          Keep n rows before each match (overrides --context on that side).
   --after <n>           Keep n rows after each match; --before 0 --after 1 gives a prompt and its reply.
-  --since <date>        Keep rows at or after a local date or time (2026-09-21, 2026-09-21T18:00).
+  --since <date>        Keep rows at or after a local date or time (2026-09-21, 2026-09-21T18:00,
+                        \"2026-09-21 6:00 PM\").
   --until <date>        Keep rows before a local date or time; with --since it reads one window.
   --last <n>            Keep only the newest n of the rows left after the other filters (with
                         --grep, the newest n matches).
@@ -280,7 +320,10 @@ pub fn usage() -> String {
             "help [guide | ask \"<question>\" | --all]",
             "Show CLI help, print Ghostex Help's instructions, or ask a Ghostex Help session",
         ),
-        format_help_command("version | --version | -v", "Print the Ghostex version"),
+        format_help_command(
+            "version [--computer <name>] [--json]",
+            "Print the Ghostex version of this computer or a connected one (--version, -v)",
+        ),
     ]
     .join("\n");
 
@@ -368,6 +411,10 @@ pub fn usage() -> String {
         format_help_command(
             "account-login claude [--account NUMBER]",
             "Connect a new Claude account or reconnect a saved cswap account",
+        ),
+        format_help_command(
+            "account-login grok [--account NUMBER]",
+            "Connect another Grok Build account or sign in to a saved one again",
         ),
         format_help_command(
             "autopilot [status|on|off|log|project|session|...]",
@@ -460,7 +507,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "role --help",
-            "Register and resolve stable role addresses (role:...) for coordinators, Chiefs, and GBots",
+            "Register and resolve stable role addresses (role:...) for coordinators, Ghostex AI, and GBots",
         ),
         format_help_command(
             "needs-you add|status|suggest|list|done|drop ...",
@@ -552,7 +599,7 @@ pub fn usage() -> String {
     // User: keep `ghostex web` working, but hide it from the main --help listing while the web app is not shipped.
     let visuals_and_browser = [
         format_help_command(
-            "show <file.html> [--title text] [--replaces page] [--purpose ...]",
+            "show <page.json|file.html> [--title text] [--replaces page] [--purpose ...] [--keep-local]",
             "Check and publish a Live page as a chat card (ghostex show --help)",
         ),
         format_help_command(
@@ -634,7 +681,7 @@ Selectors:
   Running ghostex or gx with no subcommand launches or activates the Ghostex desktop app.
 
 Global flags:
-  --computer <name>     Run the command on a connected computer (ghostex computers lists them)
+  --computer <name>     Run the command on a connected computer (ghostex computers lists them); local-only commands refuse it
   --server <profile>    Run the command on another Ghostex server, by saved profile or address
   --port <number>       Port of the Ghostex app on this computer
   --token-stdin         Read a temporary remote gxserver token from stdin

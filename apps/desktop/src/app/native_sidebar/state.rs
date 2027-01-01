@@ -13,6 +13,9 @@ pub(crate) struct NativeSidebarState {
     /// What only Ghostex Flow has in it (native_sidebar/flow/).
     #[cfg(not(ghostex_web))]
     pub(crate) flow: super::flow::FlowListState,
+    /// Starting with Spaces (native_sidebar/space_start/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) space_start: super::space_start::SpaceStart,
     /// A dragged project header is over this group, and below its middle when `true`.
     pub(crate) unified_drop_target: Option<(String, bool)>,
     /// Redraws the Unified sidebar once a second while a card shows a running timer.
@@ -26,6 +29,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) next_menu_request: u64,
     /// Where the sidebar menu button was last painted, so its menu can drop down from it.
     pub(crate) more_button_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the three dots of the extensions' sidebars were last painted, for their menu.
+    pub(crate) extension_dots_bounds: super::menus::MenuOwner,
     /// Chief's row (native_sidebar/chief.rs): where it was last painted, for its menus; whether
     /// the other computers' Chiefs are unfolded under it; and, per computer, the agents its Change
     /// Agent offers (chief_agents.rs).
@@ -100,6 +105,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) extension_ref_hover:
         std::cell::RefCell<Option<crate::app::gx_store::panel_refs::PanelRefHoverCache>>,
     pub(crate) pointer_inside: bool,
+    /// When the pointer last moved or scrolled over the sidebar (gx_store/worker_resort.rs).
+    pub(crate) pointer_moved_at: Option<web_time::Instant>,
     /// Whether last frame's rows carried their hover tooltips; see `render_native_sidebar`.
     pub(crate) row_tooltips_attached: bool,
     pub(crate) hovered_collection: Option<String>,
@@ -108,6 +115,8 @@ pub(crate) struct NativeSidebarState {
     /// This frame's project header probes; `hovered_group` follows them.
     pub(crate) header_hover: super::project_hover::ProjectHeaderHoverProbes,
     pub(crate) hovered_session: Option<String>,
+    /// What Ghostex Flow has open (open_in_flow.rs).
+    pub(crate) open_in_flow: super::open_in_flow::OpenInFlow,
     /// Where the keyboard goes back to when it leaves the sidebar (keyboard.rs).
     pub(crate) keyboard: super::keyboard::SidebarKeyboardState,
     /// The row whose floating links card is open (window/session_links_card.rs on the desktop,
@@ -145,6 +154,8 @@ pub(crate) struct NativeSidebarState {
     /// The project whose missing-folder popover is open under its header (folder_mark.rs), and
     /// the last one a click outside closed, with when.
     pub(crate) folder_popover: Option<super::folder_mark::FolderPopover>,
+    /// The room the list keeps for that popover below its last row.
+    pub(super) folder_card_room: super::folder_mark::FolderCardRoom,
     pub(crate) folder_popover_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The session whose links list is open in the header dropdown (native_sidebar/links_list.rs).
     pub(crate) links_list_session: Option<ghostex_gx_core::SessionKey>,
@@ -238,6 +249,9 @@ impl GhostexGpuiApp {
             );
             self.native_sidebar.links_list_session = None;
         }
+        // The row of where the user went in Flow may be in the list only now.
+        #[cfg(not(ghostex_web))]
+        self.sidebar_follows_islands(cx);
         cx.notify();
     }
 }

@@ -12,7 +12,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::{ANSWERS_FOOT, NoticePlace, queue_icon, run_item_answers};
+use super::bar::{ANSWERS_FOOT, BAR_BUTTON, NoticePlace, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
@@ -21,11 +21,11 @@ use crate::app::native_chat::low_room::{
     ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
-use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
+use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, queue_answer_icon, recommended_corner_star};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{COMMAND_TEXT, ROW_TEXT, at, icon_at, icon_button};
-use crate::app::native_inbox::rows::text;
+use crate::app::native_inbox::rows::{review_press, row_rating, text};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -38,6 +38,9 @@ const ANSWERS_GAP: f32 = 6.0;
 const AROUND_WORDS: f32 = 54.0;
 const ANSWER_TEXT: f32 = 14.0;
 const ANSWER_MORE: f32 = 12.5;
+/// The icon in front of a suggestion's answers, and what it takes with its gap.
+const ANSWER_ICON: f32 = 18.0;
+const ANSWER_ICON_ROOM: f32 = ANSWER_ICON + 11.0;
 
 impl InboxPage {
     pub(super) fn render_run_item(
@@ -56,9 +59,9 @@ impl InboxPage {
         let (body, answers) = match entry.row["page"].is_object() {
             true => {
                 let body = self.run_page(run, &step, note, p, window, cx);
-                // A page has its own Submit; one for review is approved in the row, or here.
+                // A page has its own Send; one for review has its button in the row, or here.
                 let approves = !gone
-                    && entry.row["review"]["approve"]["command"].is_object()
+                    && review_press(&entry.row).is_some()
                     && !self.approves_in_row(&entry.row, gone, p);
                 (body, approves.then(|| self.run_answers(entry, p, cx)))
             }
@@ -221,7 +224,7 @@ impl InboxPage {
                             .child(masked_string(run_title(&entry.row))),
                     )
                     .when(!from.is_empty(), |head| {
-                        head.child(small(masked_string(from), p))
+                        head.child(from_line(&entry.row, &entry.key, from, p))
                     })
                     .children(
                         (self.run(cx).and_then(|run| run.session(entry)))
@@ -369,7 +372,12 @@ impl InboxPage {
             Some(answers) => {
                 let words = answers.iter().map(|answer| {
                     let (label, more) = answer_words(answer);
-                    (label, more, answer["recommended"] == true)
+                    let beside = match queue_answer_icon(answer) {
+                        Some(_) => ANSWER_ICON_ROOM,
+                        None if answer["recommended"] == true => RECOMMENDED_STAR_ROOM,
+                        None => 0.0,
+                    };
+                    (label, more, beside)
                 });
                 self.answers_per_line(words, several.is_some(), cx)
             }
@@ -384,7 +392,7 @@ impl InboxPage {
                 let key = answer_key(place);
                 let on = on.clone();
                 let row = row.clone();
-                let line = if let Some(icon) = queue_icon(answer) {
+                let line = if let Some(icon) = queue_answer_icon(answer) {
                     self.run_queue_line(place, key, label, icon, per_line > 1, p)
                 } else {
                     self.run_answer_line(
@@ -405,9 +413,12 @@ impl InboxPage {
             })
             .collect();
         let mut lines = answer_lines(lines, per_line, at(ANSWERS_GAP));
-        if several.is_some() {
+        if several.is_some() && self.run_view.reply.is_some() {
+            // The box's own Send takes the ticks along. Its room stays, so no answer moves away
+            // from under the pointer when the box opens.
+            lines.push(div().h(at(BAR_BUTTON + 2.0)).into_any_element());
+        } else if several.is_some() {
             let ready = !self.run_view.ticks.is_empty();
-            let row = row.clone();
             lines.push(
                 h_flex()
                     .w_full()
@@ -420,11 +431,7 @@ impl InboxPage {
                             .draw("inbox-run-send-ticks", p)
                             .when(!ready, |send| send.opacity(0.45))
                             .when(ready, |send| {
-                                send.on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.send_run_ticks(&row, cx)
-                                    }),
-                                )
+                                send.on_click(cx.listener(|this, _, _, cx| this.run_send_reply(cx)))
                             }),
                     )
                     .into_any_element(),
@@ -472,10 +479,10 @@ impl InboxPage {
         self.catch_up_answers_room(list, foot, at(most), &deck_colors(p), cx)
     }
 
-    /// How many of a low page's answers share a line, by how wide their words are.
+    /// How many answers share a line, by how wide their words are and the star or icon beside them.
     fn answers_per_line(
         &self,
-        answers: impl Iterator<Item = (String, String, bool)>,
+        answers: impl Iterator<Item = (String, String, f32)>,
         ticks: bool,
         cx: &gpui::App,
     ) -> usize {
@@ -485,14 +492,11 @@ impl InboxPage {
         };
         let answers: Vec<AnswerWords> = answers
             .enumerate()
-            .map(|(place, (label, more, recommended))| {
+            .map(|(place, (label, more, beside))| {
                 let label = wide(&label, FontWeight::MEDIUM, ANSWER_TEXT);
                 let key = crate::hotkey_label::key_cap_label(&answer_key(place));
                 AnswerWords {
-                    label: match recommended {
-                        true => label + RECOMMENDED_STAR_ROOM,
-                        false => label,
-                    },
+                    label: label + beside,
                     more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
                     key: key_over(wide(&key, FontWeight::MEDIUM, 11.0)),
                 }
@@ -558,9 +562,7 @@ impl InboxPage {
             })
     }
 
-    /// A suggestion's Queue it, where its answer stands: always an icon, its name in the tooltip
-    /// (CDXC:Coordinators 2026-12-26 DECISION, native_chat/suggestion_queue.rs), and Comment +
-    /// queue after it.
+    /// A suggestion's Comment + queue or Queue it: its icon and its words, in the middle.
     fn run_queue_line(
         &self,
         place: usize,
@@ -574,10 +576,8 @@ impl InboxPage {
         answer_frame(place, &key, label.clone(), p)
             .justify_center()
             .when(beside, |line| line.flex_1().min_w_0())
-            .child(icon_at(icon, 18.0, p.foreground))
-            .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
-            })
+            .child(icon_at(icon, ANSWER_ICON, p.foreground))
+            .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
     }
 }
 
@@ -598,8 +598,22 @@ pub(super) fn small(words: String, p: &ModalPalette) -> gpui::Div {
         .child(words)
 }
 
+/// What the item is and who it is from, after its rating.
+pub(super) fn from_line(row: &Value, key: &str, from: &str, p: &ModalPalette) -> gpui::Div {
+    let words = crate::app::native_chat::without_rating(row, from);
+    h_flex()
+        .w_full()
+        .gap(at(8.0))
+        .children(row_rating("inbox-run-card-rating", key, row, p))
+        .child(small(masked_string(words), p).min_w_0())
+}
+
 /// An answer's words and what they mean, when that is more.
 pub(super) fn answer_words(answer: &Value) -> (String, String) {
+    if queue_answer_icon(answer).is_some() {
+        let label = ghostex_i18n::tr(text(answer, "label")).to_string();
+        return (label, String::new());
+    }
     let label = masked_string(text(answer, "label"));
     let more = match text(answer, "description") {
         "" => text(answer, "tooltip"),

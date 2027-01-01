@@ -197,6 +197,7 @@ impl ChatHostHandle {
                 last_revision: 0,
                 paused: false,
                 focused: false,
+                window_covered: false,
                 holds_unrecorded_send: holds_unrecorded_send.clone(),
                 oversized: oversized.clone(),
                 taken_sends: taken_sends.clone(),

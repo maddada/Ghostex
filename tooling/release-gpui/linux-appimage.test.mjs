@@ -242,10 +242,14 @@ describe.skipIf(process.platform !== 'linux')('the AppImage launcher', () => {
   }
 
   function launch(root, ...args) {
+    const cleanEnv = { ...process.env };
+    for (const key of ['GHOSTEX_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR']) {
+      delete cleanEnv[key];
+    }
     const result = spawnSync(path.join(root, 'AppRun'), args, {
       encoding: 'utf8',
       env: {
-        ...process.env,
+        ...cleanEnv,
         GHOSTEX_TEST_FDS: path.join(scratch, 'fds'),
         GHOSTEX_TEST_LAUNCH: path.join(scratch, 'launch'),
         HOME: path.join(scratch, 'home'),

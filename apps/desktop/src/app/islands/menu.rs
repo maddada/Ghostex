@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::bar::{FILL_KEYS, menu_trigger};
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
-use super::page_menu::{DUPLICATE, HISTORY, page_rows, wish_of_row};
+use super::page_menu::{DUPLICATE, HISTORY, REOPEN_AT, REOPEN_CLOSED, page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
@@ -122,6 +122,42 @@ impl IslandsStage {
             .toggled_by(menu_trigger(id), press_position(press));
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+        // Commit's row shows the last numbers; the new ones follow (`refresh_button_menu`).
+        let commit = |item: &Value| item["command"]["slot"] == HeaderSlot::Commit.key();
+        if items
+            .as_array()
+            .is_some_and(|items| items.iter().any(commit))
+        {
+            let _ = self
+                .app
+                .update(cx, |app, cx| app.git_refresh_for_header_menu(cx));
+        }
+    }
+
+    /// New Git numbers came: the open menu of a pane's three dots takes them where it stands.
+    fn refresh_button_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tiles: Vec<TileId> = self.bars.borrow().keys().copied().collect();
+        let open = app.read(cx).native_sidebar.menu.as_ref().and_then(|menu| {
+            tiles
+                .into_iter()
+                .find(|id| menu.opened_by(&menu_trigger(*id)))
+        });
+        let Some(Value::Array(rows)) =
+            open.and_then(|id| self.menu_items(DragSource::Tile(id), cx))
+        else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            // The same rows again would close a submenu and undo an armed x.
+            let menu = app.native_sidebar.menu.as_ref();
+            let shown = menu.and_then(|menu| menu.panels.first());
+            if shown.is_some_and(|panel| panel.items != rows) {
+                app.replace_native_sidebar_menu_rows(rows, cx);
+            }
+        });
     }
 
     fn outside_notice_meets_menu(&self, press: Option<Point<Pixels>>, cx: &mut Context<Self>) {
@@ -188,6 +224,18 @@ impl IslandsStage {
                 None => Some(HISTORY),
             };
             let mut rows = page_rows(page.id, first, muted, web && !button, row);
+            if tab.is_some()
+                && let Some(app) = self.app.upgrade()
+            {
+                let app = app.read(cx);
+                let project = app.islands.contents.page(page.id);
+                let any =
+                    project.is_some_and(|page| app.browser_closed_tabs.any(Some(&page.project)));
+                let does = json!({ "do": REOPEN_CLOSED, "content": page.id.0 });
+                let mut reopen = row("Reopen tab", "history", does);
+                reopen["disabled"] = json!(!any);
+                rows.insert(rows.len().min(REOPEN_AT), reopen);
+            }
             // The page on screen, from its pane's own three dots.
             if tab.is_none() && !bare && face.is_some_and(|page| page.live_page) {
                 let find = PageAction::Find;
@@ -358,6 +406,18 @@ impl IslandsStage {
 }
 
 impl GhostexGpuiApp {
+    /// New Git numbers came (`IslandsStage::refresh_button_menu`). Once this update is over: the
+    /// menu's rows are read out of the app.
+    pub(crate) fn refresh_island_button_menu(&mut self, cx: &mut Context<Self>) {
+        if self.native_sidebar.menu.is_none() {
+            return;
+        }
+        let Some(stage) = self.islands.stage.clone() else {
+            return;
+        };
+        cx.defer(move |cx| stage.update(cx, |stage, cx| stage.refresh_button_menu(cx)));
+    }
+
     /// A row of an island's menu was picked.
     pub(crate) fn run_islands_menu_command(
         &mut self,

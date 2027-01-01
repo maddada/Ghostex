@@ -19,15 +19,15 @@ pub use collection_edits::{
     create_collection, move_projects_to_collection, reorder_collection_projects,
 };
 pub use collection_menu::{
-    owns_collection_menu_command, plan_collection_menu_edit, COLLECTION_MENU_COMMAND_TYPE,
-    COLLECTION_MENU_DOCUMENT_ACTIONS,
+    owns_collection_menu_command, plan_collection_menu_edit, plan_ungroup_undo,
+    COLLECTION_MENU_COMMAND_TYPE, COLLECTION_MENU_DOCUMENT_ACTIONS,
 };
 pub use collections::{
     CollectionsDocument, COLLECTIONS_SYNC_DELAY_MS, COLLECTIONS_SYNC_RETRY_DELAY_MS,
 };
 pub use space_editor::{
-    plan_space_editor_result, plan_space_hidden, plan_space_muted, SpaceEditorMode,
-    SpaceEditorResult,
+    plan_space_editor_result, plan_space_hidden, plan_space_muted, plan_space_with_members,
+    SpaceEditorMode, SpaceEditorResult,
 };
 pub use space_edits::{
     apply_space_row_reorder, keep_spaces_across_collection_edit, move_members_to_space,

@@ -1,5 +1,5 @@
-//! Brings one file of another computer here, for Files' Download and the chat's. Blocking: run it
-//! off the main thread.
+//! Saves one file in this computer's Downloads folder, for every Download in the app: one of another
+//! computer, one that is here already, or bytes the app holds. Blocking: run it off the main thread.
 //!
 //! CDXC:Docs 2026-12-22 WHY:
 //! The file is read through the link the phone and Open Externally use (`openLink`,
@@ -22,12 +22,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use ghostex_gx_chat_core::composer::links::private_secret_file;
 use ghostex_i18n::{tr, tr_args};
 use serde_json::{Value, json};
 
 use crate::app::helpers::download_names::{safe_file_name, take_free_name};
 
 const PART_BYTES: u64 = 4 * 1024 * 1024;
+const COPY_PART_BYTES: u64 = 64 * 1024 * 1024;
 /// How much of what came before a drop is read again before the download goes on.
 const TAIL_BYTES: u64 = 64 * 1024;
 /// `RESOURCE_MAX_BYTES` in server/src/project_docs/limits.rs.
@@ -174,10 +176,10 @@ impl DownloadSource<'_> {
                     Err(DownloadError::OtherKind)
                 };
                 match one_file {
-                    // Text, pages and data have a browser link, which also finds a relative path
-                    // and one a chat shortened.
+                    // Text, pages, data, documents and archives have a browser link, which also
+                    // finds a relative path and one a chat shortened.
                     Err(DownloadError::OtherKind | DownloadError::NotFound) => self
-                        .action(json!({ "action": "browserLink", "path": path }))
+                        .action(json!({ "action": "browserLink", "path": path, "download": true }))
                         .map_err(|error| named_file_refused(error, absolute)),
                     answer => answer,
                 }
@@ -266,6 +268,125 @@ pub(crate) fn download(
     if progress.most > 0 && before.0 > progress.most {
         return Err(DownloadError::TooLarge);
     }
+    into_folder(folder, name, progress, |file| {
+        fetch(source, before.0, file, progress)?;
+        if when_connected(progress, Instant::now(), || source.stat())? != before {
+            return Err(changed());
+        }
+        Ok(())
+    })
+}
+
+/// Copies `source`, a file of this computer, into `folder` as [`download`] saves one of another
+/// computer. A file that is there already stays as it is and is the answer.
+pub(crate) fn copy_here(
+    source: &Path,
+    folder: &Path,
+    progress: &DownloadProgress,
+) -> Result<PathBuf, DownloadError> {
+    // Asked before it is opened: opening a pipe would wait for its writer.
+    let metadata = std::fs::metadata(source).map_err(not_read)?;
+    if !metadata.is_file() {
+        return Err(tr("Only files can be downloaded.").into());
+    }
+    refuse_private(&source.canonicalize().map_err(not_read)?)?;
+    let same_folder = source
+        .parent()
+        .and_then(|parent| Some(parent.canonicalize().ok()? == folder.canonicalize().ok()?));
+    if same_folder == Some(true) {
+        return Ok(source.to_path_buf());
+    }
+    let mut from = File::open(source).map_err(not_read)?;
+    remove_leftovers(folder);
+    progress.total.store(metadata.len(), Ordering::Relaxed);
+    let name = source.file_name().unwrap_or_default().to_string_lossy();
+    into_folder(folder, safe_file_name(&name), progress, |file| {
+        keep_rights(file, &metadata);
+        // A part at a time, so it can be cancelled.
+        loop {
+            if progress.cancelled.load(Ordering::Relaxed) {
+                return Err(DownloadError::Cancelled);
+            }
+            let copied =
+                std::io::copy(&mut (&mut from).take(COPY_PART_BYTES), file).map_err(not_saved)?;
+            if copied == 0 {
+                return Ok(());
+            }
+            progress.bytes.fetch_add(copied, Ordering::Relaxed);
+        }
+    })
+}
+
+/// Saves `text`, what Files shows of a file with unsaved edits, in `folder` under the file's
+/// `name`. `original` is the file when it is on this computer.
+pub(crate) fn save_edited(
+    name: &str,
+    original: Option<&Path>,
+    text: &str,
+    folder: &Path,
+    progress: &DownloadProgress,
+) -> Result<PathBuf, DownloadError> {
+    // A file deleted under its edits has no real path any more, and its text is all there is.
+    let original = original.and_then(|path| path.canonicalize().ok());
+    if let Some(original) = &original {
+        refuse_private(original)?;
+    }
+    remove_leftovers(folder);
+    into_folder(folder, safe_file_name(name), progress, |file| {
+        if let Some(metadata) = original.and_then(|path| path.metadata().ok()) {
+            keep_rights(file, &metadata);
+        }
+        file.write_all(text.as_bytes()).map_err(not_saved)
+    })
+}
+
+/// `real` is a path without links: one, or a `..`, may lead to a private lock-link file.
+fn refuse_private(real: &Path) -> Result<(), DownloadError> {
+    if private_secret_file(&real.to_string_lossy()) {
+        return Err(tr("Private files can't be downloaded.").into());
+    }
+    Ok(())
+}
+
+/// Gives the copy no more rights than `original` has: a file only its owner may read stays that
+/// way in Downloads. Before anything is written into it. A drive that keeps no rights of its own
+/// (exFAT, NTFS, some network folders) refuses this and decides them itself, so the copy goes on.
+fn keep_rights(copy: &File, original: &std::fs::Metadata) {
+    #[cfg(unix)]
+    if let Ok(copied) = copy.metadata() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let new_file = copied.permissions().mode() & 0o777;
+        // A program stays one, for its owner.
+        let mode = original.permissions().mode() & (new_file | 0o100) & 0o777;
+        if mode != new_file {
+            let _ = copy.set_permissions(std::fs::Permissions::from_mode(mode));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (copy, original);
+}
+
+/// Saves `bytes` in `folder` as [`download`] saves a file of another computer.
+pub(crate) fn save_here(
+    name: &str,
+    bytes: &[u8],
+    folder: &Path,
+    progress: &DownloadProgress,
+) -> Result<PathBuf, DownloadError> {
+    remove_leftovers(folder);
+    into_folder(folder, safe_file_name(name), progress, |file| {
+        file.write_all(bytes).map_err(not_saved)
+    })
+}
+
+/// Saves what `fill` writes in `folder` as `name`, or `name (1).ext` when that is taken. It has a
+/// hidden name until it is whole, and leaves nothing there when it fails or is cancelled.
+fn into_folder(
+    folder: &Path,
+    name: String,
+    progress: &DownloadProgress,
+    fill: impl FnOnce(&mut File) -> Result<(), DownloadError>,
+) -> Result<PathBuf, DownloadError> {
     let partial = folder.join(format!(".ghostex-{}.part", uuid::Uuid::new_v4().simple()));
     let mut target = None;
     let saved = (|| {
@@ -275,12 +396,9 @@ pub(crate) fn download(
             .create_new(true)
             .open(&partial)
             .map_err(not_saved)?;
-        fetch(source, before.0, &mut file, progress)?;
+        fill(&mut file)?;
         file.sync_all().map_err(not_saved)?;
         drop(file);
-        if when_connected(progress, Instant::now(), || source.stat())? != before {
-            return Err(changed());
-        }
         if progress.cancelled.load(Ordering::Relaxed) {
             return Err(DownloadError::Cancelled);
         }
@@ -313,6 +431,13 @@ fn remove_leftovers(folder: &Path) {
         if ours && old() == Some(true) {
             let _ = std::fs::remove_file(entry.path());
         }
+    }
+}
+
+fn not_read(error: std::io::Error) -> DownloadError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => DownloadError::NotFound,
+        _ => format!("Couldn't read the file: {error}").into(),
     }
 }
 
@@ -592,6 +717,103 @@ mod tests {
             }
         });
         origin
+    }
+
+    /// A private lock-link file is copied by no way in, and a plain file is numbered.
+    #[test]
+    fn a_private_file_is_never_copied() {
+        let root = std::env::temp_dir().join(format!("ghostex-copy-{}", uuid::Uuid::new_v4()));
+        let (secrets, out) = (root.join("secret-requests"), root.join("out"));
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let private = secrets.join("0123456789abcdef0123456789abcdef");
+        std::fs::write(&private, "made up").unwrap();
+        let climbing = out.join("..").join("secret-requests");
+        let mut ways = vec![private.clone(), climbing.join(private.file_name().unwrap())];
+        #[cfg(unix)]
+        {
+            let link = root.join("notes.txt");
+            std::os::unix::fs::symlink(&private, &link).unwrap();
+            ways.push(link);
+        }
+        for way in ways {
+            assert!(copy_here(&way, &out, &DownloadProgress::default()).is_err());
+            let edited = save_edited("notes.txt", Some(&way), "x", &out, &Default::default());
+            assert!(edited.is_err());
+        }
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+
+        let plain = root.join("plan.txt");
+        std::fs::write(&plain, "plan").unwrap();
+        for name in ["plan.txt", "plan (1).txt"] {
+            let saved = copy_here(&plain, &out, &DownloadProgress::default());
+            assert_eq!(saved.ok(), Some(out.join(name)));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Downloading a file with unsaved edits saves them in the copy alone: the file keeps what it
+    /// had, a copy that is there already too, and a file deleted meanwhile still gives its text.
+    #[test]
+    fn unsaved_edits_reach_the_copy_and_never_the_file() {
+        let root = std::env::temp_dir().join(format!("ghostex-edits-{}", uuid::Uuid::new_v4()));
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (file, taken) = (root.join("plan.md"), out.join("plan.md"));
+        std::fs::write(&file, "on disk").unwrap();
+        std::fs::write(&taken, "earlier").unwrap();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let save = |text: &str, progress: &DownloadProgress| {
+            save_edited("plan.md", Some(&file), text, &out, progress).ok()
+        };
+
+        let saved = save("edited ä", &DownloadProgress::default()).unwrap();
+        assert_eq!(saved, out.join("plan (1).md"));
+        assert_eq!(read(&saved), "edited ä");
+        assert_eq!(
+            (read(&file), read(&taken)),
+            ("on disk".into(), "earlier".into())
+        );
+
+        let cancelled = DownloadProgress::default();
+        cancelled.cancelled.store(true, Ordering::Relaxed);
+        assert_eq!(save("cancelled", &cancelled), None);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+        assert_eq!(read(&file), "on disk");
+
+        std::fs::remove_file(&file).unwrap();
+        let saved = save("all there is", &DownloadProgress::default()).unwrap();
+        assert_eq!(read(&saved), "all there is");
+        assert!(!file.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What only the owner may read stays so in Downloads, copied as it is or with unsaved edits.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_gets_no_more_rights_than_the_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!("ghostex-rights-{}", uuid::Uuid::new_v4()));
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let set = |path: &Path, mode| {
+            std::fs::write(path, "x").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let progress = DownloadProgress::default();
+
+        let diary = root.join("diary.txt");
+        set(&diary, 0o600);
+        let copied = copy_here(&diary, &out, &progress).ok().unwrap();
+        let edited = save_edited("diary.txt", Some(&diary), "new", &out, &progress);
+        assert_eq!((mode(&copied), mode(&edited.ok().unwrap())), (0o600, 0o600));
+
+        let tool = root.join("tool.sh");
+        set(&tool, 0o755);
+        let copied = copy_here(&tool, &out, &progress).ok().unwrap();
+        assert_eq!(mode(&copied) & 0o700, 0o700);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A download that goes on after a drop has every byte once, keeps the file that had its name,

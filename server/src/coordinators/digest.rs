@@ -863,10 +863,11 @@ pub fn note_thread_page_published(
     page_id: &str,
     title: &str,
     awaits_seen: bool,
+    asks: bool,
     tags: &[String],
 ) {
     update_self_action(thread, |entry| {
-        if awaits_seen || tags.is_empty() {
+        if awaits_seen || !asks {
             entry
                 .status_pages
                 .push((page_id.to_string(), title.to_string()));
@@ -959,6 +960,21 @@ pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
                 || !entry.status_pages.is_empty()
                 || !entry.question_pages.is_empty()
                 || !entry.status_notes.is_empty())
+    })
+}
+
+/// Whether `thread` finished its item or asked the user in its current turn: that is its word for
+/// the turn (worker_words.rs), read without taking the turn's self-actions.
+pub fn peek_thread_finished_or_asked(thread: &SessionKey) -> bool {
+    let store = self_actions_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now_ms = now_epoch_ms();
+    store.map.get(thread).is_some_and(|entry| {
+        entry.is_active(now_ms)
+            && (entry.item_done_ref.is_some()
+                || !entry.question_pages.is_empty()
+                || !entry.asks.is_empty())
     })
 }
 
@@ -1083,12 +1099,10 @@ pub fn record_forwarded_ask_echo(
 }
 
 /// Returns true and consumes the entry when `text` is solely the redundant chat echo of a
-/// thread-ask answer that was already delivered directly to its worker thread.
+/// thread-ask answer that was already delivered directly to its worker thread, the note on its next
+/// line included.
 pub fn consume_forwarded_ask_echo(coordinator: &SessionKey, text: &str) -> bool {
     let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') {
-        return false;
-    }
     let Some((head, body)) = trimmed.split_once(':') else {
         return false;
     };

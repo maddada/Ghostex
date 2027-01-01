@@ -154,7 +154,7 @@ pub fn pick_computer<'a>(
     match matches.as_slice() {
         [one] => Ok(Some(one)),
         [] => Err(CliError::Other(if computers.is_empty() {
-            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect one and open it in the sidebar.".to_string()
+            "No computer is connected to this one. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
         } else {
             format!(
                 "No connected computer is called \"{wanted}\". Connected: {}.",
@@ -180,15 +180,215 @@ fn describe(computers: &[ConnectedComputer]) -> String {
         .join(", ")
 }
 
-/// The target for `--computer <wanted>`, or `None` when it names this computer.
-pub(crate) fn computer_flag_target(local: &Target, wanted: &str) -> CliResult<Option<Target>> {
+/// The connected computer and relay target for `--computer <wanted>`, or `None` when it names
+/// this computer. Applies the exact same lookup and Agent access checks as `ghostex sessions --computer`.
+pub fn resolve_computer_target(
+    local: &Target,
+    wanted: &str,
+) -> CliResult<Option<(ConnectedComputer, Target)>> {
     let this_server_id = super::rpc::local_gxserver_server_id();
     let computers = connected_computers(local);
     let Some(computer) = pick_computer(&computers, wanted, this_server_id.as_deref())? else {
         return Ok(None);
     };
     require_agent_access(computer)?;
-    Ok(Some(relay_target(local, &computer.server_id)))
+    let target = relay_target(local, &computer.server_id);
+    Ok(Some((computer.clone(), target)))
+}
+
+/// The target for `--computer <wanted>`, or `None` when it names this computer.
+pub(crate) fn computer_flag_target(local: &Target, wanted: &str) -> CliResult<Option<Target>> {
+    Ok(resolve_computer_target(local, wanted)?.map(|(_, target)| target))
+}
+
+/// Fetches `/api/health/server` from a connected computer through the local relay, surfacing
+/// relay and remote errors cleanly instead of swallowing non-2xx responses.
+pub fn fetch_remote_health(
+    target: &Target,
+    computer: &ConnectedComputer,
+    timeout_ms: u64,
+) -> CliResult<Value> {
+    ghostex_paths::loopback_owner::check_url(&target.base_url)
+        .map_err(|error| CliError::Other(error.to_string()))?;
+    let url = format!(
+        "{}/api/health/server?protocolVersion={}",
+        target.base_url,
+        super::rpc::GXSERVER_PROTOCOL_VERSION
+    );
+    let response = crate::http_agent::answering_agent()
+        .get(&url)
+        .header("authorization", format!("Bearer {}", target.token))
+        .header(
+            crate::constants::GXSERVER_PROTOCOL_HEADER,
+            super::rpc::GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .config()
+        .timeout_global(Some(Duration::from_millis(timeout_ms.max(1))))
+        .build()
+        .call();
+    match response {
+        Ok(reply) => {
+            let (ok, status, body) = super::rpc::status_and_json_body(reply);
+            if ok {
+                return body.ok_or_else(|| {
+                    CliError::Other(format!(
+                        "{} ({}) returned an unreadable health response.",
+                        computer.name, computer.server_id
+                    ))
+                });
+            }
+            if let Some(body) = body {
+                return Err(super::rpc::rpc_error(body));
+            }
+            Err(CliError::Other(format!(
+                "{} ({}) returned HTTP {status} for /api/health/server.",
+                computer.name, computer.server_id
+            )))
+        }
+        Err(error) => Err(CliError::Connection(format!(
+            "Could not reach {} ({}): {error}",
+            computer.name, computer.server_id
+        ))),
+    }
+}
+
+/// Refuses non-local `--server` on commands that cannot target another server directly, and
+/// refuses combining `--computer` with `--server`.
+pub fn refuse_non_local_server(args: &[String], command: &str) -> CliResult<()> {
+    let has_computer = explicit_computer_arg(args)?.is_some();
+    if let Some(server) = explicit_server_arg(args)? {
+        if has_computer {
+            return Err(CliError::Other(
+                "Use --computer or --server, not both.".to_string(),
+            ));
+        }
+        if server != "local" {
+            return Err(CliError::Other(format!(
+                "{command} reads local state on this computer and cannot target --server {server}."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Reads an explicit `--computer <name>` or `--computer=<name>` flag before `--`.
+/// Returns an error when `--computer` is present without a computer name so no command silently
+/// falls back to this computer.
+pub fn explicit_computer_arg(args: &[String]) -> CliResult<Option<String>> {
+    explicit_flag_arg(
+        args,
+        "--computer",
+        "--computer requires a computer name or server id.",
+    )
+}
+
+/// Reads an explicit `--server <target>` or `--server=<target>` flag before `--`.
+pub fn explicit_server_arg(args: &[String]) -> CliResult<Option<String>> {
+    explicit_flag_arg(
+        args,
+        "--server",
+        "--server requires a server profile or address.",
+    )
+}
+
+fn explicit_flag_arg(
+    args: &[String],
+    flag: &str,
+    missing_error: &str,
+) -> CliResult<Option<String>> {
+    let prefix = format!("{flag}=");
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--" {
+            break;
+        }
+        if let Some(inline) = arg.strip_prefix(&prefix) {
+            let trimmed = inline.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Other(missing_error.to_string()));
+            }
+            return Ok(Some(trimmed.to_string()));
+        }
+        if arg == flag {
+            let Some(next) = args
+                .get(index + 1)
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty() && !value.starts_with("--"))
+            else {
+                return Err(CliError::Other(missing_error.to_string()));
+            };
+            return Ok(Some(next.to_string()));
+        }
+        index += 1;
+    }
+    Ok(None)
+}
+
+fn check_other_computer(
+    args: &[String],
+    command: &str,
+    this_server_id: Option<&str>,
+    this_name: &str,
+    connected: impl FnOnce() -> Vec<ConnectedComputer>,
+) -> CliResult<()> {
+    let Some(wanted) = explicit_computer_arg(args)? else {
+        return Ok(());
+    };
+    let trimmed = wanted.trim();
+    if matches!(trimmed, "local" | "this") || Some(trimmed) == this_server_id {
+        return Ok(());
+    }
+    let lower = name_key(trimmed);
+    if lower == name_key(this_name) {
+        let same_name: Vec<ConnectedComputer> = connected()
+            .into_iter()
+            .filter(|c| name_key(&c.name) == lower)
+            .collect();
+        if same_name.is_empty() {
+            return Ok(());
+        }
+        let this_id = this_server_id
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        return Err(CliError::Other(format!(
+            "{command} only runs on this computer, and \"{wanted}\" also matches a connected computer ({}). Use `--computer this` or this computer's server id{this_id} to target this computer.",
+            describe(&same_name)
+        )));
+    }
+    Err(CliError::Other(format!(
+        "{command} only runs on this computer and cannot target \"{wanted}\" via --computer. Run it on {wanted} directly."
+    )))
+}
+
+/// Refuses `--computer <other>` on commands that only act on this computer, so passing
+/// `--computer` never silently reads or changes this computer's state.
+pub fn refuse_other_computer(args: &[String], command: &str) -> CliResult<()> {
+    if explicit_computer_arg(args)?.is_none() {
+        return Ok(());
+    }
+    let this_server_id = super::rpc::local_gxserver_server_id();
+    let this_name = crate::connected_computers::this_computer_name();
+    check_other_computer(args, command, this_server_id.as_deref(), &this_name, || {
+        super::rpc::resolve_local_gxserver_target()
+            .ok()
+            .map(|local| connected_computers(&local))
+            .unwrap_or_default()
+    })
+}
+
+/// Refuses `--computer <other>` and non-local `--server` on commands that read or modify local
+/// files or OS state directly on this computer.
+pub fn refuse_other_computer_or_server(args: &[String], command: &str) -> CliResult<()> {
+    refuse_other_computer(args, command)?;
+    if let Some(server) = explicit_server_arg(args)? {
+        if server != "local" {
+            return Err(CliError::Other(format!(
+                "{command} reads local state on this computer and cannot target --server {server}."
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A computer whose Agent access switch is off is refused here, plainly, before a verb looks for
@@ -202,12 +402,12 @@ fn require_agent_access(computer: &ConnectedComputer) -> CliResult<()> {
     }
     if super::server_links_cli::is_server_link(&computer.server_id) {
         return Err(CliError::Other(format!(
-            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or from its ••• menu in Settings > Devices > Pairing & access.",
+            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or from its ⋯ menu under Paired computers in Settings > Devices.",
             name = computer.name
         )));
     }
     Err(CliError::Other(format!(
-        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on from {name}'s ••• menu in Settings > Devices > Saved computers on the computer that connected to the other.",
+        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on in Settings > Devices: click {name} and turn on Agents can use it on the computer that connected to the other.",
         name = computer.name
     )))
 }
@@ -302,6 +502,9 @@ fn session_on_another_computer_hint(args: &[String]) -> Option<String> {
     let local = super::rpc::resolve_local_gxserver_target().ok()?;
     let this_server_id = super::rpc::local_gxserver_server_id();
     let computers = connected_computers(&local);
+    // Bound each error-hint probe so an offline/busy computer never enters the 5-minute busy retry.
+    let mut probe_flags = Flags::default();
+    probe_flags.insert_text("timeout", "3000");
     let (found, named) = locate_session_elsewhere(
         reference,
         this_server_id.as_deref(),
@@ -315,7 +518,7 @@ fn session_on_another_computer_hint(args: &[String]) -> Option<String> {
                 &target,
                 "/api/findSessions",
                 &json!({ "selector": routing_id }),
-                &Flags::default(),
+                &probe_flags,
             )
             .ok()
         },
@@ -330,7 +533,7 @@ fn locate_session_elsewhere<'a>(
     reference: &str,
     this_server_id: Option<&str>,
     computers: &'a [ConnectedComputer],
-    find: impl Fn(Option<&str>, &str) -> Option<Value>,
+    find: impl Fn(Option<&str>, &str) -> Option<Value> + Sync,
 ) -> Option<(Vec<(&'a ConnectedComputer, Option<String>)>, String)> {
     let mut parts = reference.split(':');
     let (server_id, project_id, session_id) = (parts.next()?, parts.next()?, parts.next()?);
@@ -365,14 +568,28 @@ fn locate_session_elsewhere<'a>(
     if session_in(find(None, &routing_id)) != Some(None) {
         return None;
     }
-    let found: Vec<_> = computers
+    let eligible: Vec<&'a ConnectedComputer> = computers
         .iter()
         .filter(|computer| computer.agent_access && computer.waiting.is_none())
-        .filter_map(|computer| {
-            let title = session_in(find(Some(&computer.server_id), &routing_id))??;
-            Some((computer, Some(title).filter(|title| !title.is_empty())))
-        })
         .collect();
+    let found: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = eligible
+            .into_iter()
+            .map(|computer| {
+                let routing_id = routing_id.as_str();
+                let find = &find;
+                scope.spawn(move || (computer, find(Some(&computer.server_id), routing_id)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| {
+                let (computer, answer) = handle.join().ok()?;
+                let title = session_in(answer)??;
+                Some((computer, Some(title).filter(|title| !title.is_empty())))
+            })
+            .collect()
+    });
     if found.is_empty() {
         return None;
     }
@@ -698,5 +915,91 @@ mod tests {
         );
         assert_eq!(target.token, "local-token");
         assert!(!super::super::rpc::is_local_gxserver_target(&target));
+    }
+
+    #[test]
+    fn refuse_other_computer_blocks_remote_and_missing_values_but_allows_local_and_child_args() {
+        let s = |items: &[&str]| items.iter().map(|v| (*v).to_string()).collect::<Vec<_>>();
+        assert!(refuse_other_computer(&s(&["list"]), "ghostex settings list").is_ok());
+        assert!(refuse_other_computer(
+            &s(&["list", "--computer", "this"]),
+            "ghostex settings list"
+        )
+        .is_ok());
+        assert!(
+            refuse_other_computer(&s(&["list", "--computer=local"]), "ghostex settings list")
+                .is_ok()
+        );
+        // Flags after `--` belong to a child command, not Ghostex.
+        assert!(refuse_other_computer(
+            &s(&["--", "tool", "--computer", "Mac16"]),
+            "ghostex settings list"
+        )
+        .is_ok());
+
+        let err = refuse_other_computer(
+            &s(&["list", "--computer", "Mac16"]),
+            "ghostex settings list",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("ghostex settings list"), "{err}");
+        assert!(err.contains("Mac16"), "{err}");
+
+        let err = refuse_other_computer(&s(&["list", "--computer=Mac16"]), "ghostex settings list")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Mac16"), "{err}");
+
+        let err = refuse_other_computer(&s(&["list", "--computer"]), "ghostex settings list")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--computer requires"), "{err}");
+
+        let err = refuse_other_computer_or_server(
+            &s(&["list", "--server", "ssh://mac16"]),
+            "ghostex settings list",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("--server ssh://mac16"), "{err}");
+        assert!(refuse_other_computer_or_server(
+            &s(&["list", "--server", "local"]),
+            "ghostex settings list"
+        )
+        .is_ok());
+
+        // Own name is allowed only when no connected computer shares that name.
+        assert!(check_other_computer(
+            &s(&["set", "chatEnterSends", "true", "--computer", "Omarchy"]),
+            "ghostex settings set",
+            Some("S9l"),
+            "Omarchy",
+            Vec::new,
+        )
+        .is_ok());
+
+        // When a connected computer has the same name as this one, refuse and ask for server id.
+        let err = check_other_computer(
+            &s(&["set", "chatEnterSends", "true", "--computer", "Omarchy"]),
+            "ghostex settings set",
+            Some("S9l"),
+            "Omarchy",
+            computers,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("Omarchy (S4k)"), "{err}");
+        assert!(err.contains("server id (S9l)"), "{err}");
+
+        // Explicit own server id still targets this computer even when names collide.
+        assert!(check_other_computer(
+            &s(&["set", "chatEnterSends", "true", "--computer", "S9l"]),
+            "ghostex settings set",
+            Some("S9l"),
+            "Omarchy",
+            computers,
+        )
+        .is_ok());
     }
 }

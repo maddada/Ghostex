@@ -86,6 +86,9 @@ mod terminal_wheel;
 mod ui_fonts;
 mod web_owner_keys;
 
+#[cfg(all(test, not(target_family = "wasm")))]
+ghostex_paths::isolate_test_process!("ghostex-gpui-web");
+
 // Linux-only window identity on the desktop; a canvas has neither.
 fn gpui_platform_window_app_id() -> Option<String> {
     None

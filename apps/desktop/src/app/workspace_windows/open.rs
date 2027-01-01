@@ -117,9 +117,71 @@ fn default_workspace_window_bounds(cx: &App) -> WindowBounds {
     WindowBounds::centered(size(px(1280.0 / cx.zoom()), px(820.0 / cx.zoom())), cx)
 }
 
+/// How long Ghostex waits before each new try to open its first window.
+const FIRST_WINDOW_RETRIES: [std::time::Duration; 4] = [
+    std::time::Duration::from_millis(300),
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+];
+
+/// The first window could not be opened: waits and starts over, or gives up after the last try. The
+/// wait runs in the app's own loop, because Windows hands a new graphics device over as a message.
+fn try_first_window_again(tried: usize, error: &anyhow::Error, cx: &mut App) {
+    let Some(wait) = FIRST_WINDOW_RETRIES.get(tried) else {
+        no_first_window(error)
+    };
+    eprintln!("Ghostex: the first window could not be opened, trying again: {error:#}");
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(*wait).await;
+        cx.update(|cx| open_saved_windows(tried + 1, cx));
+    })
+    .detach();
+}
+
+/// Ghostex can't go on without a first window: says so in plain words and quits.
+///
+/// CDXC:PlatformSupport 2027-01-01 DECISION:
+/// The user picked "Retry, then show a plain message" for GitHub #3626: right after Windows woke or its graphics driver restarted, the graphics card refused the first window for a moment, and Ghostex closed without a word.
+fn no_first_window(error: &anyhow::Error) -> ! {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        eprintln!("Ghostex: the first window could not be opened: {error:#}");
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+        let title = wide("Ghostex");
+        let body = wide(&ghostex_i18n::tr(
+            "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.",
+        ));
+        // On a thread of its own: the message's own loop would otherwise run the app's events while
+        // the app is in the middle of this one.
+        let shown = std::thread::spawn(move || {
+            // SAFETY: both texts end with a zero and outlive the call, which returns when it is closed.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    body.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                )
+            };
+        });
+        let _ = shown.join();
+        std::process::exit(1)
+    }
+    // Elsewhere the crash report says what happened.
+    #[cfg(not(target_os = "windows"))]
+    panic!("failed to open GPUI window: {error:#}")
+}
+
 /// Launch: every window open when the app last quit comes back where it was, the first one as the
 /// lead and the key window; the others open behind it without taking focus.
 pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
+    open_saved_windows(0, cx);
+}
+
+/// `tried`: how often the first window could not be opened before.
+fn open_saved_windows(tried: usize, cx: &mut App) {
     let mut lead_window = None;
     for (index, slot) in saved_workspace_window_slots().into_iter().enumerate() {
         let lead = index == 0;
@@ -127,12 +189,30 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             Some((window_bounds, display_id)) => (window_bounds, Some(display_id)),
             None => (default_workspace_window_bounds(cx), None),
         };
+        // Asked before the window opens and changes the answer.
+        #[cfg(target_os = "linux")]
+        let in_use = (display_id.is_some() && matches!(window_bounds, WindowBounds::Windowed(_)))
+            .then(crate::linux_hyprland::usable_areas::workspace_in_use)
+            .flatten();
         let mut options = workspace_window_options(window_bounds, display_id, cx);
         options.focus = lead;
         let opened =
             open_workspace_window(options, WorkspaceWindowStart::Restore { slot, lead }, cx);
+        #[cfg(target_os = "linux")]
+        if let (Some(in_use), Ok(window)) = (in_use, &opened) {
+            let _ = window.update(cx, |_, window, _| {
+                crate::app::window::screen_points::return_to(
+                    window,
+                    window_bounds.get_bounds(),
+                    in_use,
+                )
+            });
+        }
         if lead {
-            lead_window = Some(opened.expect("failed to open GPUI window"));
+            match opened {
+                Ok(window) => lead_window = Some(window),
+                Err(error) => return try_first_window_again(tried, &error, cx),
+            }
         }
     }
     write_workspace_windows_manifest();
@@ -229,6 +309,31 @@ fn cascaded_workspace_window_bounds(
     )
 }
 
+/// The second look at menus that stayed open while `window` lost the focus
+/// (`floating_reveal_took_focus_along`): with no window of Ghostex active by then, the user went to
+/// another app, and they close as they would have.
+#[cfg(target_os = "linux")]
+fn close_menus_unless_focus_returns(window: &Window, cx: &mut gpui::Context<GhostexGpuiApp>) {
+    let window = gpui::Window::window_handle(window);
+    cx.spawn(async move |app, cx| {
+        cx.background_executor()
+            .timer(crate::app::floating_reveal::model::FLOATING_REVEAL_FOCUS_RETURNS)
+            .await;
+        let _ = window.update(cx, |_, window, cx| {
+            if cx.active_window().is_some() {
+                return;
+            }
+            let _ = app.update(cx, |app, cx| {
+                if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                    app.close_gpui_titlebar_popup(None, window, cx);
+                }
+                app.dismiss_native_sidebar_menu(cx);
+            });
+        });
+    })
+    .detach();
+}
+
 /// Opens one workspace window.
 pub(crate) fn open_workspace_window(
     options: WindowOptions,
@@ -248,6 +353,8 @@ pub(crate) fn open_workspace_window(
     CEF startup must run after GPUI completes the first frame because initializing native Chromium children during root construction can stall the GPUI launch path without producing helper processes. The first frame only installs the listener that starts CEF when a web view is shown, then explicitly refreshes the window so the sidebar and browser elements enter the normal GPUI layout pass.
     */
     cx.open_window(options, move |window, cx| {
+        // Capture places its button before the first frame.
+        crate::app::app_zoom::set_display_scale(window);
         if activate {
             window.activate_window();
         }
@@ -347,6 +454,8 @@ pub(crate) fn open_workspace_window(
                 app.start_gpui_spaceo_health_watch(cx);
                 // The last run's crash, if it crashed (crash_report_modal_lifecycle.rs).
                 app.offer_pending_crash_report(cx);
+                app.tell_downgrade_story(cx);
+                app.show_whats_new_once(cx);
                 #[cfg(target_os = "linux")]
                 app.offer_interface_scale_reset_for_display_scale(cx);
             }
@@ -429,7 +538,14 @@ pub(crate) fn open_workspace_window(
                     // Keep the Resources popup open across brief OS focus shifts (such as Hyprland /
                     // macOS screenshot tools or inspecting a PID in a terminal); clicking back in
                     // the main Ghostex window or pressing Escape still closes it.
-                    if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                    let menus_stay = app.floating_reveal_took_focus_along();
+                    #[cfg(target_os = "linux")]
+                    if menus_stay {
+                        close_menus_unless_focus_returns(window, cx);
+                    }
+                    if !menus_stay
+                        && !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources)
+                    {
                         app.close_gpui_titlebar_popup(None, window, cx);
                     }
                     // A sidebar tooltip and the Main Hub card beside the sidebar go with the
@@ -465,7 +581,9 @@ pub(crate) fn open_workspace_window(
                         app.dispatch_gpui_sidebar_dismiss_context_menus(cx);
                     }
                     #[cfg(not(target_os = "macos"))]
-                    app.dismiss_native_sidebar_menu(cx);
+                    if !menus_stay {
+                        app.dismiss_native_sidebar_menu(cx);
+                    }
                 } else {
                     #[cfg(target_os = "macos")]
                     let source_focus = app.source_workarea_cef_menu_passthrough_active;

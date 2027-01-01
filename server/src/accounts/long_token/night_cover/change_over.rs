@@ -24,21 +24,35 @@ use super::*;
 /// spend the key that is being locked away. So it does that first.
 const KEY_ENDS_SOON: chrono::Duration = chrono::Duration::minutes(15);
 
-/// The accounts whose change waits until `~/.claude` is another account's, or its sign-in ends.
-static ON_DEFAULT_LOGIN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The accounts that have no replaceable normal sign-in in a Claude Swap slot right now:
+/// paused/missing accounts, accounts running on `~/.claude`, or accounts with no slot / signed-out
+/// slot. Keeps `is_due` / `next_look` from polling every 15 s when nothing can change over.
+///
+/// CDXC:AgentProviders 2026-12-29 WHY:
+/// `begin` previously returned early on a missing `cswap` slot before inserting into
+/// `ON_DEFAULT_LOGIN`, leaving `change_over::any_due()` permanently true and locking
+/// `night_cover`'s loop at 15 s (W1457).
+static NOT_DUE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-fn on_default_login() -> MutexGuard<'static, BTreeSet<String>> {
-    ON_DEFAULT_LOGIN.lock().unwrap_or_else(|e| e.into_inner())
+fn not_due() -> MutexGuard<'static, BTreeSet<String>> {
+    NOT_DUE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn forget_not_due(id: &str) {
+    not_due().remove(id);
 }
 
 /// The one-year sign-in takes the normal one's place here as soon as the chats are idle.
 pub(in super::super) fn is_due(id: &str) -> bool {
-    tokens::here(id).is_some_and(|here| here.changes) && !on_default_login().contains(id)
+    tokens::here(id).is_some_and(|here| here.changes) && !not_due().contains(id)
 }
 
-/// Any account that waits for an idle moment.
-pub(super) fn any_due() -> bool {
-    tokens::uses_here().iter().any(|id| is_due(id))
+/// Any account that waits for an idle moment. Takes the caller's `saved` guard so `next_look`
+/// never re-locks `SAVED`.
+pub(super) fn any_due(saved: &Option<Saved>) -> bool {
+    tokens::uses_here()
+        .iter()
+        .any(|id| is_due(id) && !waits_in(saved, id))
 }
 
 /// Changes every account over that is picked for it and idle now.
@@ -57,25 +71,31 @@ pub(super) fn begin_due(state: &AppState, db: &Connection) {
 fn begin(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
     let home = &state.paths.home_dir;
     let Some(account) = account(db, id)?.filter(|account| !account.user_disabled) else {
+        not_due().insert(id.to_string());
         return Ok(());
     };
+    if runs_on_default_login(home, &account) {
+        not_due().insert(id.to_string());
+        return Ok(());
+    }
     // Signed out, or never signed in here: `begin_due` in night_cover.rs does those.
     let Some(row) = receive::swap_row(home, &account.identity) else {
+        not_due().insert(id.to_string());
         return Ok(());
     };
     match receive::login(home, &row)? {
         Login::SignIn => {}
         Login::Token(sha) => {
+            not_due().remove(id);
             tokens::change_is_over(&state.paths, id);
             return adopt(state, db, id, &sha).map(|_| ());
         }
-        Login::Nothing | Login::SignedOut => return Ok(()),
+        Login::Nothing | Login::SignedOut => {
+            not_due().insert(id.to_string());
+            return Ok(());
+        }
     }
-    if runs_on_default_login(home, &account) {
-        on_default_login().insert(id.to_string());
-        return Ok(());
-    }
-    on_default_login().remove(id);
+    not_due().remove(id);
     if usable_token(state, id).is_none()
         || waits(id)
         || !crate::agent_data_access::sign_ins_allowed()
@@ -110,7 +130,8 @@ pub(super) fn can_replace(
     account: &SavedAccount,
 ) -> Result<bool, DomainStateError> {
     let home = &state.paths.home_dir;
-    if !is_due(&account.id) || waits(&account.id) || runs_on_default_login(home, account) {
+    let picked = tokens::here(&account.id).is_some_and(|here| here.changes);
+    if !picked || waits(&account.id) || runs_on_default_login(home, account) {
         return Ok(false);
     }
     match receive::swap_row(home, &account.identity) {
@@ -121,7 +142,10 @@ pub(super) fn can_replace(
 
 /// Whether the last try is too short ago.
 fn waits(id: &str) -> bool {
-    let saved = saved();
+    waits_in(&saved(), id)
+}
+
+fn waits_in(saved: &Option<Saved>, id: &str) -> bool {
     let wait = saved.as_ref().and_then(|saved| saved.waits.get(id));
     wait.is_some_and(|wait| wait.until > Utc::now())
 }
@@ -153,13 +177,17 @@ fn replace(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainSt
         return Ok(false);
     };
     let repo = DomainRepository::new(db, &state.metadata.server_id);
-    let running = running_chats(state, &repo, &store::read(db)?, id)?;
+    let registry = store::read(db)?;
+    let running = running_chats(state, &repo, &registry, id)?;
     if running.iter().any(|(_, busy)| *busy) {
         return Ok(false);
     }
     if is_right(state, db, &account, &token)? != Some(true) {
         return Ok(false);
     }
+    let Some((running, switch_guards)) = lock_idle_chats(state, &repo, &registry, id)? else {
+        return Ok(false);
+    };
     for (session, _) in &running {
         // Stored first, so it is started again whatever happens next.
         let stored = change(db, |saved| {
@@ -175,6 +203,7 @@ fn replace(state: &AppState, db: &Connection, id: &str) -> Result<bool, DomainSt
         endpoint::cycle(state, &repo, session, "/api/sleepSession")?;
         forget_screen(state, session);
     }
+    drop(switch_guards);
     if receive::swap_row(home, &account.identity)
         .is_some_and(|row| !restore::wait_until_quiet(home, &row.slot))
     {

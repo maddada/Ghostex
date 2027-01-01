@@ -22,6 +22,9 @@ pub struct LauncherAgent {
     /// The HUD's `cliMissing`: gxserver found no CLI for this built-in agent on its computer.
     /// False when it is installed or the check can't tell (a custom command, an older gxserver).
     pub cli_missing: bool,
+    /// The HUD's `grokAccounts`: Grok Build has several accounts there. One sign-in, or an older
+    /// gxserver, offers nothing to choose.
+    pub grok_accounts: bool,
 }
 
 impl LauncherAgent {
@@ -31,6 +34,7 @@ impl LauncherAgent {
             return None;
         }
         super::account_provider(&self.agent_id, self.icon.as_deref())
+            .filter(|provider| *provider != "grok" || self.grok_accounts)
     }
 }
 
@@ -98,11 +102,28 @@ pub struct MenuHost {
     pub agentbox_locations: Vec<crate::agentbox::AgentboxLocation>,
     /// The window can switch to Gx Air: the desktop app with that beta turned on.
     pub gx_air_offered: bool,
+    /// The app has Ghostex Flow on this system, so Classic's menu can lead there.
+    pub flow_offered: bool,
+    /// Nobody made a Space yet, so the menu offers one: without a Space nothing else in the sidebar
+    /// speaks of them (sidebar_view/space_start.rs). False for a page in a browser.
+    pub new_space_offered: bool,
     /// True when the Browser view tab is hidden in Settings, so menus omit Browser rows.
     pub browser_view_tab_hidden: bool,
 }
 
 impl MenuHost {
+    /// Whether the computer of `group_id`'s project keeps several Grok Build accounts.
+    pub fn grok_accounts(&self, group_id: &str) -> bool {
+        let remote = ProjectKey::parse_sidebar_group_id(group_id)
+            .is_some_and(|project| project.machine.remote_id().is_some());
+        let agents = match self.remote_launcher_for_group(group_id) {
+            Some(launcher) => &launcher.agents,
+            None if remote => return false,
+            None => &self.agents,
+        };
+        agents.iter().any(|agent| agent.grok_accounts)
+    }
+
     /// The host a menu of `group_id`'s project reads: this one for a project of this computer, and
     /// for a project on another computer this one with that computer's own agents and default.
     /// A computer whose HUD has not been read yet offers no agents rather than this computer's.
@@ -140,7 +161,8 @@ impl MenuHost {
     /// Whether every field that affects shared project menus and header actions matches `other`.
     /// Excludes `remote_launchers` (checked per-group via [`Self::remote_launcher_for_group`]) and
     /// fields read only by the sidebar's More / section menus (`keep_awake_*`,
-    /// `machine_connected`, `app_lifecycle`, `menu_panels`, `gx_air_offered`).
+    /// `machine_connected`, `app_lifecycle`, `menu_panels`, `gx_air_offered`, `flow_offered`,
+    /// `new_space_offered`).
     ///
     /// Exhaustive destructuring ensures any new field added to [`MenuHost`] must be classified.
     pub fn eq_group_shared(&self, other: &Self) -> bool {
@@ -159,6 +181,8 @@ impl MenuHost {
             menu_panels: _,
             agentbox_locations,
             gx_air_offered: _,
+            flow_offered: _,
+            new_space_offered: _,
             browser_view_tab_hidden,
         } = self;
         *agents == other.agents
@@ -190,6 +214,8 @@ impl MenuHost {
             menu_panels,
             agentbox_locations: _,
             gx_air_offered,
+            flow_offered,
+            new_space_offered,
             browser_view_tab_hidden: _,
         } = self;
         *keep_awake_supported == other.keep_awake_supported
@@ -198,6 +224,8 @@ impl MenuHost {
             && *app_lifecycle == other.app_lifecycle
             && *menu_panels == other.menu_panels
             && *gx_air_offered == other.gx_air_offered
+            && *flow_offered == other.flow_offered
+            && *new_space_offered == other.new_space_offered
     }
 
     /// The agent a launch at `place` starts: its remembered agent while that agent is still offered,

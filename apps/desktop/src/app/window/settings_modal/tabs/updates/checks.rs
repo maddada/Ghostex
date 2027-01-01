@@ -95,7 +95,7 @@ impl UpdatesTab {
             options
                 .iter()
                 .find(|option| option.value == value)
-                .map(|option| option.label.clone())
+                .map(|option| ghostex_i18n::tr(&option.label).to_string())
                 .unwrap_or_default()
         };
         let chosen: Vec<String> = ROWS
@@ -106,13 +106,13 @@ impl UpdatesTab {
         let summary = if chosen.iter().all(|value| *value == chosen[0]) {
             label_of(&chosen[0])
         } else {
-            "Set per kind".to_string()
+            ghostex_i18n::tr("Set per kind").to_string()
         };
         let header = settings_fold_row(
             p,
             FoldRow {
                 id: "settings-updates-checks-fold".into(),
-                label: "Checking for updates".into(),
+                label: ghostex_i18n::tr("Checking for updates").into(),
                 open,
                 frame: FoldFrame::PanelHeader,
                 trailing: (!open).then(|| {
@@ -123,7 +123,8 @@ impl UpdatesTab {
                         .child(summary)
                         .into_any_element()
                 }),
-                held_open: searching.then_some("Open while the search matches settings in it."),
+                held_open: searching
+                    .then(|| ghostex_i18n::tr("Open while the search matches settings in it.")),
             },
             |tab: &mut Self, _window, cx| {
                 tab.checks_open = !tab.checks_open;
@@ -182,9 +183,9 @@ impl UpdatesTab {
                     .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child(
+                    .child(ghostex_i18n::tr(
                         "Agents turned off in Settings > Agents are never checked. Check now always checks everything.",
-                    ),
+                    )),
             );
         }
         Some(panel.into_any_element())

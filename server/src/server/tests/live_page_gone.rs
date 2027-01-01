@@ -1,5 +1,5 @@
 //! A Live page whose files Ghostex deleted: its card never waits again, in no chat, and its address
-//! opens the newer version or says why it is gone.
+//! opens the newer version or says why it is gone. And one nobody answered, which goes on waiting.
 
 use super::*;
 use std::time::{Duration, SystemTime};
@@ -251,4 +251,55 @@ async fn cards_of_pages_deleted_before_notes_existed_are_settled() {
         crate::session_chat_resources::read_entries(&db, &chat.project_id, &chat.session_id);
     assert_eq!(stored[0].status, "withdrawn");
     assert_eq!(chat.status(&id), "withdrawn");
+}
+
+/// A thread's report lists the page's open questions, and gxserver puts its note under the report:
+/// the page waits until the user answers, and so does the version that replaces it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_threads_report_with_a_note_under_it_never_answers_a_page() {
+    let chat = Chat::new();
+    let row = |id: &str, text: String| {
+        let line = json!({ "type": "user", "uuid": id, "sessionId": "chat",
+            "timestamp": chrono::Utc::now().to_rfc3339(), "message": { "role": "user", "content": text } });
+        let path = chat.temp.path().join("chat.jsonl");
+        let before = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::write(path, format!("{before}{line}\n")).expect("transcript");
+    };
+    let tag = |id: &str| {
+        // Reading its status is what brings the chat's entries up to date here.
+        chat.status(id);
+        let db = open_gxserver_database(&chat.state.paths).expect("db");
+        crate::session_chat_resources::read_entries(&db, &chat.project_id, &chat.session_id)
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .expect("the page's entry")
+            .tags[0]
+            .clone()
+    };
+    let report = |tag: &str| {
+        let report = format!(
+            "Ghostex thread report: finished its turn. Its final message:\n\n- Two questions wait:\n  - {tag}: Which one? I recommend A.\n\n\
+            Message from another agent\nAgent: Claude\nSession: Menu\nSession ID: G1abc\nAgent ID: claude\nAgent Session ID: x\nReply to: S1:P1:G1abc"
+        );
+        ghostex_gx_chat_core::session::appended_notes::with_system_notes(
+            &report,
+            &["Handled automatically since your last turn (no action needed):\n- W1 now: waits"],
+        )
+    };
+    row("u0", "Show me".to_string());
+    let old = chat.publish("Menu", None).await;
+    // Past the wait for its card in a reply (`UNPASTED_IDLE_GRACE_MS`).
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    assert_eq!(chat.status(&old), "waiting");
+    row("u1", report(&tag(&old)));
+    assert_eq!(chat.status(&old), "waiting", "nobody answered");
+
+    let newer = chat.publish("Menu, again", Some(&old)).await;
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    row("u2", report(&tag(&newer)));
+    assert_eq!(chat.status(&old), "withdrawn");
+    assert_eq!(chat.status(&newer), "waiting", "nobody answered");
+
+    row("u3", format!("{}: A", tag(&newer)));
+    assert_eq!(chat.status(&newer), "answered", "the user's own words");
 }

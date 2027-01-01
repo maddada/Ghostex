@@ -465,7 +465,7 @@ pub(crate) async fn run_title_generation_for_job(
     }
     let output = match tokio::time::timeout(
         Duration::from_millis(GXSERVER_FIRST_PROMPT_TITLE_GENERATION_TIMEOUT_MS),
-        process.wait_with_output(),
+        crate::platform::child_output::wait_with_output(process),
     )
     .await
     {

@@ -26,8 +26,8 @@ use super::approval::{
 };
 use super::claude_ask_rules::{check as check_ask_rules, shell_rules};
 use super::claude_flagged::{
-    decide as decide_claude_ask, read_stays_inside, ClaudeAsk, ClaudeAskDecision, ClaudeFlag,
-    ShellFacts,
+    decide as decide_claude_ask, glob_pattern_escapes_base, read_stays_inside, ClaudeAsk,
+    ClaudeAskDecision, ClaudeFlag, ShellFacts,
 };
 use super::claude_removal::scan as scan_removal;
 use super::host::{
@@ -41,8 +41,8 @@ use super::spec::{
 };
 use super::{
     activity_report, allowed_acp_image_dirs, channel, child_lifetime, claude_add_dirs,
-    claude_chrome, claude_in_place_compaction, claude_last_size, host, live_rate_limits,
-    options_changed, read_validated_acp_image, screen_input, startup_error,
+    claude_chrome, claude_in_place_compaction, claude_last_size, custom_command, host,
+    live_rate_limits, options_changed, read_validated_acp_image, screen_input, startup_error,
 };
 use crate::model_switch_question;
 

@@ -11,6 +11,7 @@ use crate::change::{ChangeSummary, IgnoredReason};
 use crate::connection::ConnectionUpdate;
 use crate::focus::{ExternalFocusUpdate, FocusOutcome, FocusState};
 use crate::keys::{MachineId, ProjectKey, SessionKey};
+use crate::main_coordinators::ProjectJoining;
 use crate::overlay::SessionPatch;
 use crate::presentation_store::{PresentationStore, SideStateUpdate, SnapshotOrigin};
 use crate::selectors::{Loadable, TabDirection, TabSession};
@@ -50,6 +51,13 @@ pub enum Intent {
     SetSideState {
         machine: MachineId,
         update: Box<SideStateUpdate>,
+    },
+    /// Show project groups or Spaces changed on another computer until it publishes them; `ends`
+    /// when that failed or had its time.
+    EditDocument {
+        machine: MachineId,
+        document: Box<SideStateUpdate>,
+        ends: bool,
     },
     /// The host reports the exact set of sessions that own a pane.
     SetVisibleSessions {
@@ -368,8 +376,26 @@ impl Core {
             core.presentation
                 .apply_connection(&machine, ConnectionUpdate::Live, now_ms);
         }
+        core.presentation
+            .settle_main_coordinators(&mut ChangeSummary::default());
         core.focus.reconcile(&core.presentation);
         core
+    }
+
+    /// Says which of the computers of [`Core::reading`] are away now: their lists are the last seen.
+    pub fn mark_away(&mut self, away: &[MachineId]) {
+        for machine in away {
+            let lost = ConnectionUpdate::Lost { error: None };
+            self.presentation.apply_connection(machine, lost, 0);
+        }
+        self.presentation
+            .settle_main_coordinators(&mut ChangeSummary::default());
+    }
+
+    /// Sets which projects the lists draw as one, whenever Settings may have changed. Returns the
+    /// rows whose mark as main coordinator moved with it.
+    pub fn set_project_joining(&mut self, joining: ProjectJoining) -> ChangeSummary {
+        self.presentation.set_project_joining(joining)
     }
 
     pub fn presentation(&self) -> &PresentationStore {
@@ -413,7 +439,7 @@ impl Core {
         };
         // The same two follow-ups a frame gets, so a seeded machine cannot leave focus or the tab
         // generation behind, and its effects reach the host rather than being dropped here.
-        self.settle_after_change(&mut output);
+        self.settle_after_change(&mut output, 0);
         output
     }
 
@@ -536,7 +562,7 @@ impl Core {
                 output.changes.cloud_boxes_changed = self.cloud_boxes.replace_all(boxes);
             }
         }
-        self.settle_after_change(&mut output);
+        self.settle_after_change(&mut output, now_ms);
         crate::attention::acknowledge_threads_of_focused_coordinator(
             &self.attention,
             &self.presentation,
@@ -558,7 +584,20 @@ impl Core {
     /// focus if anything changed, and advance the tab generation if a tab list did. One function
     /// rather than two copies, because a seed that skipped either would leave focus naming a row
     /// nobody holds and a tab strip drawing a list that moved.
-    fn settle_after_change(&mut self, output: &mut Output) {
+    fn settle_after_change(&mut self, output: &mut Output, now_ms: u64) {
+        let changes = &output.changes;
+        if !(changes.sessions_changed.is_empty()
+            && changes.sessions_removed.is_empty()
+            && changes.projects_changed.is_empty()
+            && changes.projects_removed.is_empty()
+            && changes.machines_reloaded.is_empty()
+            && changes.connection_changed.is_empty())
+        {
+            self.presentation
+                .settle_main_coordinators(&mut output.changes);
+            self.presentation
+                .settle_waiting_rows(&mut output.changes, now_ms);
+        }
         if let Some(pending) = self.pending_focus.as_ref() {
             let still_pending = self
                 .presentation
@@ -679,7 +718,11 @@ impl Core {
                     None,
                     SideStateUpdate::ExtensionPanels(frame.extension_panels),
                     output,
-                )
+                );
+                if frame.extensions_changed {
+                    output.changes.side_state.installed_extensions = true;
+                    output.changes.ignored = None;
+                }
             }
             ServerEvent::ChatExtensionsChanged(frame) => {
                 let frame = *frame;
@@ -900,6 +943,13 @@ impl Core {
                 output.changes = self
                     .presentation
                     .apply_side_state(&machine, "", None, *update);
+            }
+            Intent::EditDocument {
+                machine,
+                document,
+                ends,
+            } => {
+                output.changes = self.presentation.edit_document(&machine, *document, ends);
             }
             Intent::SetVisibleSessions { sessions } => {
                 let focus = self.focus.set_visible_sessions(sessions, now_ms);

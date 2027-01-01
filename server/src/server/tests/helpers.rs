@@ -105,7 +105,13 @@ fn test_app_state_on_with_push(
     );
     let live_activity = closed_live_activity(&paths, &metadata.server_id);
     let sharing_root = paths.root_dir.clone();
+    let outside_apps = Arc::new(crate::outside_apps::Service::on_port(
+        &paths.auth_dir,
+        paths.root_dir.clone(),
+        0,
+    ));
     Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
         device_api_tokens: crate::auth::DeviceApiTokens::default(),
@@ -135,6 +141,7 @@ fn test_app_state_on_with_push(
         ),
         settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(sharing_root, 58744)),
+        outside_apps,
         shutdown_tx,
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
         tailcat_runtime: crate::tailcat::TailcatRuntime::new(),
@@ -235,6 +242,7 @@ pub(super) fn test_health(build_identity: &str) -> ServerHealthResponse {
         tools: vec![],
         launch_context: None,
         open_files: None,
+        blocking_pool_full_ms: None,
     }
 }
 
@@ -252,7 +260,7 @@ pub(super) fn rpc_request(path: &str, token: &str, body: Value) -> Request<Body>
         .expect("request")
 }
 
-pub(super) async fn response_json(response: Response<Body>) -> Value {
+pub(crate) async fn response_json(response: Response<Body>) -> Value {
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("body bytes");

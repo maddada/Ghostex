@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 use crate::session_chat::{
     SessionChatQuestion, SessionChatQuestionOption, SessionChatQuestionSelection,
 };
-use crate::session_chat_send::AskAnswerKeyGroup;
+use crate::session_chat_send::{answer_labels, AskAnswerKeyGroup};
 
 pub(crate) const COPILOT_ASK_TOOL: &str = "ask_user";
 const FORM_HEADING: &str = "Copilot needs information.";
@@ -223,9 +223,12 @@ pub fn build_copilot_ask_answer_keys(
             question.recommended.unwrap_or(0)
         };
         match (other, picked) {
-            (Some(other), _) => {
+            // One value: a picked label joins the words (`answer_labels`).
+            (Some(_), _) => {
                 groups.extend(walk(start, question.options.len()));
-                groups.push(AskAnswerKeyGroup::Text(other.to_string()));
+                groups.push(AskAnswerKeyGroup::Text(
+                    answer_labels(question, selection).join(", "),
+                ));
             }
             (None, Some(picked)) => groups.extend(walk(start, picked)),
             (None, None) => return None,

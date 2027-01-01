@@ -546,6 +546,7 @@ fn status(state: &State) -> Value {
                     // It knows of every computer here that is in or out.
                     "upToDate":heard.is_some_and(|h| h.agreement == mesh.agreement()),
                     "agents":agents,
+                    "blockedBy":(agents == Closed::Vetoed.word()).then(|| state.blocked_by(&m.member.end.server_id)).flatten(),
                 });
                 (m.id.clone(), about)
             })

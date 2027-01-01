@@ -273,9 +273,9 @@ pub(crate) fn macos_product_version() -> Option<String> {
     }
 }
 
-/// The major part of `macos_product_version` (27 for 27.3).
-pub(crate) fn macos_major() -> Option<u32> {
-    macos_product_version()?.split('.').next()?.parse().ok()
+/// `macos_product_version` for the names of this Mac's privacy rows.
+pub(crate) fn macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
+    ghostex_gx_protocol::remote_screen::MacosVersion::parse(&macos_product_version()?)
 }
 
 /// Keep the screen from locking (Settings > Power & Sleep > Power, `keepAwakeScreenUnlocked`): the
@@ -441,9 +441,12 @@ mod tests {
         assert!(!remote_screen_never_chosen(&paths));
         std::fs::remove_file(chosen_mark(&paths)).unwrap();
         assert!(remote_screen_never_chosen(&paths));
-        // It was switched off once, which is counted in a file of its own.
+        // An "off" is counted in a file of its own as it is saved, also where it was never on: nobody
+        // looked before the settings file lost it.
         let offs = settings_path.with_file_name("native-sidebar-settings.json.offs");
-        std::fs::write(&offs, r#"{"remoteScreenEnabled":1}"#).unwrap();
+        let off = br#"{"remoteScreenEnabled":false}"#;
+        ghostex_paths::settings_file::save(&settings_path, off).unwrap();
+        std::fs::write(&settings_path, "{}").unwrap();
         assert!(!remote_screen_never_chosen(&paths));
         std::fs::remove_file(&offs).unwrap();
         std::fs::remove_file(chosen_mark(&paths)).unwrap();

@@ -398,9 +398,7 @@ pub(super) fn dispatch_command(
                 Ok(_) => {
                     let snap = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.current_model = Some(effective_model);
-                        s.current_effort = validated_variant;
-                        s.update_window_for_current_model();
+                        s.note_model_pick(effective_model, validated_variant);
                         s.snapshot_json()
                     };
                     ep.ack(id, true, snap, None);
@@ -431,7 +429,10 @@ pub(super) fn dispatch_command(
                 );
                 return false;
             };
-            if let Err(err) = apply_approval_level(&proc.http, &state, &activity, level) {
+            let keep_waiting = params.get("keepWaiting") == Some(&Value::Bool(true));
+            if let Err(err) =
+                apply_approval_level(&proc.http, &state, &activity, level, keep_waiting)
+            {
                 ep.ack(id, false, Value::Null, Some(&err));
                 return false;
             }
@@ -726,9 +727,7 @@ pub(super) fn dispatch_command(
                             Ok(_) => {
                                 {
                                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                    s.current_model = Some(raw_model.to_string());
-                                    s.current_effort = variant;
-                                    s.update_window_for_current_model();
+                                    s.note_model_pick(raw_model.to_string(), variant);
                                 }
                                 ep.ack(
                                     id,

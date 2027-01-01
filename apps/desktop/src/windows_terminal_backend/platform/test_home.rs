@@ -81,7 +81,22 @@ pub(super) fn wsl_exec_args(distribution: &str) -> Result<Vec<String>, String> {
 
 /// A hidden `wsl.exe` command that runs a program inside `distribution` (`wsl_exec_args`).
 pub(super) fn wsl_exec_command(distribution: &str) -> Result<Command, String> {
-    let mut command = hidden_command("wsl.exe");
+    let mut command = hidden_command(&wsl_program());
     command.args(wsl_exec_args(distribution)?);
     Ok(command)
+}
+
+/// The full path of `wsl.exe`, which a program that keeps running needs
+/// (packages/paths/src/lasting_program.rs): where Windows looks first, then the PATH.
+fn wsl_program() -> String {
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::iter::once(std::path::PathBuf::from(system).join("System32"))
+        .chain(std::env::split_paths(&path))
+        .map(|folder| folder.join("wsl.exe"))
+        .find(|program| program.is_file())
+        .map_or_else(
+            || "wsl.exe".to_string(),
+            |program| program.to_string_lossy().into_owned(),
+        )
 }

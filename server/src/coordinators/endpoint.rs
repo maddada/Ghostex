@@ -38,6 +38,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/setCoordinatorThreadResolved",
     super::task_wait::ENDPOINT,
     "/api/renameCoordinatorThread",
+    super::stays_here::ENDPOINT,
     "/api/coordinatorThreadTitleReminder",
     "/api/checkAgentSessionWrite",
     "/api/coordinatorBoard",
@@ -400,13 +401,21 @@ pub fn handle_coordinator_endpoint(
         // Right-click > Make main coordinator (desktop, web build, phone).
         "/api/setMainCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
-            let changed = super::main_coordinator::set_main_coordinator(db, repository, &key)?;
+            let changed = super::main_coordinator::set_main_coordinator(
+                db,
+                repository,
+                &key,
+                text(params, "pickedAfter").as_deref(),
+            )?;
             Ok(CoordinatorEndpointOutput {
                 result: json!({
                     "ok": true,
                     "projectId": key.0,
                     "sessionId": key.1,
                     "globalRef": create_global_session_ref(repository.server_id.as_str(), &key.0, &key.1),
+                    // From before 15.1 nothing: such a computer's pick can't lead a project that
+                    // is on several computers.
+                    "pickedAt": super::main_coordinator::picked_at(db, &key),
                 }),
                 changed_sessions: changed,
             })
@@ -631,7 +640,11 @@ pub fn handle_coordinator_endpoint(
                 // What the thread starts with, so a later change reaches it (thread_rules.rs).
                 // On a cross-coordinator move, keep the prior snapshot so the adopting coordinator's
                 // next message delivers any standing-instruction diff.
-                super::record_thread_rules(db, &thread_key, &coordinator_key)?;
+                let briefed = params
+                    .get(STARTED_BY_COORDINATOR_KEY)
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                super::record_thread_rules(db, &thread_key, &coordinator_key, briefed)?;
             }
             super::keep_thread_under_coordinator(
                 repository,
@@ -720,6 +733,13 @@ pub fn handle_coordinator_endpoint(
             });
             if let Some(item_ref) = auto_item_ref {
                 result["itemRef"] = json!(item_ref);
+            }
+            if started && is_v2 {
+                if let Some(hint) =
+                    super::huge_prompt::start_split_hint(db, &coordinator_key, &result, params)
+                {
+                    result["splitHint"] = json!(hint);
+                }
             }
             Ok(CoordinatorEndpointOutput {
                 result,
@@ -828,6 +848,13 @@ pub fn handle_coordinator_endpoint(
         }
         "/api/renameCoordinatorThread" => {
             let (result, thread_key) = super::rename::rename_thread(repository, db, params)?;
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions: vec![thread_key],
+            })
+        }
+        super::stays_here::ENDPOINT => {
+            let (result, thread_key) = super::stays_here::keep_thread_here(repository, db, params)?;
             Ok(CoordinatorEndpointOutput {
                 result,
                 changed_sessions: vec![thread_key],
@@ -1444,7 +1471,8 @@ pub(super) fn apply_update(
                 for_release,
             });
         }
-        if memory.len() > COORDINATOR_MEMORY_MAX_NOTES {
+        // One that came from another computer can have more, and has to stay savable.
+        if memory.len() > COORDINATOR_MEMORY_MAX_NOTES.max(coordinator.memory.len()) {
             return Err(DomainStateError::bad_request(format!(
                 "Memory holds {COORDINATOR_MEMORY_MAX_NOTES} notes. Forget or merge old ones first."
             )));
@@ -1821,6 +1849,7 @@ pub fn coordinator_view_with_options(
                 "workerRules": custom.worker_rules,
                 "workItems": custom.work_items,
                 "inboxAndPages": custom.inbox_and_pages,
+                "cloudSubworkers": custom.cloud_subworkers,
             },
         },
         "threads": threads,

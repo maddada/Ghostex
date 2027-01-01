@@ -7,7 +7,7 @@ use crate::session_chat::{
     SessionChatInteractivePrompt, SessionChatQuestion, SessionChatQuestionOption,
     SessionChatQuestionSelection,
 };
-use crate::session_chat_send::AskAnswerKeyGroup;
+use crate::session_chat_send::{answer_labels, AskAnswerKeyGroup};
 
 const FREEBUFF_ASK_TOOL: &str = "ask_user";
 const ENTER: &str = "\r";
@@ -171,10 +171,13 @@ fn question_keys(
             row = custom_row;
         }
         groups.extend(downs(custom_row - row + 1));
-    } else if let Some(other) = other {
+    } else if other.is_some() {
+        // One value: a picked label joins the words (`answer_labels`).
         groups.extend(downs(custom_row));
         groups.push(AskAnswerKeyGroup::Raw(ENTER.to_string()));
-        groups.push(AskAnswerKeyGroup::Text(other.to_string()));
+        groups.push(AskAnswerKeyGroup::Text(
+            answer_labels(question, selection).join(", "),
+        ));
         groups.push(AskAnswerKeyGroup::Raw(ENTER.to_string()));
     } else {
         groups.extend(downs(picked[0]));

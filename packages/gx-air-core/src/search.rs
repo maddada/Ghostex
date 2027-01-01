@@ -1,4 +1,5 @@
-//! What the small search window finds: projects, the user's own chats and Live pages, by name.
+//! What the small search window finds: projects, GBots, the user's own chats and Live pages, by
+//! name.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -28,7 +29,12 @@ pub struct AirPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AirFound {
     Project(usize),
-    Chat { project: usize, chat: usize },
+    Chat {
+        project: usize,
+        chat: usize,
+    },
+    /// One of Ghostex AI's chats, the one its row opens first.
+    AiChat(usize),
     Page(usize),
 }
 
@@ -50,6 +56,7 @@ impl Named {
 pub struct AirSearch {
     list: Arc<AirList>,
     projects: Vec<Named>,
+    bots: Vec<Named>,
     chats: Vec<Named>,
     short_id_targets: HashSet<String>,
     /// With when each was made, as gxserver writes it.
@@ -68,9 +75,17 @@ fn chats(project: &AirProject) -> impl Iterator<Item = &AirChat> {
 impl AirSearch {
     pub fn new(list: Arc<AirList>) -> Self {
         let mut projects = Vec::new();
-        let mut found = Vec::new();
+        let mut bots = Vec::new();
+        let ai = list.ai_chats().enumerate();
+        let mut found: Vec<Named> = ai
+            .map(|(at, chat)| Named::new(&chat.title, AirFound::AiChat(at)))
+            .collect();
         for (at, project) in list.all().enumerate() {
-            projects.push(Named::new(&project.title, AirFound::Project(at)));
+            let names = match project.bot {
+                Some(_) => &mut bots,
+                None => &mut projects,
+            };
+            names.push(Named::new(&project.title, AirFound::Project(at)));
             for (chat_at, chat) in chats(project).enumerate() {
                 // A chat named like its project is what the project's own row opens.
                 if chat.title != project.title {
@@ -85,6 +100,7 @@ impl AirSearch {
         Self {
             list,
             projects,
+            bots,
             chats: found,
             short_id_targets: HashSet::new(),
             pages: Vec::new(),
@@ -111,30 +127,36 @@ impl AirSearch {
             return;
         }
         let mut exact = Vec::new();
+        let mut add = |hit: AirFound, row: &AirChat| {
+            if !self.short_id_targets.contains(&row.row_id) {
+                return;
+            }
+            let Some(key) = SessionKey::parse_sidebar_session_id(&row.row_id) else {
+                return;
+            };
+            if !words.iter().any(|word| key.matches_short_id_word(word)) {
+                return;
+            }
+            let rest: Vec<_> = words
+                .iter()
+                .filter(|word| !key.matches_short_id_word(word))
+                .map(|word| Folded::new(&word.to_lowercase()).text)
+                .filter(|word| !word.is_empty())
+                .collect();
+            if Scorer::new(&rest)
+                .score(&Folded::new(&row.title).text)
+                .is_some()
+            {
+                exact.push((hit, named.iter().position(|f| *f == hit), row.last_at_ms));
+            }
+        };
+        let first_older = usize::from(self.list.ai.is_some());
+        for (at, row) in self.list.ai_chats().enumerate().skip(first_older) {
+            add(AirFound::AiChat(at), row);
+        }
         for (project, group) in self.list.all().enumerate() {
             for (chat, row) in chats(group).enumerate() {
-                if !self.short_id_targets.contains(&row.row_id) {
-                    continue;
-                }
-                let Some(key) = SessionKey::parse_sidebar_session_id(&row.row_id) else {
-                    continue;
-                };
-                if !words.iter().any(|word| key.matches_short_id_word(word)) {
-                    continue;
-                }
-                let rest: Vec<_> = words
-                    .iter()
-                    .filter(|word| !key.matches_short_id_word(word))
-                    .map(|word| Folded::new(&word.to_lowercase()).text)
-                    .filter(|word| !word.is_empty())
-                    .collect();
-                if Scorer::new(&rest)
-                    .score(&Folded::new(&row.title).text)
-                    .is_some()
-                {
-                    let hit = AirFound::Chat { project, chat };
-                    exact.push((hit, named.iter().position(|f| *f == hit), row.last_at_ms));
-                }
+                add(AirFound::Chat { project, chat }, row);
             }
         }
         exact.sort_by_key(|(_, rank, time)| (rank.unwrap_or(usize::MAX), std::cmp::Reverse(*time)));
@@ -184,13 +206,18 @@ impl AirSearch {
             .collect();
     }
 
-    /// The projects, then the chats, then the Live pages that `query` finds. With nothing typed,
-    /// the first projects of the sidebar and the newest pages.
-    pub fn find(&self, query: &str) -> [Vec<AirFound>; 3] {
+    /// The projects, then the GBots, the chats and the Live pages that `query` finds. With nothing
+    /// typed, the first projects of the sidebar and the newest pages.
+    pub fn find(&self, query: &str) -> [Vec<AirFound>; 4] {
         let terms = folded_terms(query);
         if terms.is_empty() {
             let first = |names: &[Named]| names.iter().take(AT_FIRST).map(|n| n.found).collect();
-            return [first(&self.projects), Vec::new(), first(&self.page_names)];
+            return [
+                first(&self.projects),
+                Vec::new(),
+                Vec::new(),
+                first(&self.page_names),
+            ];
         }
         let scorer = Scorer::new(&terms);
         let best = |names: &[Named]| {
@@ -206,10 +233,11 @@ impl AirSearch {
         };
         let mut groups = [
             best(&self.projects),
+            best(&self.bots),
             best(&self.chats),
             best(&self.page_names),
         ];
-        self.promote_ids(query, &mut groups[1]);
+        self.promote_ids(query, &mut groups[2]);
         for group in &mut groups {
             group.truncate(FOUND);
         }
@@ -222,6 +250,10 @@ impl AirSearch {
 
     pub fn chat(&self, project: usize, chat: usize) -> Option<&AirChat> {
         chats(self.project(project)?).nth(chat)
+    }
+
+    pub fn ai_chat(&self, at: usize) -> Option<&AirChat> {
+        self.list.ai_chats().nth(at)
     }
 
     pub fn page(&self, at: usize) -> Option<&AirPage> {

@@ -72,10 +72,13 @@ pub(crate) fn handle_coordinator_http_with_caller(
     // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
     // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
     // 60s built-in question Pings.
+    // CDXC:Notifications 2026-12-31: a coordinator's own `item ask` alerts the same way, and the end
+    // of its turn then says nothing (`its_ask_rang` in coordinators/quiet_turn_end.rs).
+    let worker_scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
     if endpoint_path == "/api/coordinatorWork"
         && params.get("op").and_then(Value::as_str) == Some("ask")
-        && output.result.get("workerScoped") == Some(&Value::Bool(true))
         && output.result.get("alreadyOpen").is_none()
+        && (worker_scoped || own_ask_rings(db, params))
     {
         let text = |v: &Value, key: &str| {
             v.get(key)
@@ -83,22 +86,22 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 .unwrap_or_default()
                 .to_string()
         };
-        let coord = (
-            text(&output.result, "coordinatorProjectId"),
-            text(&output.result, "coordinatorSessionId"),
-        );
-        let worker = (
+        let param = |key: &str| {
             params
-                .get("projectId")
+                .get(key)
                 .and_then(Value::as_str)
                 .unwrap_or_default()
-                .to_string(),
-            params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        );
+                .to_string()
+        };
+        let worker = (param("projectId"), param("sessionId"));
+        let coord = if worker_scoped {
+            (
+                text(&output.result, "coordinatorProjectId"),
+                text(&output.result, "coordinatorSessionId"),
+            )
+        } else {
+            worker.clone()
+        };
         let ask_title = params
             .get("text")
             .and_then(Value::as_str)
@@ -172,17 +175,18 @@ pub(crate) fn handle_coordinator_http_with_caller(
             if forwarded {
                 if let Some(obj) = output.result.as_object_mut() {
                     obj.insert("forwardedToThread".to_string(), json!(true));
+                    obj.insert("noteKept".to_string(), json!(true));
                 }
             }
         } else if let Some(((project_id, session_id), reopened)) =
-            crate::session_needs_you::forward_answer(db, repository, &ask, params)
+            crate::session_needs_you::forward_answer(db, repository, &ask, params, owner_caller)
         {
+            crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                state,
+                &project_id,
+                &session_id,
+            );
             if reopened {
-                crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                    state,
-                    &project_id,
-                    &session_id,
-                );
                 let _ = crate::server::schedule_presentation_session_delta(
                     state,
                     db,
@@ -194,6 +198,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
             republish_session_chat(state, &project_id, &session_id);
             if let Some(obj) = output.result.as_object_mut() {
                 obj.insert("forwardedToThread".to_string(), json!(true));
+                obj.insert("noteKept".to_string(), json!(true));
                 if reopened {
                     obj.insert("reopenedThread".to_string(), json!(true));
                 }
@@ -352,8 +357,13 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     &gate_outcome,
                 );
             }
+            let done_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
             match page_coverage {
                 DonePageCoverage::StatusPage => {
+                    crate::coordinators::forget_line(db, &coord_key, &done_ref);
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusDelivery".to_string(), json!("covered-by-page"));
                     }
@@ -368,6 +378,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                     if landed.is_empty() || landed.eq_ignore_ascii_case("none") =>
                 {
                     let _ = page_ids;
+                    crate::coordinators::forget_line(db, &coord_key, &done_ref);
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusDelivery".to_string(), json!("covered-by-page"));
                     }
@@ -384,6 +395,9 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         _ => Vec::new(),
                     };
                     let has_open_question_page = !open_question_pages.is_empty();
+                    if has_open_question_page {
+                        crate::coordinators::forget_line(db, &coord_key, &done_ref);
+                    }
                     match gate_outcome {
                         crate::coordinators::CompletionGateOutcome::HoldMidstep {
                             held_for,
@@ -550,11 +564,19 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         pre_seen,
                                         allow_same_title: false,
                                         review,
+                                        look_only: params.get("lookOnly").and_then(Value::as_bool)
+                                            == Some(true),
                                         links,
                                         rating: String::new(),
                                     },
                                 )
                             {
+                                // Small news of a chat with updates on: a line there, and
+                                // Recent (session_needs_you/news.rs).
+                                let pre_seen = pre_seen
+                                    || crate::session_needs_you::is_filed(
+                                        repository, &coord_key, &status_id,
+                                    );
                                 let delivery_tag = if has_open_question_page {
                                     "recent-side-fix"
                                 } else if pre_seen {
@@ -597,15 +619,16 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 .and_then(Value::as_array)
                 .filter(|arr| !arr.is_empty())
             {
+                use crate::session_needs_you::AUTO_CLOSED;
                 let count = closed_arr.len();
                 let title = if count == 1 {
                     let item_title = closed_arr[0]
                         .get("title")
                         .and_then(Value::as_str)
                         .unwrap_or("Later item");
-                    format!("Auto-closed from Later: {item_title}")
+                    format!("{AUTO_CLOSED} from Later: {item_title}")
                 } else {
-                    format!("Auto-closed {count} covered Later items")
+                    format!("{AUTO_CLOSED} {count} covered Later items")
                 };
                 let body = closed_arr
                     .iter()
@@ -1054,6 +1077,10 @@ fn note_item_answer(
     let said = ask
         .and_then(|ask| ask["answered"].as_str())
         .unwrap_or_else(|| text("answer"));
+    // The one recorded with that answer: this request can be a later reply on the same item.
+    let note = ask.map_or(text("note"), |ask| {
+        ask["answerNote"].as_str().unwrap_or_default()
+    });
     let noted = super::after_approval::note_answer(
         state,
         db,
@@ -1064,7 +1091,31 @@ fn note_item_answer(
             title: &title,
             again: "",
         },
-        coordinators::approval_in(&title, said),
+        coordinators::approval_with_note(&title, said, note),
     );
     noted.note_in(result);
+}
+
+/// Whether the ask a coordinator just put on its board rings here, and not where its chat or a page
+/// asked the question it names (`--tag`).
+fn own_ask_rings(db: &rusqlite::Connection, params: &Map<String, Value>) -> bool {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    };
+    let tag = text("tag");
+    tag.is_empty()
+        || coordinators::list_work_items(
+            db,
+            &(text("projectId").to_string(), text("sessionId").to_string()),
+        )
+        .is_ok_and(|items| {
+            items
+                .iter()
+                .flat_map(|item| &item.asks)
+                .any(|ask| ask.tag.eq_ignore_ascii_case(tag) && ask.rings_when_asked())
+        })
 }

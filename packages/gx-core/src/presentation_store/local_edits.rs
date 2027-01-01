@@ -5,11 +5,12 @@ use std::borrow::Cow;
 
 use ghostex_gx_protocol::{LifecycleState, PresentationSession};
 
-use super::store::{MachinePresentation, PresentationStore};
+use super::store::{MachinePresentation, PresentationStore, SideStateUpdate};
 use crate::change::{ChangeSummary, IgnoredReason};
-use crate::keys::{ProjectKey, SessionKey};
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::overlay::{
-    is_pending_session_id, PatchVerdict, PendingSession, ProjectRename, SessionPatch, StoredPatch,
+    is_pending_session_id, DocumentEdit, PatchVerdict, PendingSession, ProjectRename, SessionPatch,
+    StoredPatch,
 };
 
 impl PresentationStore {
@@ -35,6 +36,7 @@ impl PresentationStore {
         if was_visible {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
+            note_subworkers_of_toggled_opener(entry, key, &mut summary);
         }
         summary
     }
@@ -168,6 +170,7 @@ impl PresentationStore {
         {
             summary.note_session_changed(key.clone());
             summary.note_session_order_changed(key.project_key());
+            note_subworkers_of_toggled_opener(entry, key, &mut summary);
         }
         summary
     }
@@ -255,6 +258,48 @@ impl PresentationStore {
         if let Some(project) = entry.loaded_project_mut(&key.project_id) {
             project.title = rename.base_title;
             summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// Shows project groups or Spaces the user changed on another computer before it has answered.
+    /// `ends` when that failed, or had its time: that computer's own are shown again unless they
+    /// were changed once more since.
+    pub fn edit_document(
+        &mut self,
+        machine: &MachineId,
+        document: SideStateUpdate,
+        ends: bool,
+    ) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let (side, overlays) = (&mut entry.side, &mut entry.overlays);
+        let mut summary = ChangeSummary::default();
+        match document {
+            SideStateUpdate::ProjectCollections(document) => {
+                let (edit, held) = (
+                    &mut overlays.project_collections,
+                    &mut side.project_collections,
+                );
+                let before = held.clone();
+                match ends {
+                    true => DocumentEdit::end(edit, held, &document),
+                    false => DocumentEdit::show(edit, held, document),
+                }
+                summary.side_state.project_collections = before != *held;
+            }
+            SideStateUpdate::Spaces(document) => {
+                let (edit, held) = (&mut overlays.spaces, &mut side.spaces);
+                let before = held.clone();
+                match ends {
+                    true => DocumentEdit::end(edit, held, &document),
+                    false => DocumentEdit::show(edit, held, document),
+                }
+                summary.side_state.spaces = before != *held;
+            }
+            // Nothing else is changed on another computer.
+            _ => return ChangeSummary::ignored(IgnoredReason::NotOwnedYet),
         }
         summary
     }
@@ -502,4 +547,32 @@ fn sort_key_with_sidebar_order(session: &PresentationSession, sidebar_order: f64
         "{:0>12}:{active_rank}:{pin_rank}:{timestamp}:{}",
         sidebar_order as i64, session.session_id
     )
+}
+
+/// Invalidates cached rows of any visible subworker whose opener was just hidden or unhidden, so
+/// `sidebar_view::rows::resolve_coordinator_parent` immediately reparents it under the surviving
+/// coordinator (or back under its restored opener) without flashing to top-level.
+fn note_subworkers_of_toggled_opener(
+    entry: &MachinePresentation,
+    opener: &SessionKey,
+    summary: &mut ChangeSummary,
+) {
+    let Some(loaded) = entry.loaded() else {
+        return;
+    };
+    for row in loaded.server_sessions() {
+        if row.is_subworker
+            && row.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+            && row.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+            && !entry.is_session_hidden(&row.project_id, &row.session_id)
+        {
+            let sw_key = SessionKey {
+                machine: opener.machine.clone(),
+                project_id: row.project_id.clone(),
+                session_id: row.session_id.clone(),
+            };
+            summary.note_session_changed(sw_key.clone());
+            summary.note_session_order_changed(sw_key.project_key());
+        }
+    }
 }

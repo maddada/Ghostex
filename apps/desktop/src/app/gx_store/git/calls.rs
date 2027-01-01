@@ -24,13 +24,15 @@ fn parse<T: serde::de::DeserializeOwned>(path: &str, value: Value) -> Result<T, 
         .map_err(|_| GxRpcError::transport(path, "gxserver returned an unexpected answer."))
 }
 
-/// A project's full Git state; `git_hub` also runs the two `gh` probes.
+/// A project's full Git state; `git_hub` also runs the two `gh` probes. `paced` is the poll's: where
+/// Git is slow, gxserver may give its last answer again (project_git_state/slow_reads.rs).
 pub(crate) async fn read_git_state(
     remote: Remote,
     project_id: String,
     git_hub: bool,
+    paced: bool,
 ) -> Result<ProjectGitRead, GxRpcError> {
-    let params = json!({ "gitHub": git_hub, "projectId": project_id });
+    let params = json!({ "gitHub": git_hub, "paced": paced, "projectId": project_id });
     let result = gx_rpc(remote, READ_PROJECT_GIT_STATE_PATH, params).await?;
     parse(READ_PROJECT_GIT_STATE_PATH, result)
 }
@@ -46,15 +48,17 @@ pub(crate) async fn read_git_hub(
     Ok(read.git_hub.unwrap_or_default())
 }
 
-/// A project header's numbers.
+/// A project header's numbers; `paced` as in [`read_git_state`].
 pub(crate) async fn read_diff_stats(
     remote: Remote,
     project_id: String,
     count_untracked_when_clean: bool,
+    paced: bool,
 ) -> Result<ProjectGitRead, GxRpcError> {
     let params = json!({
         "countUntrackedWhenClean": count_untracked_when_clean,
         "diffStatsOnly": true,
+        "paced": paced,
         "projectId": project_id,
     });
     let result = gx_rpc(remote, READ_PROJECT_GIT_STATE_PATH, params).await?;

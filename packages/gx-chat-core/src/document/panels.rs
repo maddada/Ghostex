@@ -28,7 +28,8 @@ pub struct WorkingStrip {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkingCard {
-    /// The row above the composer shows the card: it has a working (or worked) line. The pills
+    /// It has words to show. The renderers draw them as the chat's last row while `working` or for
+    /// an `activity`. The pills
     /// show in the chat box's strip whether or not the card does.
     pub visible: bool,
     /// `working`, `worked` (the turn ended and its Worked line shows) or `idle`.
@@ -53,7 +54,7 @@ pub struct WorkingCard {
     #[serde(default)]
     pub label_parts: Vec<crate::extras::working_card_label::WorkingCardLabelPart>,
     /// When the finished turn's last message came (epoch ms), while the Worked line shows: the
-    /// renderers let the line go a minute after it (desktop working_card.rs `worked_line_spent`).
+    /// phones that still draw it above the chat box let it go a minute after it.
     ///
     /// CDXC:Coordinators 2026-11-11 DECISION:
     /// User, picking on the chat box bars page: once a turn has ended, "Worked for 28s" and what

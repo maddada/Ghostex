@@ -376,6 +376,35 @@ pub(crate) fn modal_spinner(color: Rgba) -> AnyElement {
         .into_any_element()
 }
 
+/// The checkbox of a project row: a neutral fill, never the accent, and never a near-black fill
+/// on glass (the go-back dialog's).
+pub(crate) fn modal_checkbox(p: &ModalPalette, checked: bool) -> AnyElement {
+    let fill = if p.light {
+        gpui::rgb(0x5c5c5c)
+    } else {
+        p.primary
+    };
+    let check = if p.light {
+        gpui::rgb(0xffffff)
+    } else {
+        p.primary_foreground
+    };
+    div()
+        .flex_shrink_0()
+        .size(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(hsla(if checked { fill } else { p.hairline }))
+        .when(checked, |this| {
+            this.bg(hsla(fill))
+                .child(modal_icon("modals/settings/check.svg", 13.0, check))
+        })
+        .into_any_element()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModalButtonTone {
     Neutral,
@@ -432,6 +461,28 @@ pub(crate) fn modal_wide_action_button<V: 'static>(
         bind_press(cx, on_click),
         None,
         ButtonFit::Row,
+    )
+}
+
+/// [`modal_action_button`] as wide as its label, for one that stands alone or beside words.
+pub(crate) fn modal_natural_action_button<V: 'static>(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    modal_action_button_bound(
+        p,
+        id,
+        tr_text(label),
+        None,
+        tone,
+        false,
+        bind_press(cx, on_click),
+        None,
+        ButtonFit::Natural,
     )
 }
 
@@ -509,7 +560,7 @@ fn modal_action_button_bound(
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
-        .aria_label(label.clone())
+        .aria_label(crate::app::window::native_modal_kit::tr_text(label.clone()))
         .accessibility_id(id)
         .map(|this| match fit {
             ButtonFit::Natural => this
@@ -573,10 +624,18 @@ fn modal_action_button_bound(
             })
         })
         .children(leading)
-        .child(div().min_w_0().map(|text| match fit {
-            ButtonFit::Row => text.text_center().child(label),
-            ButtonFit::Natural => text.child(label),
-            ButtonFit::Share => text.truncate().child(label),
+        .child(div().min_w_0().map(|text| {
+            match fit {
+                ButtonFit::Row => text
+                    .text_center()
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
+                ButtonFit::Natural => {
+                    text.child(crate::app::window::native_modal_kit::tr_text(label))
+                }
+                ButtonFit::Share => text
+                    .truncate()
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
+            }
         }))
         .into_any_element()
 }
@@ -883,6 +942,7 @@ pub(crate) fn modal_text_area_with_paste(
 }
 
 /// What this computer is called in a question asked on it: "this Mac", "this PC", "this computer".
+/// In English: the approval prompts put it into English sentences.
 pub(crate) fn this_computer_place() -> &'static str {
     if cfg!(target_os = "macos") {
         "this Mac"
@@ -896,18 +956,32 @@ pub(crate) fn this_computer_place() -> &'static str {
 /// The question for a phone or computer that asks to pair here: "Add iPhone 17 to this Mac?",
 /// "Let m7-arch connect to this Mac?".
 pub(crate) fn pairing_question_named(phone: bool, name: &str) -> String {
-    let place = this_computer_place();
+    let place = match this_computer_place() {
+        "this Mac" => ghostex_i18n::tr("this Mac"),
+        "this PC" => ghostex_i18n::tr("this PC"),
+        _ => ghostex_i18n::tr("this computer"),
+    };
     // A device's name is the owner's ("Jordan's iPhone"): Broadcast mode leaves it out
     // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
     let name = if crate::app::screenshot_mode::screenshot_mode_on() {
-        if phone { "this phone" } else { "this computer" }
+        if phone {
+            ghostex_i18n::tr("this phone")
+        } else {
+            ghostex_i18n::tr("this computer")
+        }
     } else {
         name
     };
     if phone {
-        format!("Add {name} to {place}?")
+        ghostex_i18n::tr_args(
+            "Add {name} to {place}?",
+            &[("name", &name), ("place", &place.to_string())],
+        )
     } else {
-        format!("Let {name} connect to {place}?")
+        ghostex_i18n::tr_args(
+            "Let {name} connect to {place}?",
+            &[("name", &name), ("place", &place.to_string())],
+        )
     }
 }
 

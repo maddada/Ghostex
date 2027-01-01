@@ -55,6 +55,22 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
     println!("{compact}");
 }
 
+/// Why a message that is nothing but `/compact` or `/clear` is not sent, with the command that does it.
+///
+/// CDXC:AgentMessaging 2026-12-30 DECISION:
+/// GitHub #3474, the user's pick (Q3962, "Refuse and name the right command"): a coordinator's "/compact" was answered with "delivered" while its thread only got it as text under a sender block. "Only when the message is nothing but /compact or /clear"; any other body keeps the block first, as brief.rs decides.
+fn command_refusal(reference: &str, body: &str) -> Option<String> {
+    let command = body.trim().to_ascii_lowercase();
+    let instead = match command.as_str() {
+        "/compact" => "compact-command",
+        "/clear" => "clear-command",
+        _ => return None,
+    };
+    Some(format!(
+        "Nothing was sent: agents send can't run {command}.\nUse: ghostex {instead} {reference}"
+    ))
+}
+
 /// CDXC:Cli 2026-09-26 DECISION:
 /// User: messages between agents "shouldn't be added to the queue and stuck there, they should be just sent as normal, except if the agent intentionally queues". A default or interrupt send to a sleeping recipient goes to `/api/sendSessionChatMessage` like Enter in chat, which wakes the session and types the message once its agent is ready (SessionChat 2026-09-25 decision); only `--queue` holds a message for the recipient's next stop.
 /// WHY: the old refusal for a sleeping recipient told the sender to use `--queue`, and agents kept reaching for `--queue` afterwards, even for running recipients, so their messages waited behind whole turns.
@@ -76,6 +92,12 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         identity::Sender::User { via } => (None, Some(via)),
     };
     let raw_reference = &args.positional[0];
+    // The user's own message carries no sender block, so there the agent runs the command.
+    if sender.is_some() {
+        if let Some(refusal) = command_refusal(raw_reference, &body) {
+            return Err(CliError::Other(refusal));
+        }
+    }
     let mut resolved_role_address: Option<String> = None;
     let effective_reference = if crate::coordinators::is_role_address_ref(raw_reference) {
         let role_res = call_gxserver_rpc(
@@ -540,6 +562,7 @@ fn read_chat(session: &Value, limit: usize, flags: &Flags) -> Option<Value> {
     let params = json!({
         "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
         "limit": limit,
+        "omitPictures": true,
     });
     call_gxserver_rpc("/api/readSessionChat", &params, flags).ok()
 }

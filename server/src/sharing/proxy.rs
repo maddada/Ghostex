@@ -8,6 +8,8 @@
 //! CDXC:Sharing 2026-12-12 DECISION:
 //! Q12 adds GET/HEAD for this snapshot’s own videos only. No generic forwarding to
 //! gxserver, no original media grants in the shared markup. Every other path stays 404.
+//! `<video>/check` and `<video>/copy` are the same grant: whether a copy the visitor's decoder can
+//! play is ready, and that copy.
 //! - For a localhost port: HTTP and WebSocket reverse-proxying strictly to `127.0.0.1:<port>`,
 //!   ignoring visitor `Host` headers for routing and stripping spoofed forwarding headers.
 //! Both kinds enforce expiry and optional passcode cookies with brute-force lockout.
@@ -41,7 +43,9 @@ use tokio::{net::TcpListener, sync::oneshot};
 
 use crate::{
     server::AppState,
-    visual_pages::{submit_outside_answers, SHARED_PAGE_CONTENT_SECURITY_POLICY},
+    visual_pages::{
+        submit_outside_answers, SHARED_PAGE_CONTENT_SECURITY_POLICY, SHARED_PAGE_SANDBOX,
+    },
 };
 
 use super::port_program::PortGuard;
@@ -51,6 +55,7 @@ const SHARE_COOKIE_NAME: &str = "__gx_share_auth";
 const BACK_SOON_RETRY_SECS: &str = "10";
 const UNLOCK_PATH: &str = "/__gx_share/unlock";
 pub(super) const ANSWERS_PATH: &str = "/__gx_share/answers";
+const SAVE_PATH: &str = "/__gx_share/save";
 /// The body of a shared page's answers: the same 1 MiB as the user's own page, so long notes are
 /// limited by the exact check against what a send can type into the agent
 /// (`submit_outside_answers`), not by this read.
@@ -310,27 +315,58 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
             ..
         } => {
             if method == Method::GET || method == Method::HEAD {
-                if let Some(source) = videos.get(&path) {
+                let checked = path
+                    .strip_suffix("/check")
+                    .filter(|_| method == Method::GET);
+                if let Some(checked) = checked {
+                    let film = checked.strip_suffix("/copy");
+                    if let Some((address, source)) = videos.get_key_value(film.unwrap_or(checked)) {
+                        let answer = crate::visual_pages::check_shared_video(
+                            source,
+                            address,
+                            film.is_some(),
+                        );
+                        return match answer.await {
+                            Some(answer) => json_response(StatusCode::OK, answer),
+                            None => json_response(StatusCode::NOT_FOUND, json!({ "ok": false })),
+                        };
+                    }
+                }
+                let source = match path.strip_suffix("/copy").and_then(|film| videos.get(film)) {
+                    Some(film) => crate::visual_pages::shared_copy(film).await,
+                    None => videos.get(&path).cloned(),
+                };
+                if let Some(source) = source {
                     let gate = state.clone();
-                    return crate::visual_pages::serve_page_video(
-                        source.clone(),
+                    let mut response = crate::visual_pages::serve_page_video(
+                        source,
                         req.headers().clone(),
                         method == Method::HEAD,
                         Arc::new(move || !is_expired_or_stopped(&gate)),
+                        None,
                     )
                     .await
                     .response;
+                    // The owner's own browser may keep a picture (videos/files.rs); a visitor's is gone with the share.
+                    // Nor may another site read it.
+                    let headers = response.headers_mut();
+                    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+                    return response;
                 }
             }
+            // Saves one file the visitor pressed Download on; it never leaves their browser.
+            if method == Method::GET && path == SAVE_PATH {
+                return crate::visual_pages::saves::shared_page(req.headers());
+            }
             if method == Method::GET && (path == "/" || path == "/index.html") {
+                let policy =
+                    format!("{SHARED_PAGE_SANDBOX}; {SHARED_PAGE_CONTENT_SECURITY_POLICY}");
                 let mut res = Response::new(Body::from(html.as_str().to_owned()));
                 *res.status_mut() = StatusCode::OK;
                 for (name, value) in [
                     (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                    (
-                        header::CONTENT_SECURITY_POLICY,
-                        SHARED_PAGE_CONTENT_SECURITY_POLICY,
-                    ),
+                    (header::CONTENT_SECURITY_POLICY, policy.as_str()),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
                     (header::REFERRER_POLICY, "no-referrer"),
                     (header::CACHE_CONTROL, "no-store"),

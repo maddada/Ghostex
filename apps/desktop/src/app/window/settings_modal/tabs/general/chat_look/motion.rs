@@ -4,6 +4,7 @@
 //! chat's own menus or with `ghostex settings set` moves the preview alike.
 use super::super::super::super::store::SettingsValues;
 use crate::fold_motion::bezier;
+use ghostex_settings_catalog::new_chats_open_in;
 use std::collections::HashMap;
 use std::time::Duration;
 use web_time::Instant;
@@ -35,6 +36,10 @@ pub(super) enum Part {
     ModEnterSends,
     /// A message Tab queued, above the chat box.
     QueuedMessage,
+    /// More than one line in the empty chat box.
+    MinLines,
+    /// Tab indents the line in the chat box.
+    TabIndents,
     /// A numbered list carried on in the chat box.
     AutoList,
     /// Two Escapes interrupt, so the working line asks for Esc twice.
@@ -54,12 +59,12 @@ pub(super) enum Part {
     FileEditCode,
     /// The work between two replies folded into one line.
     QuietLine,
+    /// New chats open in Summary: an older reply shut to one line.
+    Summary,
     /// New chats open with every line open.
     Detailed,
     /// The running turn open instead of one line.
     ExpandLast,
-    /// The running turn as one line that counts its time.
-    Calm,
     VariedWord,
     /// Selected text copied as you select it.
     CopyOnSelect,
@@ -78,6 +83,8 @@ impl Part {
             Part::StatusLine => "Chat Status Line",
             Part::ModEnterSends => "Send with Cmd+Enter",
             Part::QueuedMessage => "Tab to queue",
+            Part::MinLines => "Lines in the chat box",
+            Part::TabIndents => "Tab indents",
             Part::AutoList => "Auto List",
             Part::TwoEscapes => "Two Escapes to interrupt",
             Part::CustomWidth => "Transcript width",
@@ -87,10 +94,10 @@ impl Part {
             Part::SenderNames => "Who sent it",
             Part::Compact => "Compact spacing",
             Part::FileEditCode => "File edit preview",
-            Part::QuietLine => "Quiet View",
+            Part::QuietLine => "Work in one line",
+            Part::Summary => "Summary",
             Part::Detailed => "Detailed view",
             Part::ExpandLast => "Last turn open",
-            Part::Calm => "Calm Quiet View",
             Part::VariedWord => "Varied thinking words",
             Part::CopyOnSelect => "Copy on select",
             Part::TypeToReply => "Type to reply",
@@ -107,6 +114,8 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "chatEnterSends" => &[Part::ModEnterSends],
         "sessionChatConfirmEscapeInterrupt" => &[Part::TwoEscapes],
         "chatTabQueues" => &[Part::QueuedMessage],
+        "chatComposerMinLines" => &[Part::MinLines],
+        "chatTabIndents" | "chatTabIndentsTwoSpaces" => &[Part::TabIndents],
         "chatAutoList" => &[Part::AutoList],
         "chatBranchChangedCard" => &[Part::BranchCard],
         "chatStatusLineFontSize" => &[Part::StatusLine],
@@ -117,10 +126,8 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "chatShowMessageSender" => &[Part::SenderNames],
         "chatMessageSpacing" => &[Part::Compact],
         "sessionChatFileEditPreviews" => &[Part::FileEditCode],
-        "sessionChatDetailedView" => &[Part::Detailed],
-        "chatQuietViewChats" => &[Part::QuietLine],
+        "sessionChatDetailedView" => &[Part::Summary, Part::Detailed],
         "chatQuietViewExpandLast" => &[Part::ExpandLast],
-        "chatQuietViewCalm" => &[Part::Calm],
         "chatVariedWorkingWords" => &[Part::VariedWord],
         "chatCopyOnSelect" => &[Part::CopyOnSelect],
         "chatTypeToReply" => &[Part::TypeToReply],
@@ -132,9 +139,9 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
 /// extension is on.
 pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part, bool> {
     let on = |key: &str| values.bool(key);
-    let detailed = on("sessionChatDetailedView");
-    // Quiet View folds the work between replies; Detailed view opens every line of it.
-    let quiet = on("chatQuietViewChats") && !detailed;
+    let opens_in =
+        new_chats_open_in::from_setting(Some(&values.value(new_chats_open_in::SETTING_KEY)));
+    let detailed = opens_in == new_chats_open_in::DETAILED;
     let band = values.string("chatUserMessageStyle") == "band";
     [
         (Part::Composer, true),
@@ -143,7 +150,12 @@ pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part,
         (Part::BranchCard, on("chatBranchChangedCard")),
         (Part::StatusLine, status_line),
         (Part::ModEnterSends, !on("chatEnterSends")),
-        (Part::QueuedMessage, on("chatTabQueues")),
+        (
+            Part::QueuedMessage,
+            on("chatTabQueues") && !on("chatTabIndents"),
+        ),
+        (Part::TabIndents, on("chatTabIndents")),
+        (Part::MinLines, values.f64("chatComposerMinLines") > 1.0),
         (Part::AutoList, on("chatAutoList")),
         (Part::TwoEscapes, on("sessionChatConfirmEscapeInterrupt")),
         (
@@ -163,13 +175,11 @@ pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part,
             values.string("chatMessageSpacing") == "compact",
         ),
         (Part::FileEditCode, on("sessionChatFileEditPreviews")),
-        (Part::QuietLine, quiet),
+        // The work between replies folds into one line; Detailed view opens every line of it.
+        (Part::QuietLine, !detailed),
+        (Part::Summary, opens_in == new_chats_open_in::SUMMARY),
         (Part::Detailed, detailed),
-        (
-            Part::ExpandLast,
-            (quiet || detailed) && on("chatQuietViewExpandLast"),
-        ),
-        (Part::Calm, quiet && on("chatQuietViewCalm")),
+        (Part::ExpandLast, on("chatQuietViewExpandLast")),
         (Part::VariedWord, on("chatVariedWorkingWords")),
         (Part::CopyOnSelect, on("chatCopyOnSelect")),
         (Part::TypeToReply, on("chatTypeToReply")),

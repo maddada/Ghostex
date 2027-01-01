@@ -432,6 +432,18 @@ pub struct ExtensionPanelEntry {
     /// block's page is this plus its `path`. Absent from gxservers older than the web block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_base: Option<String>,
+    /// HTTPS origins the user approved this extension's custom sidebar page to reach
+    /// (`allowedHosts` in the manifest; CDXC:Extensions 2026-12-30). Absent on older daemons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
+    /// Incremented whenever the extension is reinstalled, re-enabled, or reloaded on save so open
+    /// sidebar web pages navigate to a fresh URL instead of staying on a stale document.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub page_generation: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -443,6 +455,11 @@ pub struct ExtensionSidebarPanel {
     /// Blocks of the document shown inside the Projects list.
     #[serde(default)]
     pub sections: Vec<ExtensionSidebarSection>,
+    /// Full-height custom sidebar HTML page (an `.html` file in the extension's folder).
+    /// When set, the desktop shows this page across the full sidebar below the top row
+    /// with a transparent windowless background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
     pub revision: u64,
     pub document: PanelDocument,
 }
@@ -501,4 +518,9 @@ pub struct ExtensionPanelsChangedFrame {
     #[serde(flatten)]
     pub header: crate::event::EventHeader,
     pub extension_panels: ExtensionPanels,
+    /// An extension was installed, updated, removed or switched on or off, whether or not it has a
+    /// panel: what a client knows of the installed extensions is out of date. Absent from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extensions_changed: bool,
 }
