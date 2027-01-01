@@ -99,29 +99,61 @@ impl Computer {
         self.app_answers(false).await;
     }
 
+    /// The app is open while `call` runs and saves what it is handed, until the call has its
+    /// answer: on a busy computer that takes longer than any time set here.
+    pub(super) async fn app_saves_during<T>(
+        &mut self,
+        call: impl std::future::Future<Output = T>,
+    ) -> T {
+        let answered = tokio::sync::Notify::new();
+        let call = async {
+            let answer = call.await;
+            answered.notify_one();
+            answer
+        };
+        let app = async {
+            loop {
+                let event = tokio::select! {
+                    () = answered.notified() => break,
+                    event = self.app.recv() => event,
+                };
+                let Some(event) = event else { break };
+                self.app_answers_one(&event, true).await;
+            }
+            // What the server handed it with the answer.
+            self.app_saves().await;
+        };
+        tokio::join!(call, app).0
+    }
+
+    /// Everything that is there for the app already.
     async fn app_answers(&mut self, saves: bool) {
         while let Ok(Some(event)) = timeout(Duration::from_millis(400), self.app.recv()).await {
-            let command = &event["command"];
-            if command["action"] != json!("updateSettingsPatch") {
-                continue;
-            }
-            let mut settings = self.settings();
-            for (key, value) in command["payload"]["patch"].as_object().expect("patch") {
-                settings[key] = value.clone();
-            }
-            if saves {
-                self.write(settings);
-            }
-            let id = command["commandId"].as_str().expect("command id");
-            self.state
-                .event_hub
-                .handle_renderer_command_result(&serde_json::Map::from_iter([
-                    ("commandId".to_string(), json!(id)),
-                    ("ok".to_string(), json!(saves)),
-                    ("result".to_string(), json!({ "ok": saves })),
-                ]))
-                .await;
+            self.app_answers_one(&event, saves).await;
         }
+    }
+
+    async fn app_answers_one(&self, event: &Value, saves: bool) {
+        let command = &event["command"];
+        if command["action"] != json!("updateSettingsPatch") {
+            return;
+        }
+        let mut settings = self.settings();
+        for (key, value) in command["payload"]["patch"].as_object().expect("patch") {
+            settings[key] = value.clone();
+        }
+        if saves {
+            self.write(settings);
+        }
+        let id = command["commandId"].as_str().expect("command id");
+        self.state
+            .event_hub
+            .handle_renderer_command_result(&serde_json::Map::from_iter([
+                ("commandId".to_string(), json!(id)),
+                ("ok".to_string(), json!(saves)),
+                ("result".to_string(), json!({ "ok": saves })),
+            ]))
+            .await;
     }
 
     async fn status(&self) -> Value {
@@ -137,8 +169,7 @@ impl Computer {
     /// The app saves what it is handed while it waits for the answer.
     async fn stop_sharing(&mut self) -> bool {
         let answer = stop_sharing(&self.state);
-        let (answer, ()) = tokio::join!(answer, self.app_saves());
-        answer
+        self.app_saves_during(answer).await
     }
 
     /// The one save of a reset: every setting's default, and the Sync switches off with `sync_off`.
@@ -853,7 +884,7 @@ async fn a_switch_on_its_way_to_the_app_is_saved_before_a_reset_saves_the_defaul
         early.is_err(),
         "the defaults would be saved before the switch"
     );
-    let (stopped, ()) = tokio::join!(stopped, main.app_saves());
+    let stopped = main.app_saves_during(stopped).await;
     assert!(stopped);
     assert_eq!(main.not_off(), Vec::<&str>::new());
     main.save_defaults(stopped);

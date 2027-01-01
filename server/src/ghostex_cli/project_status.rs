@@ -877,7 +877,7 @@ fn when(ms: i64) -> String {
         .map(|time| {
             format!(
                 "{ago}, {}",
-                time.with_timezone(&chrono::Local).format("%b %-d %H:%M")
+                crate::clock_text::moment(&time.with_timezone(&chrono::Local), "%b %-d {time}")
             )
         })
         .unwrap_or(ago)

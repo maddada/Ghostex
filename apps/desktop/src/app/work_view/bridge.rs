@@ -273,15 +273,18 @@ impl GhostexGpuiApp {
                     .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
                 let answer = match url {
                     Some(url) => {
-                        let message = GpuiSidebarOpenBrowserUrlMessage {
-                            url,
-                            reuse: GpuiBrowserRendererOpenReuse::Exact,
-                            from_quick_header: false,
-                            project_id: None,
-                        };
-                        self.defer_in_main_window(cx, move |this, window, cx| {
-                            this.open_browser_url_from_renderer_command(message, window, cx);
-                        });
+                        // A ticket's Slack thread opens in the Slack app.
+                        if !crate::app::slack_links::open_clicked(&url, None, cx) {
+                            let message = GpuiSidebarOpenBrowserUrlMessage {
+                                url,
+                                reuse: GpuiBrowserRendererOpenReuse::Exact,
+                                from_quick_header: false,
+                                project_id: None,
+                            };
+                            self.defer_in_main_window(cx, move |this, window, cx| {
+                                this.open_browser_url_from_renderer_command(message, window, cx);
+                            });
+                        }
                         Ok(json!({ "opened": true }))
                     }
                     None => Err("Only web links open from the Issues view.".to_string()),

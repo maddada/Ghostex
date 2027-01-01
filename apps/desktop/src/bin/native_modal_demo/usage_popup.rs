@@ -279,6 +279,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
             {"id": "grant_fable", "expiresAt": at(2), "clears": ["seven_day_overage_included"], "scope": "Fable"},
             {"id": "grant_all", "expiresAt": at(5), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
         ]);
+        // Two that only reset Fable, which has room.
+        if state.starts_with("resets-fable") {
+            account["resetCreditDetails"][1] = account["resetCreditDetails"][0].clone();
+        }
     }
     if state.starts_with("one-year") {
         let old = state == "one-year-old";

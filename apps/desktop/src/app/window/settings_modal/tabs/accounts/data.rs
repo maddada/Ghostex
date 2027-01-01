@@ -434,7 +434,7 @@ impl Account {
     }
 
     /// The sign-in ended and the account's one-year token took over ("night cover", gxserver's
-    /// `longToken.nightCover`): since when, as "27 Dec, 03:12". Its status stays ready meanwhile.
+    /// `longToken.nightCover`): since when, as "27 Dec, 3:12 AM". Its status stays ready meanwhile.
     /// `None` where that is how the account is meant to be signed in.
     pub(crate) fn on_token_since(&self) -> Option<String> {
         if self.goes_without_sign_in() {
@@ -442,7 +442,7 @@ impl Account {
         }
         let since = self.raw["longToken"]["nightCover"]["since"].as_str()?;
         let since = chrono::DateTime::parse_from_rfc3339(since).ok()?;
-        Some(date(since.with_timezone(&chrono::Local), "%-d %b, %H:%M"))
+        Some(date(since.with_timezone(&chrono::Local), "%-d %b, {time}"))
     }
 
     /// The sign-in ends within the week (gxserver's `signInEndsSoon`, server/src/accounts/sign_in_ends.rs):

@@ -504,16 +504,16 @@ fn age(at: i64) -> String {
     )
 }
 
-/// "30 Dec, 14:05", and with the year for another one's.
+/// "30 Dec, 2:05 PM", and with the year for another one's.
 fn moment(at: i64) -> String {
     use chrono::{Datelike as _, TimeZone as _};
     let Some(then) = chrono::Local.timestamp_millis_opt(at).single() else {
         return String::new();
     };
     let format = if then.year() == chrono::Local::now().year() {
-        "%-d %b, %H:%M"
+        "%-d %b, {time}"
     } else {
         "%-d %b %Y"
     };
-    then.format(format).to_string()
+    crate::app::helpers::clock::moment(&then, format)
 }

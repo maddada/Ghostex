@@ -1,7 +1,8 @@
 //! `ghostex coordinator setup`: the setup every coordinator shares, kept by gxserver
 //! (coordinators/settings.rs) and changed by the user in Settings > Coordinators. `show` prints it,
-//! `threads` and `low-usage` change it when the user asks (agent_controls.rs), `welcome` prints a new
-//! coordinator's first reply line, and `explain` shows the How coordinators work page Ghostex
+//! `threads`, `carry-on` and `low-usage` change it when the user asks (agent_controls.rs), `case` gives
+//! a case of this coordinator's Control panel its models, `welcome` prints a new coordinator's first
+//! reply line, and `explain` shows the How coordinators work page Ghostex
 //! ships.
 //!
 //! CDXC:Coordinators 2026-12-04 DECISION:
@@ -30,14 +31,20 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
         "show" => show(&parsed),
         "explain" => explain(rest),
         "welcome" => welcome(&parsed),
-        "threads" | "low-usage" => crate::ghostex_cli::agent_controls::thread_setup(verb, &parsed),
+        "threads" | "low-usage" | "carry-on" => {
+            crate::ghostex_cli::agent_controls::thread_setup(verb, &parsed)
+        }
+        "case" => {
+            let (row, flags) = super::command::target_coordinator(&parsed)?;
+            crate::ghostex_cli::agent_controls::case_setup(&row, &parsed, &flags)
+        }
         // Removed on 2026-12-24 (thread_account.rs); an agent's older notes may still name it.
         "weekly-cap" => Err(CliError::Other(
             "Ghostex has no weekly cap any more. start-thread picks the account with the most room left.".into(),
         )),
         "page" | "save" | "copy" | "suggest" => Err(CliError::Other(MOVED.into())),
         other => Err(CliError::Other(format!(
-            "Unknown setup command: {other}. Use show, threads, low-usage, welcome or explain (ghostex coordinator setup --help)."
+            "Unknown setup command: {other}. Use show, threads, carry-on, case, low-usage, welcome or explain (ghostex coordinator setup --help)."
         ))),
     }
 }
@@ -65,6 +72,15 @@ pub(super) fn pick_words(pick: &Value) -> String {
         parts.push(effort.to_string());
     }
     parts.join(" · ")
+}
+
+/// The models of a kind of work (its key in the setup), in the order they are used.
+pub(super) fn models_of(setup: &Value, key: &str) -> Vec<Value> {
+    std::iter::once(&setup["work"][key])
+        .chain(setup["then"][key].as_array().into_iter().flatten())
+        .filter(|pick| !agents::text(pick, "agent").is_empty())
+        .cloned()
+        .collect()
 }
 
 /// The words for a When usage runs low choice.
@@ -101,7 +117,24 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
     ] {
         println!(
             "  {words}: {} (start-thread --work {flag})",
-            pick_words(&setup["work"][key])
+            models_of(setup, key)
+                .iter()
+                .map(pick_words)
+                .collect::<Vec<_>>()
+                .join(", then ")
+        );
+    }
+    if ["large", "hard", "simple"]
+        .iter()
+        .any(|key| models_of(setup, key).len() > 1)
+    {
+        println!(
+            "  The first model of a list with room gets the thread. A thread whose model runs out while it works {}.",
+            if setup["carryOn"] == false {
+                "waits, and its card offers the next one"
+            } else {
+                "goes on with the next one by itself"
+            }
         );
     }
     println!("  When usage runs low: {}.", low_words(setup));

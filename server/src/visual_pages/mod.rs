@@ -42,10 +42,12 @@ mod mentions;
 pub(crate) mod moved;
 mod names;
 mod notice;
+mod one_question;
 mod outside_carry;
 mod over;
 pub(crate) mod parts;
 mod people;
+mod phone_pictures;
 mod pick_markdown;
 mod picture_maker;
 mod prepare;
@@ -145,6 +147,7 @@ pub(crate) use over::{
 };
 pub use parts::guide::answer as parts_guide;
 pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
+pub(crate) use phone_pictures::serve as serve_phone_picture;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use prepare::{picture_source, prepare_written_page, PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use publish::{

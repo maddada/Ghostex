@@ -664,6 +664,7 @@ impl GhostexGpuiApp {
     /// operating system's URL and file opens.
     pub(crate) fn register_app_wide_callback_targets(&self, cx: &mut Context<Self>) {
         crate::app::browser_site_requests::register_browser_site_request_handler(cx);
+        crate::app::slack_links::look_for_app();
         crate::app::voice_agent::typing::watch_typing(cx);
         crate::app::gx_store::client_presence::watch_keystrokes(cx);
         #[cfg(all(target_os = "windows", not(ghostex_web)))]

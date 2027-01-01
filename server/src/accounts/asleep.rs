@@ -45,6 +45,12 @@ pub(crate) fn note_sleep(repository: &DomainRepository<'_>, session: &Value, aut
     let _ = endpoint::update_session_members(repository, session, &runtime, &["accountRecovery"]);
 }
 
+/// Makes `recovery` wait as through a sleep: its agent was started again and its screen shows no
+/// sign of the limit (next_model.rs).
+pub(super) fn wait_unseen(recovery: &mut Value) {
+    recovery[KEY] = json!(ASLEEP);
+}
+
 /// Whether the session's recovery waits through a sleep Ghostex started.
 pub(super) fn waits(session: &Value) -> bool {
     let recovery = &session["runtimeSettings"]["accountRecovery"];
@@ -136,6 +142,7 @@ pub(super) fn plan(
     if !is_over(
         state, repo, &registry, snapshot, project, session, provider, now,
     )? {
+        super::next_model::look_again(state, repo, &registry, project, session, provider)?;
         return Ok(None);
     }
     let _gate = state.accounts.mutation_gate();

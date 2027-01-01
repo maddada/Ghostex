@@ -10,8 +10,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
 };
 
+use crate::support_logs::{self, GpuiSupportLog};
+
 /// The agent writes its prompt to a file and starts two programs before the editor's window is there.
 const LONGEST_START: Duration = Duration::from_secs(15);
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// A window counts as in front once this many looks in a row find it there: while a program
+/// starts, the front can change hands for a moment, and a new window can lose it again.
+const LOOKS_TO_SETTLE: u32 = 3;
+/// How long Windows is asked again for an editor window that does not stay in front.
+const LONGEST_HANDOVER: Duration = Duration::from_secs(2);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct OpenWindow {
@@ -26,6 +34,7 @@ struct OpenWindow {
 pub(crate) struct MachineEditorWatch {
     known: HashSet<OpenWindow>,
     pressed_at: u64,
+    other_new_windows: u32,
 }
 
 impl MachineEditorWatch {
@@ -36,41 +45,88 @@ impl MachineEditorWatch {
             pressed_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
+            other_new_windows: 0,
         }
     }
 
     pub(crate) fn bring_forward_when_open(mut self) {
         std::thread::spawn(move || {
-            let deadline = Instant::now() + LONGEST_START;
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(100));
-                if another_app_is_in_front() {
-                    return;
+            let (outcome, asked) = self.watch();
+            support_logs::append_always(
+                GpuiSupportLog::HostLifecycle,
+                "gpui.machineEditor.front",
+                serde_json::json!({
+                    "outcome": outcome,
+                    "asked": asked,
+                    "otherNewWindows": self.other_new_windows,
+                }),
+            );
+        });
+    }
+
+    /// How it ended, and how often Windows was asked to put the editor in front.
+    fn watch(&mut self) -> (&'static str, u32) {
+        let mut deadline = Instant::now() + LONGEST_START;
+        let mut editor: Option<isize> = None;
+        let (mut asked, mut editor_looks, mut away_looks) = (0, 0, 0);
+        while Instant::now() < deadline {
+            std::thread::sleep(LOOK_EVERY);
+            let front = window_in_front();
+            if editor.is_some() && front.map(|(handle, _)| handle) == editor {
+                away_looks = 0;
+                editor_looks += 1;
+                if editor_looks == LOOKS_TO_SETTLE {
+                    return ("in front", asked);
                 }
-                let new: Vec<_> = open_windows()
-                    .into_iter()
-                    .filter(|window| !self.known.contains(window))
-                    .collect();
-                if new.is_empty() {
-                    continue;
+                continue;
+            }
+            editor_looks = 0;
+            if is_another_app(front) {
+                away_looks += 1;
+                if away_looks == LOOKS_TO_SETTLE {
+                    return ("another app is in front", asked);
                 }
-                let Some(programs) = Programs::since(self.pressed_at) else {
-                    return;
-                };
-                for window in new {
-                    if programs.opened_by_prompt_editor(window.process) {
-                        // The look at the programs took a moment.
-                        if another_app_is_in_front() {
-                            return;
-                        }
-                        // SAFETY: a window that is gone by now makes this answer 0.
-                        unsafe { SetForegroundWindow(window.handle as HWND) };
-                        return;
-                    }
-                    self.known.insert(window);
+                continue;
+            }
+            away_looks = 0;
+            if editor.is_none() {
+                editor = self.new_editor_window();
+                if editor.is_some() {
+                    deadline = Instant::now() + LONGEST_HANDOVER;
                 }
             }
-        });
+            // The look at the programs took a moment, so the front is read again.
+            if let Some(handle) = editor
+                && !is_another_app(window_in_front())
+            {
+                asked += 1;
+                // SAFETY: a window that is gone by now makes this answer 0.
+                unsafe { SetForegroundWindow(handle as HWND) };
+            }
+        }
+        match editor {
+            Some(_) => ("the editor did not stay in front", asked),
+            None => ("no editor window", asked),
+        }
+    }
+
+    fn new_editor_window(&mut self) -> Option<isize> {
+        let new: Vec<_> = open_windows()
+            .into_iter()
+            .filter(|window| !self.known.contains(window))
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        let programs = Programs::since(self.pressed_at)?;
+        for window in new {
+            if programs.opened_by_prompt_editor(window.process) {
+                return Some(window.handle);
+            }
+            self.other_new_windows += 1;
+            self.known.insert(window);
+        }
+        None
     }
 }
 
@@ -143,16 +199,20 @@ impl Programs {
     }
 }
 
-/// Nothing in front counts as Ghostex: Windows has a moment without one while the front changes.
-fn another_app_is_in_front() -> bool {
+/// The window in front and the program it belongs to.
+fn window_in_front() -> Option<(isize, u32)> {
     // SAFETY: only reads; a window that is gone by now leaves the process at 0.
     unsafe {
         let front = GetForegroundWindow();
         let mut process = 0u32;
-        !front.is_null()
-            && GetWindowThreadProcessId(front, &mut process) != 0
-            && process != std::process::id()
+        (!front.is_null() && GetWindowThreadProcessId(front, &mut process) != 0)
+            .then_some((front as isize, process))
     }
+}
+
+/// Nothing in front counts as Ghostex: Windows has a moment without one while the front changes.
+fn is_another_app(front: Option<(isize, u32)>) -> bool {
+    front.is_some_and(|(_, process)| process != std::process::id())
 }
 
 /// The windows of other programs that a person can see and that belong to no other window.

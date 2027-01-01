@@ -245,9 +245,14 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
         // The Language's file downloads at start when it is not here yet (an app update brought
         // new words, or the last try failed); CDXC:Languages 2026-12-03 in server/src/languages.rs.
         let settings = watch.published.clone();
+        let read_failed = watch.read_failed;
         let _ = crate::server::blocking_background(move || {
             crate::components::proxy::settings_read(settings.as_ref());
             crate::languages::settings_read(settings.as_ref(), false);
+            // Unread settings are not "1:30 PM": the first time written then reads the file itself.
+            if !read_failed {
+                crate::clock_text::settings_read(settings.as_ref());
+            }
             crate::first_use::keep();
         })
         .await;
@@ -281,10 +286,14 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 crate::ghostex_apps::settings_read(watch.published.as_ref());
                 // A new Language, from Settings, the CLI or the web page, downloads its file.
                 let settings = watch.published.clone();
+                let read_failed = watch.read_failed;
                 // A new download proxy (Settings > Updates > Downloads) tries a failed one again.
                 let _ = tokio::task::spawn_blocking(move || {
                     let proxy_changed = crate::components::proxy::settings_read(settings.as_ref());
                     crate::languages::settings_read(settings.as_ref(), proxy_changed);
+                    if !read_failed {
+                        crate::clock_text::settings_read(settings.as_ref());
+                    }
                     if proxy_changed {
                         crate::first_use::proxy_changed();
                     }

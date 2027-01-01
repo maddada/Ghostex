@@ -400,6 +400,10 @@ impl GhostexGpuiApp {
         session_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if crate::app::slack_links::open_clicked(&url, None, cx) {
+            return;
+        }
         let external = crate::shared_settings::shared_sidebar_settings_snapshot()
             .object()
             .get("sessionLinkOpenTarget")

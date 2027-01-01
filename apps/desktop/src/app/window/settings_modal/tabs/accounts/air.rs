@@ -20,13 +20,13 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
-/// "Back at 11:00", or with the day when it is not today.
+/// "Back at 11:00 AM", or with the day when it is not today.
 fn back_at(window: &UsageWindow) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(window.resets_at.as_deref()?).ok()?;
     let at = at.with_timezone(&chrono::Local);
     let today = at.date_naive() == chrono::Local::now().date_naive();
     let time = if today {
-        at.format("%-H:%M").to_string()
+        crate::app::helpers::clock::moment(&at, "{time}")
     } else {
         day_and_time(at)
     };

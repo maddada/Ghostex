@@ -34,9 +34,12 @@ pub(crate) fn switched(
     to: &str,
     icon: &str,
     back: bool,
+    because: Option<&str>,
     at: i64,
 ) -> SessionChatMessage {
-    let text = if back {
+    let text = if let Some(because) = because {
+        because.to_string()
+    } else if back {
         format!("Switched back to {to}")
     } else {
         format!("Switched from {from} to {to}")

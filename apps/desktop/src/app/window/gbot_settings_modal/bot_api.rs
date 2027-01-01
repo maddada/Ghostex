@@ -54,11 +54,11 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// "2026-11-09T00:49:24.943Z" as "9 Nov, 00:49" (UTC as gxserver stores it; the day is what
+/// "2026-11-09T00:49:24.943Z" as "9 Nov, 12:49 AM" (UTC as gxserver stores it; the day is what
 /// matters here).
 fn when(at: &str) -> String {
     let date = at.get(..10).unwrap_or(at);
-    let time = at.get(11..16).unwrap_or("");
+    let time = crate::app::helpers::clock::shown(at.get(11..16).unwrap_or(""));
     let mut parts = date.split('-');
     let (Some(_year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
         return at.to_string();

@@ -185,9 +185,9 @@ pub(in crate::server) struct Delivery {
     pub(super) back_line: Option<String>,
     /// Threads that resumed automatically after a usage-limit reset: said once per burst.
     pub(super) limit_resume_threads: Vec<ResumedThreadNotice>,
-    /// Q1115: true when this round drains queued updates released after compaction on a
-    /// Coordinator v2, so 2+ wake-worthy `Note` / `Finished` updates go out as one combined turn.
-    pub(super) batch_post_compaction: bool,
+    /// Ready notes and finished reports can share a turn on Coordinator v2. Urgent
+    /// reports retain their own delivery.
+    pub(super) batch_updates: bool,
 }
 
 #[derive(Default)]

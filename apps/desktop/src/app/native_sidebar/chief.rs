@@ -535,7 +535,41 @@ impl GhostexGpuiApp {
         items.push(json!({ "label": "Earlier Chats…", "icon": "history", "command": chief_command("earlier", machine) }));
         items.push(json!({ "label": "Goal & Instructions…", "icon": "target", "disabled": !has_chief, "command": chief_command("goal", machine) }));
         items.push(json!({ "label": "Memory…", "icon": "brain", "disabled": !has_chief, "command": chief_command("memory", machine) }));
+        items.extend(self.native_sidebar_chief_mute_row(machine));
         items
+    }
+
+    /// Mute or Unmute of the project Ghostex AI's chats are in, which the Inbox can mute too.
+    fn native_sidebar_chief_mute_row(&self, machine: &str) -> Option<Value> {
+        let machine = match machine {
+            ghostex_gx_core::LOCAL_MACHINE_ID => ghostex_gx_core::MachineId::Local,
+            remote => ghostex_gx_core::MachineId::Remote(remote.to_string()),
+        };
+        let loaded = self.gx_store.core.presentation().loaded(&machine)?;
+        let mutes = machine.is_local()
+            || (loaded.capabilities.as_ref()).is_some_and(|capabilities| capabilities.mutes);
+        let home = loaded.projects().iter().find(|project| project.is_home)?;
+        // One muted with its Space is unmuted there.
+        if !mutes || home.muted_by_space {
+            return None;
+        }
+        let group = ghostex_gx_core::ProjectKey {
+            machine,
+            project_id: home.project_id.clone(),
+        };
+        let (label, icon) = match home.muted {
+            true => ("Unmute", "bell"),
+            false => ("Mute", "bell-off"),
+        };
+        Some(json!({
+            "label": label,
+            "icon": icon,
+            "command": {
+                "type": "setProjectMuted",
+                "groupId": group.to_sidebar_group_id(),
+                "muted": !home.muted,
+            },
+        }))
     }
 
     /// Runs `{ type: "chief", op, machineId?, ... }` from Chief's row, its home header and their

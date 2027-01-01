@@ -113,7 +113,7 @@ fn time_label(at: i64) -> String {
     let now = chrono::Local::now();
     let days = (now.date_naive() - when.date_naive()).num_days();
     if days <= 0 {
-        when.format("%-H:%M").to_string()
+        crate::app::helpers::clock::moment(&when, "{time}")
     } else if days < 7 {
         when.format("%a").to_string()
     } else {

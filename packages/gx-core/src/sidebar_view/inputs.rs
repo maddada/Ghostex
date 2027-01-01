@@ -465,6 +465,9 @@ pub struct SidebarUiState {
     pub collapsed_machine_notices: BTreeMap<String, String>,
     /// Set by the host for the list it draws. Never persisted.
     pub opened_last: OpenedLast,
+    /// The order the last build left each unfolded coordinator's workers in, handed back by the
+    /// host (`worker_order.rs`). Never persisted.
+    pub worker_order: super::worker_order::WorkerOrder,
 }
 
 impl Default for SidebarUiState {
@@ -479,6 +482,7 @@ impl Default for SidebarUiState {
             selected_session_ids: Vec::new(),
             collapsed_machine_notices: BTreeMap::new(),
             opened_last: OpenedLast::default(),
+            worker_order: Default::default(),
         }
     }
 }

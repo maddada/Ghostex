@@ -947,6 +947,14 @@ pub(super) fn dispatch_checked(
             let project = repository
                 .get_project(required(params, "projectId")?)?
                 .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
+            // Stop on a limit card of an agent without accounts (Antigravity and the rest), which a
+            // Switch to sends first (session_chat_send/answer_http.rs).
+            if operation == "stopRecovery"
+                && launch::account_provider(&project, &session).is_none()
+                && super::quota_wait::stop(state, &repository, &session)?
+            {
+                return Ok(Value::Null);
+            }
             let provider = launch::account_provider(&project, &session).ok_or_else(|| {
                 DomainStateError::bad_request(
                     "Accounts are available for Claude, Codex and Grok sessions.",

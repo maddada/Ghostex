@@ -1,4 +1,4 @@
-//! The General page: ten rows in one card.
+//! The General page: eleven rows in one card.
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, module, settings_catalog};
@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 const LOOK: &str = "sidebarTheme";
 const LANGUAGE: &str = ghostex_i18n::SETTING_KEY;
+const TIME_FORMAT: &str = ghostex_i18n::clock::SETTING_KEY;
 const NOTIFICATIONS: &str = "showMacOSAttentionNotifications";
 const DONE_SOUND: &str = "completionSound";
 const NEEDS_YOU_SOUND: &str = "needsYouSound";
@@ -235,6 +236,17 @@ impl Render for AirGeneral {
                 cx,
             ),
             self.language_row(p, &values, window, cx),
+            self.sides(
+                p,
+                TIME_FORMAT,
+                RowText::new("Time format"),
+                &[
+                    ("1:30 PM", ghostex_i18n::clock::TWELVE_HOUR),
+                    ("13:30", ghostex_i18n::clock::TWENTY_FOUR_HOUR),
+                ],
+                &values.string(TIME_FORMAT),
+                cx,
+            ),
         ];
         rows.push(air_switch_row(
             p,

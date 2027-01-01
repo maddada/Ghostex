@@ -101,8 +101,20 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .param("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            effects.extend(crate::questions::open_questions::jump_to_id(
-                state, context, id,
+            effects.extend(if action.param("list") == Some(&Value::Bool(true)) {
+                crate::questions::open_questions::open_from_list(state, context, id)
+            } else {
+                crate::questions::open_questions::jump_to_id(state, context, id)
+            });
+        }
+        ActionKind::StepPage => {
+            let from = action
+                .param("from")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let back = action.param("back") == Some(&Value::Bool(true));
+            effects.extend(crate::questions::open_questions::step_page(
+                state, context, from, back,
             ));
         }
         ActionKind::QuestionListFilter => {

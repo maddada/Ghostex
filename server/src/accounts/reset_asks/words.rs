@@ -54,11 +54,9 @@ pub(super) fn used_percent(account: &DiscoveredAccount, scope: Option<&str>) -> 
         .map(|window| window.used_percent.clamp(0., 100.))
 }
 
-/// "Fri 25 Dec at 11:59".
+/// "Fri 25 Dec at 11:59 AM".
 pub(super) fn when(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local)
-        .format("%a %-d %b at %-H:%M")
-        .to_string()
+    crate::clock_text::moment(&at.with_timezone(&Local), "%a %-d %b at {time}")
 }
 
 pub(super) fn count(shown: &[Shown]) -> usize {

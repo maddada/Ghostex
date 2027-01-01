@@ -228,6 +228,8 @@ action_kinds! {
     TakeBackQueued => "takeBackQueued",
     Unsend => "unsend",
     SendWaitingNow => "sendWaitingNow",
+    // A message that waits out its Unsend goes to the queue instead (composer/unsend.rs).
+    QueueWaiting => "queueWaiting",
     // A new coordinator's first message card (composer/first_message.rs).
     FirstMessageStart => "firstMessageStart",
     FirstMessageEdit => "firstMessageEdit",
@@ -255,6 +257,7 @@ action_kinds! {
     InlineAnswerText => "inlineAnswerText",
     PreviousQuestion => "previousQuestion",
     JumpToQuestion => "jumpToQuestion",
+    StepPage => "stepPage",
     QuestionForLater => "questionForLater",
     ImportPageAnswers => "importPageAnswers",
     ExportPage => "exportPage",

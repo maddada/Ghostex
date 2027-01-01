@@ -103,6 +103,10 @@ pub struct OwnerCall {
     /// Set when gxserver repeats the call after the owner approved it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<GrantInfo>,
+    /// Settings writes times as `13:30` (CDXC:TimeFormat 2026-12-31 in packages/i18n/src/clock.rs):
+    /// the sidecar reads no settings of its own. Missing from an older gxserver.
+    #[serde(default)]
+    pub hour24: bool,
 }
 
 /// What the call needs approved before the sidecar makes the change. The words are the

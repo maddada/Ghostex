@@ -90,6 +90,8 @@ pub(super) struct ServedKey {
     pub(super) in_app: bool,
     /// Whether the page's pictures were split out (assets.rs).
     pub(super) assets: bool,
+    /// The width a phone asked its large pictures at (phone_pictures.rs).
+    pub(super) pictures: Option<u32>,
     pub(super) policy: String,
     /// Served with its text masked for Broadcast mode (broadcast_mask.rs).
     pub(super) broadcast: bool,
@@ -150,6 +152,7 @@ pub(super) fn keep(key: ServedKey, body: Bytes) {
             && entry.key.page_script == key.page_script
             && entry.key.read_only == key.read_only
             && entry.key.assets == key.assets
+            && entry.key.pictures == key.pictures
             && entry.key.policy == key.policy)
     });
     cache.push_back(Entry { key, body });

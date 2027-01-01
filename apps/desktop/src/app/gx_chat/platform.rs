@@ -52,9 +52,10 @@ pub(super) fn prepare_code(rows: &ghostex_gx_chat_core::ItemsSplice) {
 
 /// How this computer writes dates and times, for the chat's timestamps (GitHub #1417).
 ///
-/// Read from the OS at most once a minute, so a changed region or 24-hour switch shows within a
-/// minute without the chat reading the OS on every turn. The default (the old day/month, 12-hour
-/// look) when the OS answers nothing.
+/// The date's order and separator are read from the OS at most once a minute, so a changed region
+/// shows within a minute without the chat reading the OS on every turn; day/month when the OS
+/// answers nothing. The time of day is as Settings > General > Time format says, read each time, so
+/// a change there shows at once (CDXC:TimeFormat 2026-12-31 in packages/i18n/src/clock.rs).
 pub(crate) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -64,12 +65,12 @@ pub(crate) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((read_at, format)) = *cache {
         if read_at.elapsed() < Duration::from_secs(60) {
-            return format;
+            return format.with_time_from_settings();
         }
     }
     let format = os_clock_format().unwrap_or_default();
     *cache = Some((Instant::now(), format));
-    format
+    format.with_time_from_settings()
 }
 
 /// macOS: the region and the Date & Time overrides in the global preferences, the keys the

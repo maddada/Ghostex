@@ -105,6 +105,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) extension_ref_hover:
         std::cell::RefCell<Option<crate::app::gx_store::panel_refs::PanelRefHoverCache>>,
     pub(crate) pointer_inside: bool,
+    /// When the pointer last moved or scrolled over the sidebar (gx_store/worker_resort.rs).
+    pub(crate) pointer_moved_at: Option<web_time::Instant>,
     /// Whether last frame's rows carried their hover tooltips; see `render_native_sidebar`.
     pub(crate) row_tooltips_attached: bool,
     pub(crate) hovered_collection: Option<String>,
@@ -113,6 +115,8 @@ pub(crate) struct NativeSidebarState {
     /// This frame's project header probes; `hovered_group` follows them.
     pub(crate) header_hover: super::project_hover::ProjectHeaderHoverProbes,
     pub(crate) hovered_session: Option<String>,
+    /// What Ghostex Flow has open (open_in_flow.rs).
+    pub(crate) open_in_flow: super::open_in_flow::OpenInFlow,
     /// Where the keyboard goes back to when it leaves the sidebar (keyboard.rs).
     pub(crate) keyboard: super::keyboard::SidebarKeyboardState,
     /// The row whose floating links card is open (window/session_links_card.rs on the desktop,
@@ -245,6 +249,9 @@ impl GhostexGpuiApp {
             );
             self.native_sidebar.links_list_session = None;
         }
+        // The row of where the user went in Flow may be in the list only now.
+        #[cfg(not(ghostex_web))]
+        self.sidebar_follows_islands(cx);
         cx.notify();
     }
 }

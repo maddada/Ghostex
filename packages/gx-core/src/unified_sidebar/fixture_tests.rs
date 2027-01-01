@@ -400,6 +400,7 @@ fn expected_of(case: &Value) -> Value {
         older_shown: strings(&case["folds"]["olderShown"]).into_iter().collect(),
         reveal: case["folds"]["reveal"].as_str().map(str::to_string),
         opened_last: Default::default(),
+        worker_order: Default::default(),
     };
     let view = build_unified_sidebar_folded(&inputs, settings, &filter, None, &folds, now);
     let mut crews = BTreeMap::new();

@@ -1280,6 +1280,16 @@ pub struct PresentationSession {
     pub attention: Option<AttentionState>,
     #[serde(default, deserialize_with = "crate::de::lenient_u64")]
     pub pending_question_count: u64,
+    /// Open Needs you to-dos included in `pending_question_count`; absent when zero and on daemons
+    /// that predate it. Idle compaction and Native idle release subtract this so an open to-do
+    /// alone never holds an idle chat back while the pink dot stays (`pending_question_count`
+    /// keeps the total for every client and phone).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::lenient_u64",
+        skip_serializing_if = "is_zero"
+    )]
+    pub pending_needs_you_count: u64,
     /// The session is stuck on a permission prompt or approval card only the user can grant;
     /// clients draw the red approval dot. Absent (false) otherwise and on daemons that predate it.
     #[serde(
@@ -1360,6 +1370,10 @@ pub struct PresentationSession {
     /// turn; the sidebar draws it as a grey dot, separate from `activity`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_work_detected_at: Option<String>,
+    /// A coordinator has news in its chat the user has not seen, since then
+    /// (server/src/coordinators/unseen_news.rs). The sidebar draws it as a quiet blue ring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen_news_at: Option<String>,
     /// Why the model change the user picked could not be applied; the messages behind it are held.
     /// The sidebar draws it as a red dot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1694,6 +1708,10 @@ impl PresentationSession {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// One of a coordinator's threads on another computer: that computer's server id, the thread's ids

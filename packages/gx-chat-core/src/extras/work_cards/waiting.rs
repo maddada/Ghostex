@@ -788,6 +788,44 @@ pub(in crate::extras) fn first_live_page_url(text: &str) -> Option<String> {
     None
 }
 
+/// The button that opens the Live page a card's text links: the words of a Markdown link that stands
+/// on a line of its own ("See the pictures", which gxserver writes on the card of a page's one
+/// question, server/src/visual_pages/one_question.rs), else "Open Live page".
+pub(in crate::extras) fn live_page_button(detail: &str, title: &str) -> Option<(String, String)> {
+    let url = first_live_page_url(detail).or_else(|| first_live_page_url(title))?;
+    let label = detail
+        .lines()
+        .find_map(|line| link_line(line, &url))
+        .unwrap_or("Open Live page");
+    Some((label.to_string(), url))
+}
+
+/// A card's text without the line its button ([`live_page_button`]) already says.
+pub(in crate::extras) fn without_live_page_line(detail: &str) -> String {
+    let Some(url) = first_live_page_url(detail) else {
+        return detail.to_string();
+    };
+    let mut fenced = false;
+    let kept: Vec<&str> = detail
+        .lines()
+        .filter(|line| {
+            fenced ^= line.trim_start().starts_with("```");
+            fenced || link_line(line, &url).is_none()
+        })
+        .collect();
+    kept.join("\n").trim().to_string()
+}
+
+/// The words of `line` when it is only a Markdown link to `url`.
+fn link_line<'a>(line: &'a str, url: &str) -> Option<&'a str> {
+    line.trim()
+        .strip_prefix('[')?
+        .strip_suffix(')')?
+        .strip_suffix(url)?
+        .strip_suffix("](")
+        .filter(|label| !label.is_empty() && !label.contains(['[', ']']))
+}
+
 /// Extracts the lowercase page id from a `/visual/<id>` Live page URL, if `url` is one.
 pub(super) fn visual_page_id_of(url: &str) -> Option<String> {
     let trimmed = url

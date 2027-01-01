@@ -44,6 +44,8 @@ pub struct QuickAccessStoreGroup {
     pub title: String,
     /// `projectContext.editor.projectId`.
     pub editor_project_id: Option<String>,
+    /// Its project's folder, which tells two projects of one name apart.
+    pub project_path: Option<String>,
     /// `remoteMachineContext.machineId`, for a group of a remote machine.
     pub remote_machine_id: Option<String>,
     /// `remoteMachineContext.projectId`.

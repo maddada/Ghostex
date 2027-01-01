@@ -155,9 +155,10 @@ pub(crate) fn usage_percent(window: &AccountUsageWindow) -> String {
 pub fn account_usage_detail(account: &AgentAccount, provider: &str) -> String {
     let parts: Vec<String> = if provider == "claude" {
         // A Claude account names its limit resets once it has any (CDXC:AgentProviders 2026-11-21 in
-        // apps/desktop/src/app/titlebar/account_usage.rs); Codex always names its count.
+        // apps/desktop/src/app/titlebar/account_usage.rs), but not ones for a model that still has
+        // room; Codex always names its count.
         let resets = match &account.reset_credits {
-            Some(ResetCredits::Number(number)) if *number > 0.0 => {
+            Some(ResetCredits::Number(number)) if *number > 0.0 && !account.idle_resets => {
                 Some(format!("{}rs", js_number_text(*number)))
             }
             _ => None,

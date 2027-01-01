@@ -21,6 +21,7 @@ mod filter;
 mod store;
 
 pub(crate) use api::{handle, notify_internal, resume_delivery, GROKBOT_ENDPOINT};
+pub(crate) use app::{is_app_here, open_desktop_app};
 pub use feature::TURNED_OFF;
 
 /// Whether this computer's setup reached the Grok app: its Grok Bot connection is saved.

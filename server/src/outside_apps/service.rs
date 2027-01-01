@@ -173,6 +173,10 @@ impl Service {
         });
     }
 
+    pub(super) fn own_port(&self) -> u16 {
+        self.own_port
+    }
+
     pub(super) fn changed(&self) {
         self.runtime.events.wake();
         if let Some(state) = self.state.get().and_then(Weak::upgrade) {
@@ -461,12 +465,15 @@ impl Service {
             .origin
             .as_ref()
             .map(|origin| format!("{origin}{}", oauth::MCP_PATH));
+        let own = self.runtime.store.read(|apps| apps.own_address.clone());
+        let funnel_off = own.as_deref().and_then(super::funnel::off_command);
         self.runtime.store.read(|apps| {
             json!({
                 "on": apps.on,
                 "way": if apps.own_address.is_some() { "own" } else { "tunnel" },
                 "ownAddress": apps.own_address,
                 "ownPort": self.own_port,
+                "funnelOff": funnel_off,
                 "url": url,
                 "opening": shown.opening,
                 "problem": shown.problem,

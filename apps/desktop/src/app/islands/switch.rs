@@ -98,6 +98,8 @@ pub(crate) struct Islands {
     pub(super) opened: Option<SessionKey>,
     /// The project they unfolded or went to in the sidebar since, by its group id there.
     pub(super) opened_group: Option<String>,
+    /// Where the user was when the sidebar's list last went along with them (open_rows.rs).
+    pub(super) followed: Option<String>,
     /// A swipe is on its way to this chat, which is read once the strip stands there.
     pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
@@ -176,6 +178,7 @@ impl Islands {
             focused: None,
             opened: None,
             opened_group: None,
+            followed: None,
             last_focused: None,
             seen_at_rest: None,
             finishing: Default::default(),
@@ -664,6 +667,8 @@ impl GhostexGpuiApp {
                 app.run_asked_island_slot(window, cx)
             });
         }
+        let pointed_at = self.island_pointed_at();
+        stage.update(cx, |stage, cx| stage.point_at(pointed_at, cx));
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
