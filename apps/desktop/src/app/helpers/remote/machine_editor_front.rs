@@ -1,6 +1,7 @@
 //! Ctrl+G on Windows with the machine's own editor (Notepad): its window comes in front of Ghostex.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -21,6 +22,10 @@ const LOOKS_TO_SETTLE: u32 = 3;
 /// How long Windows is asked again for an editor window that does not stay in front.
 const LONGEST_HANDOVER: Duration = Duration::from_secs(2);
 
+/// The newest key's number. Some programs use Ctrl+G a lot for something else, so each key ends the
+/// watch of the one before it.
+static NEWEST_KEY: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct OpenWindow {
     handle: isize,
@@ -34,6 +39,7 @@ struct OpenWindow {
 pub(crate) struct MachineEditorWatch {
     known: HashSet<OpenWindow>,
     pressed_at: u64,
+    key: u64,
     other_new_windows: u32,
 }
 
@@ -46,13 +52,16 @@ impl MachineEditorWatch {
             pressed_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
+            key: NEWEST_KEY.fetch_add(1, Ordering::Relaxed) + 1,
             other_new_windows: 0,
         }
     }
 
     pub(crate) fn bring_forward_when_open(mut self) {
         std::thread::spawn(move || {
-            let (outcome, asked) = self.watch();
+            let Some((outcome, asked)) = self.watch() else {
+                return;
+            };
             support_logs::append_always(
                 GpuiSupportLog::HostLifecycle,
                 "gpui.machineEditor.front",
@@ -65,14 +74,18 @@ impl MachineEditorWatch {
         });
     }
 
-    /// How it ended, and how often Windows was asked to put the editor in front.
-    fn watch(&mut self) -> (&'static str, u32) {
+    /// How it ended, and how often Windows was asked to put the editor in front. Nothing when a
+    /// newer key took over.
+    fn watch(&mut self) -> Option<(&'static str, u32)> {
         let start_deadline = Instant::now() + LONGEST_START;
         let mut deadline = start_deadline;
         let mut editor: Option<isize> = None;
         let (mut asked, mut editor_looks, mut away_looks) = (0, 0, 0);
         while Instant::now() < deadline {
             std::thread::sleep(LOOK_EVERY);
+            if NEWEST_KEY.load(Ordering::Relaxed) != self.key {
+                return None;
+            }
             // A program can show a short-lived window before its real one.
             // SAFETY: only reads; a window that is gone answers 0.
             if editor.is_some_and(|handle| unsafe { IsWindowVisible(handle as HWND) } == 0) {
@@ -85,7 +98,7 @@ impl MachineEditorWatch {
                 away_looks = 0;
                 editor_looks += 1;
                 if editor_looks == LOOKS_TO_SETTLE {
-                    return ("in front", asked);
+                    return Some(("in front", asked));
                 }
                 continue;
             }
@@ -93,7 +106,7 @@ impl MachineEditorWatch {
             if is_another_app(front) {
                 away_looks += 1;
                 if away_looks == LOOKS_TO_SETTLE {
-                    return ("another app is in front", asked);
+                    return Some(("another app is in front", asked));
                 }
                 continue;
             }
@@ -113,10 +126,11 @@ impl MachineEditorWatch {
                 unsafe { SetForegroundWindow(handle as HWND) };
             }
         }
-        match editor {
-            Some(_) => ("the editor did not stay in front", asked),
-            None => ("no editor window", asked),
-        }
+        let outcome = match editor {
+            Some(_) => "the editor did not stay in front",
+            None => "no editor window",
+        };
+        Some((outcome, asked))
     }
 
     fn new_editor_window(&mut self) -> Option<isize> {
