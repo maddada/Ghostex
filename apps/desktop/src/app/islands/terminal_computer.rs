@@ -55,8 +55,8 @@ const BETWEEN: f32 = 3.0;
 const HEIGHT: f32 = 22.0;
 /// The icon stands where a tab's icon does, and the button's own edge left of it.
 const OUT: f32 = 5.0;
-/// A tab narrower than this has the icon without the arrow.
-const ARROW_FROM: f32 = 64.0;
+/// A tab narrower than this has the icon without the arrow, which would take the room of its name.
+const ARROW_FROM: f32 = 110.0;
 
 /// The computer a tab shows.
 #[derive(Clone, PartialEq)]
