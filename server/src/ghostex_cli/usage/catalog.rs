@@ -509,7 +509,7 @@ pub fn usage() -> String {
             "Register and resolve stable role addresses (role:...) for coordinators, Ghostex AI, and GBots",
         ),
         format_help_command(
-            "needs-you add|status|suggest|list|done|drop ...",
+            "needs-you add|connect|status|suggest|list|done|drop ...",
             "Surface human-only steps, decision cards, statuses, or typed suggestions in chat/Inbox",
         ),
         format_help_command(

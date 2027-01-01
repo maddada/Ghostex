@@ -101,12 +101,20 @@ pub(crate) enum RepoAccess {
     Unknown,
 }
 
+/// A debug build's own answers about repositories, so the connect card can be tried without a
+/// real Claude login.
+fn repo_access_api() -> String {
+    let own = cfg!(debug_assertions).then(|| std::env::var("GHOSTEX_CLAUDE_REPO_ACCESS_URL").ok());
+    own.flatten().unwrap_or_else(|| API.to_string())
+}
+
 /// The question Claude Code asks before `--cloud` clones a repository.
 pub(super) fn repo_access(login: &Login, repo: &str) -> RepoAccess {
     for token in &login.tokens {
         let answer = crate::http_agent::agent()
             .get(format!(
-                "{API}/api/oauth/organizations/{}/code/repos/{repo}",
+                "{}/api/oauth/organizations/{}/code/repos/{repo}",
+                repo_access_api(),
                 login.organization
             ))
             .header("Authorization", format!("Bearer {token}"))
