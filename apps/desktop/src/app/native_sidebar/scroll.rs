@@ -266,6 +266,7 @@ impl GhostexGpuiApp {
         }
         self.native_sidebar.pending_reveal = None;
         if follows {
+            #[cfg(not(ghostex_web))]
             self.go_along_to(bounds, scale, window, cx);
             return;
         }
@@ -319,6 +320,7 @@ impl GhostexGpuiApp {
 
     /// Takes the list to the row at `bounds` in step with the strip. Not while the user is busy in
     /// the sidebar: what they press or scroll there stays under the pointer.
+    #[cfg(not(ghostex_web))]
     fn go_along_to(
         &mut self,
         bounds: Bounds<Pixels>,
