@@ -97,6 +97,19 @@ impl Chat {
         messages(&self.db(), &self.key)
     }
 
+    fn restore(&self) -> (String, String) {
+        let db = self.db();
+        let repository = DomainRepository::new(&db, "S7k");
+        let restored = new_session(&repository, &self.key.0, json!({}));
+        crate::session_chat_queue_stranded::move_queue_to_restored(
+            &db,
+            (&self.key.0, &self.key.1),
+            (&restored.0, &restored.1),
+        )
+        .unwrap();
+        restored
+    }
+
     fn lifecycle(&self, state: &str) {
         self.db()
             .execute(
@@ -192,6 +205,21 @@ fn a_result_reaches_the_chat_once_also_after_a_restart() {
 }
 
 #[test]
+fn a_late_start_is_not_forgotten_by_an_earlier_cleanup() {
+    let chat = Chat::new();
+    let kept = chat
+        .ask(json!({"op":"keep","reason":"Build","seconds":60}))
+        .unwrap();
+    let id = kept["id"].as_str().unwrap();
+    let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
+    assert!(store::set_runner(&chat.db(), id, gone()).unwrap());
+    assert!(!store::forget(&chat.db(), &before).unwrap());
+    chat.ended(id, &Ending::Exited { code: 0 }, "done");
+    chat.look();
+    assert_eq!(chat.messages().len(), 1);
+}
+
+#[test]
 fn a_running_command_waits_and_a_cut_off_one_is_told_once() {
     let chat = Chat::new();
     let runner = Runner::new();
@@ -246,24 +274,31 @@ fn a_closed_chats_command_is_ended_and_its_message_waits_for_the_chat() {
     );
     drop(runner);
     // The chat comes back as a new session before the command was settled.
-    let restored = {
-        let db = chat.db();
-        let repository = DomainRepository::new(&db, "S7k");
-        let restored = new_session(&repository, &chat.key.0, json!({}));
-        crate::session_chat_queue_stranded::move_queue_to_restored(
-            &db,
-            (&chat.key.0, &chat.key.1),
-            (&restored.0, &restored.1),
-        )
-        .unwrap();
-        restored
-    };
+    let restored = chat.restore();
     chat.look();
     assert_eq!(chat.messages(), []);
     let messages = messages(&chat.db(), &restored);
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].0.contains("because this chat was closed"));
     assert!(messages[0].1, "it waits until the user sends it");
+}
+
+#[test]
+fn restoring_between_read_and_delivery_keeps_one_paused_result() {
+    let chat = Chat::new();
+    let id = chat.keep(gone());
+    chat.ended(&id, &Ending::Exited { code: 0 }, "done");
+    let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
+    chat.lifecycle("stopped");
+    let restored = chat.restore();
+    assert!(!store::end(&chat.db(), &before, |_| panic!("old chat")).unwrap());
+    assert!(super::has_any(&restored.0, &restored.1));
+    chat.look();
+    chat.look();
+    assert!(chat.messages().is_empty());
+    let delivered = messages(&chat.db(), &restored);
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].1 && delivered[0].0.contains("done"));
 }
 
 #[test]
@@ -285,7 +320,10 @@ fn an_agent_that_cancels_gets_no_message_and_cannot_cancel_anothers() {
     other
         .ask(json!({"op":"keepCancel","id":id}))
         .expect_err("another chat's command");
+    let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
     chat.ask(json!({"op":"keepCancel","id":id})).unwrap();
+    assert!(!store::end(&chat.db(), &before, |_| panic!("cancelled result")).unwrap());
+    assert!(super::has_any(&chat.key.0, &chat.key.1));
     chat.look();
     assert_eq!(chat.messages(), []);
     assert!(!super::has_any(&chat.key.0, &chat.key.1));

@@ -167,8 +167,9 @@ fn look_at(
     let now = now_ms();
     let Some(runner) = &kept.runner else {
         // Nothing has run: whoever wanted it gave up, or is told so by `ghostex wait` itself.
-        if kept.stop.is_some() || now - kept.started_at_ms > STARTING_MS {
-            store::forget(db, &kept.id)?;
+        if (kept.stop.is_some() || now - kept.started_at_ms > STARTING_MS)
+            && store::forget(db, kept)?
+        {
             let _ = std::fs::remove_dir_all(&folder);
         }
         return Ok(false);
@@ -176,21 +177,14 @@ fn look_at(
     // In this order: a runner writes its result before it ends.
     let runner_is_there = runner.is_there();
     let ending = read_ending(&folder);
-    let session = repository.get_session(&kept.project_id, &kept.session_id)?;
     if ending.is_some() || !runner_is_there {
         if ending.is_none() {
             end_without_runner(runner);
         }
         let ended_at = ended_at_ms(&folder).map_or(now, |at| at.min(now));
-        return settle(
-            db,
-            kept,
-            ending.as_ref(),
-            session.as_ref(),
-            &folder,
-            ended_at,
-        );
+        return settle(db, kept, ending.as_ref(), repository, &folder, ended_at);
     }
+    let session = repository.get_session(&kept.project_id, &kept.session_id)?;
     match &session {
         None => {
             store::stop(db, &kept.id, StopBy::Gone)?;
@@ -216,20 +210,25 @@ fn settle(
     db: &Connection,
     kept: &Kept,
     ending: Option<&Ending>,
-    session: Option<&Value>,
+    repository: &DomainRepository<'_>,
     folder: &Path,
     ended_at_ms: i64,
 ) -> Result<bool, DomainStateError> {
-    let text = session.and_then(|_| text_for(kept, ending, folder, ended_at_ms));
-    // What waits for a closed chat comes back with it, and never by itself
-    // (CDXC:SessionChat 2026-12-26 in session_chat_queue_stranded.rs).
-    // Also when it came back while its command was still being ended.
-    let closed = session.is_some_and(is_closed) || matches!(kept.stop, Some((StopBy::Closed, _)));
-    let first = store::end(db, kept, |db| {
+    let text = text_for(kept, ending, folder, ended_at_ms);
+    let mut queued = false;
+    store::end(db, kept, |db| {
         let Some(text) = &text else {
             return Ok(());
         };
         let (project_id, session_id) = (&kept.project_id, &kept.session_id);
+        // Read inside the write transaction so a close or deletion cannot slip in
+        // between this check and the enqueue.
+        let Some(session) = repository.get_session(project_id, session_id)? else {
+            return Ok(());
+        };
+        // A closed chat's message comes back paused even if the chat is already
+        // restored (CDXC:SessionChat 2026-12-26 in session_chat_queue_stranded.rs).
+        let closed = is_closed(&session) || matches!(kept.stop, Some((StopBy::Closed, _)));
         let message = crate::session_chat_queue::enqueue_session_chat_prompt(
             db, project_id, session_id, text, false,
         )?;
@@ -242,9 +241,10 @@ fn settle(
                 true,
             )?;
         }
+        queued = true;
         Ok(())
     })?;
-    Ok(first && text.is_some())
+    Ok(queued)
 }
 
 /// Removes what ended a week ago, and folders no row names any more.
@@ -252,14 +252,17 @@ fn clean_up(db: &Connection, paths: &GxserverPaths) {
     for id in store::take_old(db).unwrap_or_default() {
         let _ = std::fs::remove_dir_all(folder(paths, &id));
     }
-    let Ok(known) = store::all_ids(db) else {
-        return;
-    };
-    for entry in std::fs::read_dir(all_folders(paths))
+    // A command registers its row before making its folder. List the folders
+    // first so a command starting during cleanup never loses its output.
+    let entries: Vec<_> = std::fs::read_dir(all_folders(paths))
         .into_iter()
         .flatten()
         .flatten()
-    {
+        .collect();
+    let Ok(known) = store::all_ids(db) else {
+        return;
+    };
+    for entry in entries {
         let name = entry.file_name();
         if !known.iter().any(|id| name == id.as_str()) {
             let _ = std::fs::remove_dir_all(entry.path());

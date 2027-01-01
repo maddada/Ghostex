@@ -49,14 +49,18 @@ pub(crate) fn handle(
         "keep" => keep(paths, repository, (project_id, session_id), params)?,
         "keepStarted" => {
             let kept = own()?;
+            if kept.runner.is_some() {
+                return Err(bad("This command already has a runner."));
+            }
             let runner = params
                 .get("runner")
                 .and_then(Value::as_u64)
                 .and_then(|pid| u32::try_from(pid).ok())
                 .and_then(|pid| runner_of(pid, &kept.id));
             let Some(runner) = runner else {
-                store::forget(db, &kept.id)?;
-                let _ = std::fs::remove_dir_all(folder(paths, &kept.id));
+                if store::forget(db, &kept)? {
+                    let _ = std::fs::remove_dir_all(folder(paths, &kept.id));
+                }
                 // A container or a sandbox with processes of its own.
                 return Err(bad(format!(
                     "Ghostex can't see the processes this agent starts, so it can't look after the command. Nothing was started. {INSTEAD}"
@@ -71,7 +75,9 @@ pub(crate) fn handle(
         // It could not be started, and `ghostex wait` has said so.
         "keepForget" => {
             let kept = own()?;
-            store::forget(db, &kept.id)?;
+            if !store::forget(db, &kept)? {
+                return Err(bad("The command changed while it was starting."));
+            }
             let _ = std::fs::remove_dir_all(folder(paths, &kept.id));
             watch::look_again();
             json!({ "forgotten": true })
@@ -183,9 +189,9 @@ fn keep(
         until_ms: started_at_ms + seconds as i64 * 1000,
     };
     let (id, folder) = (kept.id.clone(), folder(paths, &kept.id));
-    store::add(repository.db, kept, MOST_PER_CHAT)?;
+    store::add(repository.db, kept.clone(), MOST_PER_CHAT)?;
     if let Err(error) = make_folder(&folder) {
-        store::forget(repository.db, &id)?;
+        store::forget(repository.db, &kept)?;
         return Err(bad(format!(
             "Could not make {} for the output: {error}",
             folder.display()

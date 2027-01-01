@@ -111,9 +111,9 @@ impl Kept {
 
 static KEPTS: LazyLock<Mutex<Vec<Kept>>> = LazyLock::new(Default::default);
 
-/// Held while rows are taken into the list and while one is removed from both: a row that was read
-/// just before another thread removed it would stay in the list for good. Never asked for inside a
-/// write transaction.
+/// Keep insertions and removals together with their changes to the list. A load between
+/// them would duplicate a new row or bring back a removed one. Never take this lock
+/// inside a write transaction.
 static ROWS_AND_LIST: Mutex<()> = Mutex::new(());
 
 fn rows_and_list() -> MutexGuard<'static, ()> {
@@ -234,6 +234,7 @@ fn in_memory(id: &str, write: impl FnOnce(&mut Kept)) {
 
 /// Keeps a command that is about to start. Nothing runs yet.
 pub(super) fn add(db: &Connection, kept: Kept, most: usize) -> Result<(), DomainStateError> {
+    let _both = rows_and_list();
     let added = db
         .execute(
             "INSERT INTO session_kept_commands \
@@ -281,16 +282,18 @@ pub(super) fn set_runner(
     Ok(changed > 0)
 }
 
-/// Drops a command that never ran.
-pub(super) fn forget(db: &Connection, id: &str) -> Result<(), DomainStateError> {
+/// Ignore a stale request to drop a reservation if a runner has since registered.
+pub(super) fn forget(db: &Connection, kept: &Kept) -> Result<bool, DomainStateError> {
     let _both = rows_and_list();
-    db.execute(
-        "DELETE FROM session_kept_commands WHERE commandId = ?1",
-        [id],
+    let removed = db.execute(
+        "DELETE FROM session_kept_commands WHERE commandId = ?1 AND runnerPid IS ?2 AND state != 'ended'",
+        params![kept.id, kept.runner.as_ref().map(|runner| runner.pid)],
     )
-    .map_err(sql_error)?;
-    kepts().retain(|kept| kept.id != id);
-    Ok(())
+    .map_err(sql_error)? > 0;
+    if removed {
+        kepts().retain(|row| row.id != kept.id);
+    }
+    Ok(removed)
 }
 
 /// Ends a command's row together with what `deliver` writes, both or neither, and only the first
@@ -302,11 +305,20 @@ pub(super) fn end(
 ) -> Result<bool, DomainStateError> {
     let _both = rows_and_list();
     let ended = with_write_tx(db, |db| {
+        // A cancel or restore can land after the watcher read this row. Leave the
+        // command active for the next pass to deliver under its new owner and stop reason.
         let first = db
             .execute(
                 "UPDATE session_kept_commands SET state = 'ended', endedAtMs = ?2 \
-                 WHERE commandId = ?1 AND state != 'ended'",
-                params![kept.id, now_ms()],
+                 WHERE commandId = ?1 AND state = 'running' AND projectId = ?3 \
+                   AND sessionId = ?4 AND stopBy IS ?5",
+                params![
+                    kept.id,
+                    now_ms(),
+                    kept.project_id,
+                    kept.session_id,
+                    kept.stop.map(|(by, _)| by.word())
+                ],
             )
             .map_err(sql_error)?
             > 0;
@@ -315,7 +327,9 @@ pub(super) fn end(
         }
         Ok(first)
     })?;
-    kepts().retain(|other| other.id != kept.id);
+    if ended {
+        kepts().retain(|other| other.id != kept.id);
+    }
     Ok(ended)
 }
 
@@ -374,6 +388,8 @@ pub(crate) fn follow_restored(
     from: (&str, &str),
     to: (&str, &str),
 ) -> Result<(), DomainStateError> {
+    // Closing and reopening can both happen between two passes of the watcher.
+    stop_all(db, from.0, from.1, StopBy::Closed)?;
     db.execute(
         "UPDATE session_kept_commands SET projectId = ?3, sessionId = ?4 \
          WHERE projectId = ?1 AND sessionId = ?2 AND state != 'ended'",
