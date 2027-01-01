@@ -5,15 +5,22 @@ package tailcatbridge
 //
 //	go test -c -race -o bridge.test . && unshare -Urn sh -c \
 //	  'ip link set lo up; tc qdisc add dev lo root netem delay 25ms; ./bridge.test -test.v -test.run Lab'
+//
+// With LAB_LOSES=1 a silence loses every packet, as out of reach of the network; without it they arrive late, as in a
+// stall. That needs nft and a network of its own, as above.
 
 import (
 	"crypto/tls"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,6 +37,10 @@ import (
 const (
 	labEchoPort   = 22
 	labSecondPort = 58744
+
+	// labAskLarge as the first byte of a message asks the computer for labLargeAnswer bytes; everything else comes back.
+	labAskLarge    = 'L'
+	labLargeAnswer = 90_000
 )
 
 // lab is one computer behind one relay.
@@ -107,7 +118,17 @@ func (l *lab) startServer() {
 			}
 			return func(c net.Conn) {
 				defer c.Close()
-				_, _ = io.Copy(c, c)
+				buf := make([]byte, 32<<10)
+				for {
+					n, err := c.Read(buf)
+					answer := buf[:n]
+					if n > 0 && buf[0] == labAskLarge {
+						answer = make([]byte, labLargeAnswer)
+					}
+					if _, werr := c.Write(answer); err != nil || werr != nil {
+						return
+					}
+				}
 			}
 		},
 	}
@@ -234,8 +255,12 @@ func (c *linkConn) isCut() bool {
 
 func (c *linkConn) pump(from, to net.Conn) {
 	buf := make([]byte, 32<<10)
+	trace := os.Getenv("LAB_TRACE") != ""
 	for {
 		n, err := from.Read(buf)
+		if trace {
+			log.Printf("LINK %s from the phone %v, cut %v: %d bytes, %v", c.a.RemoteAddr(), from == c.a, c.isCut(), n, err)
+		}
 		c.link.waitHeld()
 		if c.isCut() {
 			// Silent: read on so nothing backs up, deliver nothing, close nothing.
@@ -273,6 +298,10 @@ func (l *pausableLink) cut() {
 
 // hold lets nothing through in either direction, as in a gap of the network, until it is called with false.
 func (l *pausableLink) hold(on bool) {
+	if os.Getenv("LAB_LOSES") != "" {
+		l.lose(on)
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if on && l.held == nil {
@@ -280,6 +309,41 @@ func (l *pausableLink) hold(on bool) {
 	} else if !on && l.held != nil {
 		close(l.held)
 		l.held = nil
+	}
+}
+
+// stallNetwork holds back every packet of this network for a while and delivers them all at its end, as a phone's radio
+// does. It needs the delay on the loopback device (LAB_DELAY=50ms says how long), and stalls everything in the process.
+func stallNetwork(lasts time.Duration) {
+	delay, err := time.ParseDuration(os.Getenv("LAB_DELAY"))
+	if err != nil {
+		panic(err)
+	}
+	set := func(d time.Duration) {
+		if said, err := exec.Command("tc", "qdisc", "change", "dev", "lo", "root", "netem", "delay", fmt.Sprintf("%dus", d.Microseconds()), "limit", "20000").CombinedOutput(); err != nil {
+			panic(fmt.Sprintf("tc: %v: %s", err, said))
+		}
+	}
+	for end := time.Now().Add(lasts); ; time.Sleep(10 * time.Millisecond) {
+		left := time.Until(end)
+		set(max(left, 0) + delay)
+		if left <= 0 {
+			return
+		}
+	}
+}
+
+// lose drops every packet to and from the link's port. Who sent one learns nothing and sends it again in its own time.
+func (l *pausableLink) lose(on bool) {
+	table := fmt.Sprintf("inet lab%d", l.port())
+	rules := "delete table " + table + "\n"
+	if on {
+		rules = fmt.Sprintf("table %s {\ncounter tries {\n}\ncounter sent {\n}\nchain gap {\ntype filter hook input priority 0;\ntcp dport %d tcp flags & (syn|ack) == syn counter name tries\ntcp dport %d counter name sent\ntcp dport %d drop\ntcp sport %d drop\n}\n}\n", table, l.port(), l.port(), l.port(), l.port())
+	}
+	nft := exec.Command("nft", "-f", "-")
+	nft.Stdin = strings.NewReader(rules)
+	if said, err := nft.CombinedOutput(); err != nil {
+		panic(fmt.Sprintf("nft: %v: %s", err, said))
 	}
 }
 

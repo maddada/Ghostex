@@ -44,7 +44,8 @@ type Dial struct {
 // NewDial prepares an attempt to reach machine id. From here on StopForward ends it, started or not.
 func NewDial(id string) *Dial {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Dial{id: id, stagger: defaultStagger, patience: reachabilityTimeout, ctx: ctx, cancel: cancel}
+	// As long as it took before such a tunnel was repaired: the check, then a new tunnel's own time.
+	d := &Dial{id: id, stagger: defaultStagger, patience: pathPingTimeout + reachabilityTimeout, ctx: ctx, cancel: cancel}
 	mu.Lock()
 	defer mu.Unlock()
 	lastTurn++
@@ -321,6 +322,7 @@ func settle(f *forward) {
 	close(f.ready)
 	if err == nil {
 		go reportLinkPath(f)
+		go f.meetRelay()
 		go rememberRelay(f.token)
 	}
 }
