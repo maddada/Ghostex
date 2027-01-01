@@ -326,7 +326,13 @@ export function findRepeatedBlocks(bytes) {
     } else {
       let offset = start;
       let size = at + 1 - start;
-      while (offset > searched && firstOffset > 0 && bytes[offset - 1] === bytes[firstOffset - 1]) {
+      // Neither loop lets the two copies run into each other, which a steady pattern would.
+      while (
+        offset > searched &&
+        offset > firstOffset + size &&
+        firstOffset > 0 &&
+        bytes[offset - 1] === bytes[firstOffset - 1]
+      ) {
         offset -= 1;
         firstOffset -= 1;
         size += 1;

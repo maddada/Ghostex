@@ -262,6 +262,13 @@ describe('repeated data in a program', () => {
     ]);
   });
 
+  test('data in a steady pattern is not counted twice', () => {
+    const period = varied('period', 99_000);
+    const blocks = findRepeatedBlocks(Buffer.concat([varied('code', 300_001), ...Array(8).fill(period)]));
+    expect(blocks).not.toEqual([]);
+    for (const { firstOffset, offset, size } of blocks) expect(firstOffset + size).toBeLessThanOrEqual(offset);
+  });
+
   test('CLI check-repeats names what repeats and never fails', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'ghostex-size-guard-'));
     scratchDirs.push(dir);
