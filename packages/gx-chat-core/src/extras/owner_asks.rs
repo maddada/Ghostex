@@ -69,7 +69,12 @@ pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                     words.push(format!("{} and {last} wait for it.", rest.join(", ")))
                 }
             }
-            words.push(text(ask, "detail").to_string());
+            // A held step has its own block, with its command as code (gxserver from before sends
+            // it inside `detail`).
+            let step = crate::questions::plain_step::read(&ask["request"]["step"]);
+            if step.is_none() {
+                words.push(text(ask, "detail").to_string());
+            }
             let mut buttons = Vec::new();
             if can_answer(state) {
                 for answer in ask["answers"].as_array().into_iter().flatten() {
@@ -96,8 +101,14 @@ pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                     format!("{}?", text(ask, "title").trim_end_matches(['.', '?']))
                 },
                 "body": crate::questions::approval_text::markdown_plain(&words),
-                "preview": words,
+                "preview": match step.as_ref().and_then(crate::questions::plain_step::line) {
+                    Some(line) => line,
+                    None => words,
+                },
                 "hasDetail": true,
+                "step": step.as_ref().map(|step| {
+                    crate::questions::plain_step::block(step, &step.command, &[], "")
+                }),
                 "thread": threads.join(", "),
                 "buttons": buttons,
                 "needs": true,

@@ -355,6 +355,18 @@ fn title(entry: &LogEntry) -> String {
     {
         return format!("Answered: {}", answer.trim_end_matches('.'));
     }
+    if !entry.step.is_empty() {
+        let step = entry.step.trim_end_matches('.');
+        if entry.did.starts_with("Approved") {
+            return format!("Approved: {step}");
+        } else if entry.did.starts_with("Declined") {
+            return format!("Declined: {step}");
+        } else if entry.did.starts_with("Held it") {
+            return format!("Held: {step}");
+        } else if entry.outcome == Outcome::Parked {
+            return format!("Left for you: {step}");
+        }
+    }
     match subject(&entry.saw) {
         Some(subject) if entry.did.starts_with("Approved") => format!("Approved {subject}"),
         Some(subject) if entry.did.starts_with("Declined") => format!("Declined {subject}"),

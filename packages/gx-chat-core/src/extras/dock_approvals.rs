@@ -292,7 +292,17 @@ fn open_row(state: &ChatState) -> Option<Value> {
             (false, tone) => tone,
         },
     });
-    let row_title = if title.is_empty() {
+    let plain = crate::questions::plain_step::of_card(&card);
+    let plain_title = plain.as_ref().and_then(crate::questions::plain_step::title);
+    let named = plain_title.is_some();
+    let step = plain.map(|mut plain| {
+        // A heading inside the command's own text: it opens, as the caution asks.
+        plain.named &= !second_heading;
+        crate::questions::plain_step::block(&plain, &command, &server_cut, &cut)
+    });
+    let row_title = if let Some(title) = plain_title {
+        title
+    } else if title.is_empty() {
         "Needs your approval".to_string()
     } else {
         title
@@ -343,7 +353,9 @@ fn open_row(state: &ChatState) -> Option<Value> {
         // `… N characters hidden …` + end (`commandDisplay`), with hidden/bidi/control/escape
         // markers visible; `command` keeps the exact original text for Copy.
         "command": command,
-        "commandLines": true,
+        // In plain words the command is in `step`, folded.
+        "commandLines": !named,
+        "step": step,
         "commandDisplay": command_display,
         "commandPreview": preview,
         "commandMore": more,

@@ -112,6 +112,11 @@ pub fn document_with(
     };
 
     let card = gates::card_projection(state, prompt.as_ref());
+    // gxserver's plain words for an approval.
+    let plain = (state.session.prompt.as_ref())
+        .filter(|prompt| prompt["kind"] == "approval")
+        .and_then(|prompt| crate::questions::plain_step::read(&prompt["plain"]));
+    let plain_title = plain.as_ref().and_then(crate::questions::plain_step::title);
     into.safety_stop = crate::questions::model_switch::project(state);
     into.question_card = QuestionCard {
         visible: into.safety_stop.is_none()
@@ -146,6 +151,9 @@ pub fn document_with(
         },
         approval_title: match prompt.as_ref() {
             // A tool's name comes from the agent, so its hidden characters are written out.
+            Some(InteractivePrompt::Approval { .. }) if plain_title.is_some() => {
+                plain_title.unwrap_or_default()
+            }
             Some(InteractivePrompt::Approval { tool, .. }) => {
                 crate::questions::approval_text::plain_visible(&notice_tone::approval_title(
                     crate::extras::welcome::chat_agent_name(state, state.session.agent.as_deref())
@@ -163,6 +171,18 @@ pub fn document_with(
             _ => String::new(),
         },
         approval_why: crate::questions::approval_why::project(state),
+        approval_step: plain
+            .as_ref()
+            .zip(state.session.prompt.as_ref())
+            .map(|(plain, prompt)| {
+                let cuts: Vec<_> = crate::questions::approval_text::ServerCut::of_summary(prompt)
+                    .into_iter()
+                    .collect();
+                let cut =
+                    crate::questions::approval_text::server_cut_note(&cuts).unwrap_or_default();
+                let command = prompt["summary"].as_str().unwrap_or_default();
+                crate::questions::plain_step::block(plain, command, &cuts, &cut)
+            }),
         approval_reason: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { reason, .. }) => reason
                 .as_deref()

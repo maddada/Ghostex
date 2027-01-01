@@ -27,6 +27,7 @@ use super::page::{InboxPage, ListedRow, session_of};
 use super::parts::{COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button};
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
+use crate::app::native_chat::plain_step::{self, StepLook};
 use crate::app::native_chat::{
     AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, PAUSE_ICON, QUEUE_ICON, mark_text, rating_mark,
     rating_of, repeat_mark, rest_mark,
@@ -225,6 +226,8 @@ impl InboxPage {
         };
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
+            // A held step's detail holds its whole command: its row's tooltip says what it touches.
+            "" if plain_step::folds(&row["step"]) => text(&row["step"]["targets"][0], "fullText"),
             "" => text(row, "detail"),
             what => what,
         };
@@ -427,6 +430,26 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let step = &row["step"];
+        if plain_step::folds(step) {
+            let open = plain_step::shows(step, self.whole.contains(key));
+            let toggle_key = key.to_string();
+            let look = StepLook {
+                scale: f32::from(at(100.0)) / 100.0,
+                ink: hsla(p.foreground),
+                muted: hsla(p.muted),
+                fill: hsla(p.raised),
+                danger: hsla(p.destructive),
+                warning: gpui::rgb(0xf5a524).into(),
+            };
+            let toggle = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                if !this.whole.remove(&toggle_key) {
+                    this.whole.insert(toggle_key.clone());
+                }
+                cx.notify();
+            });
+            return Some(plain_step::draw(step, key, open, look, toggle).into_any_element());
+        }
         let allows = &row["allows"];
         if !allows.is_object() {
             return None;

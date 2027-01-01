@@ -231,6 +231,9 @@ impl GxserverEndpoint {
             } else {
                 params["toolName"] = json!(perm.tool_name);
                 params["toolInput"] = json!({ "command": perm.summary });
+                if let Some(note) = prompt.get("note").filter(|note| note.is_string()) {
+                    params["toolInput"]["description"] = note.clone();
+                }
             }
             if let Some(tool_use_id) = perm.tool_use_id.as_deref().filter(|s| !s.is_empty()) {
                 params["toolUseId"] = json!(tool_use_id);

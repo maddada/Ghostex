@@ -260,7 +260,11 @@ impl InboxPage {
             .and_then(|project| project.machine.remote_id())
             .map(str::to_string);
         let to_check = text(&row["review"], "what");
-        let detail = text(row, "detail");
+        // The plain words of a held step stand in its place.
+        let detail = match crate::app::native_chat::plain_step::folds(&row["step"]) {
+            true => "",
+            false => text(row, "detail"),
+        };
         let body = text(row, "body");
         let command = text(row, "command").to_string();
         let why = &row["why"];

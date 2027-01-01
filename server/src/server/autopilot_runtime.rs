@@ -204,6 +204,7 @@ fn log_network(state: &AppState, gate: &NetworkGate, now: i64) {
     autopilot::append_log(
         &state.paths,
         &LogEntry {
+            step: String::new(),
             at: coordinators::iso_from_ms(now).unwrap_or_default(),
             project_id: String::new(),
             session_id: String::new(),
@@ -230,6 +231,8 @@ struct Plan {
     quiet_since: Option<i64>,
     /// Why it did it, in the user's words, for the chat's "Autopilot did" rows.
     why: String,
+    /// What the command it is about does, in plain words (`LogEntry::step`).
+    step: String,
     /// When it decided (ms). Its log line carries this time, not the time the answer went out, so
     /// the chat's "Autopilot did" card sits before what the agent did with the answer.
     decided_ms: i64,
@@ -848,6 +851,7 @@ fn decide(
             act,
             quiet_since: None,
             why: String::new(),
+            step: String::new(),
             decided_ms: now,
             card: None,
         })
@@ -897,6 +901,7 @@ fn decide(
             pilot.alert.ended(state);
         }
         let why = pilot.prompts.why.take().unwrap_or_default();
+        let step = pilot.prompts.step.take().unwrap_or_default();
         let act = match prompt.act {
             PromptAct::HoldStep { after_ms, .. } => {
                 requeue_after(key.clone(), after_ms + 1_000);
@@ -937,6 +942,7 @@ fn decide(
         let mut decided = plan(prompt.rule, prompt.saw, act);
         if let Some(decided) = decided.as_mut() {
             decided.why = why;
+            decided.step = step;
             decided.card = fingerprint.clone();
         }
         pilot.deciding = fingerprint;
@@ -1775,6 +1781,7 @@ fn log(state: &AppState, plan: &Plan, did: &str, outcome: Outcome) {
     autopilot::append_log(
         &state.paths,
         &LogEntry {
+            step: plan.step.clone(),
             at: chrono::DateTime::from_timestamp_millis(plan.decided_ms)
                 .unwrap_or_else(chrono::Utc::now)
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),

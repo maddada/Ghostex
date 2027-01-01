@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
+use ghostex_gx_protocol::plain_step::PlainStep;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -33,13 +34,16 @@ const ALLOWED_MS: u64 = 24 * 60 * 60 * 1000;
 /// What gxserver keeps with the request.
 const RESUME: &str = "autopilotHeldStep";
 const LONGEST_NAME: usize = 90;
-const LONGEST_STEP: usize = 1_500;
+/// The longest command an app from before the plain card gets as text.
+const LONGEST_TEXT: usize = 4_000;
 
 /// What an approval asked to run, as its card gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Step {
     pub(crate) tool: String,
     pub(crate) text: String,
+    /// What it would do, in plain words; none for a step that isn't held.
+    pub(crate) plain: Option<Box<PlainStep>>,
 }
 
 impl Step {
@@ -55,8 +59,14 @@ impl Step {
             .collect()
     }
 
-    /// The step in a few words: "run GMAIL_SEND_EMAIL through Composio", "run npm login".
-    pub(crate) fn name(&self) -> String {
+    /// The step in a few words: "delete a folder outside the project", else "run npm login".
+    fn name(&self) -> String {
+        if let Some(does) = (self.plain.as_deref())
+            .map(|plain| plain.does.as_str())
+            .filter(|does| !does.is_empty())
+        {
+            return does.to_string();
+        }
         let line = self.text.trim().lines().next().unwrap_or_default();
         let words = match line.strip_prefix("Allow this agent to ") {
             Some(rest) => rest.split_once("? ").map_or(rest, |(asked, _)| asked),
@@ -72,20 +82,26 @@ impl Step {
         }
     }
 
-    /// All of it, for the user to read before they allow it; none when its name says all.
-    fn whole(&self) -> Option<String> {
-        if self.name() == format!("run {}", self.text.trim()) {
-            return None;
-        }
-        let text = crate::cloud_boxes::one_line(&self.text, LONGEST_STEP).unwrap_or_default();
-        let count = self.text.chars().count();
-        if count > LONGEST_STEP {
-            Some(format!(
-                "The step: \u{201c}{text}\u{201d} ({count} characters in all; the chat shows it whole)."
-            ))
-        } else {
-            Some(format!("The step: \u{201c}{text}\u{201d}."))
-        }
+    /// The card's title: what the user decides.
+    fn question(&self) -> String {
+        let name = self.name();
+        let mut letters = name.chars();
+        let first = letters.next().map(|first| first.to_uppercase().to_string());
+        format!("{}{}?", first.unwrap_or_default(), letters.as_str())
+    }
+
+    /// What it touches, on one line.
+    fn targets(&self) -> String {
+        (self.plain.as_deref())
+            .map(|plain| plain.targets.join(", "))
+            .unwrap_or_default()
+    }
+
+    /// The title and what it touches, for an alert.
+    fn alert(&self) -> String {
+        format!("{} {}", self.question(), self.targets())
+            .trim_end()
+            .to_string()
     }
 }
 
@@ -137,26 +153,41 @@ pub(crate) fn keep(
     alerted: bool,
 ) {
     let went_on = if waited {
-        "Nobody answered, so the agent went on without it."
+        "You didn't answer within 30 minutes, so the agent went on without it."
     } else {
         "The agent went on without it."
     };
-    let mut detail = format!("{note} {went_on}");
-    if let Some(whole) = step.whole() {
-        detail.push(' ');
-        detail.push_str(&whole);
-    }
-    let mut action = ActionRequest::new(
-        SensitiveAction::AutopilotHeldStep,
-        format!("Autopilot held a step: {}", step.name()),
-    )
-    .detail(detail)
-    .target(format!("{}:{}", chat.0, chat.1))
-    // Another step of this chat is another question.
-    .replaces(step.digest())
-    .params(json!({ "step": step.digest() }))
-    .pending_ttl(KEPT_MS)
-    .resume(RESUME, json!({ "step": step.digest() }));
+    let mut plain = step.plain.as_deref().cloned().unwrap_or_default();
+    plain.question = step.question();
+    plain.does = step.name();
+    let why = if plain.why.is_empty() {
+        note
+    } else {
+        &plain.why
+    };
+    plain.why = format!("{why} {went_on} Allow it now lets this one step run, once.");
+    plain.command = step.text.trim().to_string();
+    // An app from before the plain card shows this alone, so it holds the command too.
+    let shown: String = plain.command.chars().take(LONGEST_TEXT).collect();
+    let more = if shown.len() < plain.command.len() {
+        "\n\nThis is only its start. Open the chat to read all of it."
+    } else {
+        ""
+    };
+    let targets = match step.targets() {
+        targets if targets.is_empty() => targets,
+        targets => format!("{targets}\n\n"),
+    };
+    let detail = format!("{targets}{}\n\nThe command:\n{shown}{more}", plain.why);
+    let mut action = ActionRequest::new(SensitiveAction::AutopilotHeldStep, step.question())
+        .detail(detail)
+        .step(plain)
+        .target(format!("{}:{}", chat.0, chat.1))
+        // Another step of this chat is another question.
+        .replaces(step.digest())
+        .params(json!({ "step": step.digest() }))
+        .pending_ttl(KEPT_MS)
+        .resume(RESUME, json!({ "step": step.digest() }));
     action.approve_label = Some("Allow it now".to_string());
     let caller = asker(chat);
     let request = state
@@ -200,7 +231,7 @@ impl Alert {
             &repository,
             &home,
             card,
-            &format!("Autopilot held a step: {}", step.name()),
+            &step.alert(),
         );
     }
 
@@ -273,10 +304,32 @@ pub(crate) fn approved(security: &SecurityState, request: &ApprovalRequest) -> R
 /// without the step already.
 /// SEE-ALSO: packages/gx-chat-core/src/transcript/internal_wake.rs, which knows how it begins.
 pub(crate) fn allowed_words(request: &ApprovalRequest) -> String {
-    let step = request
-        .summary
-        .strip_prefix("Autopilot held a step: ")
-        .unwrap_or(&request.summary);
+    let plain = request.step.as_deref();
+    let step = match plain.filter(|plain| !plain.does.is_empty()) {
+        Some(plain) => {
+            // Its own first line, so the agent knows which of its steps this was.
+            let line = plain.command.lines().next().unwrap_or_default();
+            let line = crate::cloud_boxes::one_line(line, LONGEST_NAME).unwrap_or_default();
+            let targets = plain.targets.join(", ");
+            match (targets.is_empty(), line.is_empty()) {
+                (_, true) => plain.does.clone(),
+                (true, _) => format!(
+                    "{}, in the command that starts with \u{201c}{line}\u{201d}",
+                    plain.does
+                ),
+                _ => format!(
+                    "{} ({targets}), in the command that starts with \u{201c}{line}\u{201d}",
+                    plain.does
+                ),
+            }
+        }
+        // A step held by a Ghostex from before the plain words.
+        None => request
+            .summary
+            .strip_prefix("Autopilot held a step: ")
+            .unwrap_or(&request.summary)
+            .to_string(),
+    };
     format!("Ghostex: [Autopilot] the user allowed the step I held: {step}. Send exactly the same request again now and it goes through, once. Anything changed in it asks them again.")
 }
 
@@ -288,6 +341,7 @@ mod tests {
         Step {
             tool: "bash".to_string(),
             text: text.to_string(),
+            plain: None,
         }
     }
 

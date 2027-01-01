@@ -137,6 +137,7 @@ fn policy_approval(
         not_needed: false,
         mesh_change: action.mesh_change.clone(),
         asking_key: action.asking_key.clone(),
+        step: action.step.clone(),
     }
 }
 

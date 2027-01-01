@@ -400,6 +400,8 @@ mod tests {
             summary_cut_at: None,
             summary_omitted_chars: None,
             why: None,
+            note: None,
+            plain: None,
         }
     }
 

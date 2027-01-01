@@ -20,4 +20,4 @@ pub(crate) use left_waiting::{
     activity_changed, is_marked as left_waiting, mark_before_raise, settle_after_raise,
 };
 pub use why::ApprovalWhy;
-pub(crate) use why::{why_of, with_why};
+pub(crate) use why::{project_of, why_of, with_why};

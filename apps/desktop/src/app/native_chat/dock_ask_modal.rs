@@ -158,9 +158,13 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
         body_unscaled +=
             (wrapped_lines(&shown, 7.4, body_col) + extra_lines) * PROSE_LINE_HEIGHT + 16.0;
     }
+    if row["step"].is_object() {
+        body_unscaled += super::plain_step::estimated_height(&row["step"], body_col) + 8.0;
+    }
     // A to-do's command of several lines, all of it.
     let command = text(row, "command");
     if row["commandLines"] != true
+        && row["step"]["folds"] != true
         && ghostex_gx_chat_core::extras::needs_you_command::first_line(&command).is_some()
     {
         body_unscaled += wrapped_lines(&command, 7.4, body_col) * PROSE_LINE_HEIGHT + 16.0;

@@ -464,6 +464,7 @@ fn expire_flagged_checks(state: &AppState, config: &AutopilotConfig, now: i64) {
         autopilot::append_log(
             &state.paths,
             &autopilot::LogEntry {
+                step: String::new(),
                 at: crate::coordinators::iso_from_ms(now).unwrap_or_default(),
                 project_id: key.0.clone(),
                 session_id: key.1.clone(),
@@ -755,6 +756,7 @@ async fn move_supervisor(
     autopilot::append_log(
         &state.paths,
         &autopilot::LogEntry {
+            step: String::new(),
             at: crate::coordinators::iso_from_ms(now).unwrap_or_default(),
             project_id: moved.project_id.clone(),
             session_id: moved.session_id.clone(),
@@ -867,6 +869,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
                 autopilot::append_log(
                     &state.paths,
                     &autopilot::LogEntry {
+                        step: String::new(),
                         at: crate::coordinators::iso_from_ms(now).unwrap_or_default(),
                         project_id: String::new(),
                         session_id: String::new(),
@@ -1276,6 +1279,7 @@ pub(super) async fn maybe_compact(state: Arc<AppState>) {
     autopilot::append_log(
         &state.paths,
         &autopilot::LogEntry {
+            step: String::new(),
             at: crate::coordinators::iso_from_ms(now).unwrap_or_default(),
             project_id: record.project_id.clone(),
             session_id: record.session_id.clone(),
@@ -1450,6 +1454,7 @@ fn log_failure(state: &AppState, items: &[JudgmentItem], error: &str, delay: i64
     autopilot::append_log(
         &state.paths,
         &autopilot::LogEntry {
+            step: String::new(),
             at: crate::coordinators::iso_from_ms(now).unwrap_or_default(),
             project_id: String::new(),
             session_id: String::new(),

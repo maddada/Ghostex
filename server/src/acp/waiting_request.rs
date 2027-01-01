@@ -109,7 +109,7 @@ pub(super) fn prompt_from_host_request(request: &Value) -> Option<SessionChatInt
             let summary = text("summary").unwrap_or_default();
             let mut prompt = crate::session_chat::derive_session_chat_prompt(
                 Some(&tool),
-                Some(&json!({ "command": summary })),
+                Some(&json!({ "command": summary, "description": text("note") })),
                 Some("PermissionRequest"),
             )?
             .with_tool_use_id(tool_use_id)

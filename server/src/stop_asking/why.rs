@@ -278,7 +278,7 @@ pub(super) fn why(
 
 /// The chat's project with the agents a start there takes: one without a list of its own has the
 /// global one. BLOCKING.
-pub(super) fn project_of(paths: &GxserverPaths, session: &Value) -> Option<Value> {
+pub(crate) fn project_of(paths: &GxserverPaths, session: &Value) -> Option<Value> {
     let id = session.get("projectId").and_then(Value::as_str)?;
     let db = crate::storage::open_gxserver_database(paths).ok()?;
     let project = crate::domain::DomainRepository::new(&db, "")
@@ -328,5 +328,6 @@ pub(crate) fn with_why(
     prompt: SessionChatInteractivePrompt,
 ) -> SessionChatInteractivePrompt {
     let why = why_of(paths, session, &prompt);
-    prompt.with_why(why)
+    let plain = crate::server::plain_prompt(paths, session, &prompt);
+    prompt.with_why(why).with_plain(plain)
 }

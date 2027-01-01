@@ -34,7 +34,7 @@ impl InboxPage {
     /// approval): it takes no answer again until it has been up for a moment, and a press still
     /// held down answers nothing.
     fn note_card_asks(&mut self, row: &Value) {
-        let asks = ["id", "title", "offer", "allows"]
+        let asks = ["id", "title", "offer", "allows", "step"]
             .map(|part| row[part].to_string())
             .join("\n");
         if self.run_view.asks.as_ref() == Some(&asks) {

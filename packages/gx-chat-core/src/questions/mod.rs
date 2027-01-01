@@ -41,6 +41,7 @@ pub mod page_import;
 pub mod past_questions;
 pub mod pending_approval;
 pub mod permission_card;
+pub mod plain_step;
 pub mod press_guard;
 pub mod recorded_answers;
 pub mod removed_account;

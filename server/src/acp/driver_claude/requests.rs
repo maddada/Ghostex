@@ -91,6 +91,12 @@ impl PendingClaudeRequest {
         if let Some(reason) = self.reason.as_deref().filter(|s| !s.trim().is_empty()) {
             prompt["reason"] = json!(reason);
         }
+        // Claude's own words for what a command is for.
+        if self.raw_input.get("command").is_some_and(Value::is_string) {
+            if let Some(note) = self.raw_input.get("description").and_then(Value::as_str) {
+                prompt["note"] = json!(note);
+            }
+        }
         prompt
     }
 

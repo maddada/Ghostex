@@ -787,6 +787,7 @@ async fn decide(
     autopilot::append_log(
         &state.paths,
         &autopilot::LogEntry {
+            step: String::new(),
             at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             project_id,
             session_id,
@@ -933,6 +934,7 @@ async fn decide_flagged(
     autopilot::append_log(
         &state.paths,
         &autopilot::LogEntry {
+            step: String::new(),
             at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             project_id: key.0.clone(),
             session_id: key.1.clone(),

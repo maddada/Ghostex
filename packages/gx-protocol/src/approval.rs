@@ -494,6 +494,10 @@ pub struct ApprovalRequest {
     /// apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking_key: Option<String>,
+    /// A step Autopilot held, in plain words, with its exact command. Older apps ignore it and show
+    /// `summary` and `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Box<crate::plain_step::PlainStep>>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -935,6 +939,7 @@ mod tests {
             decided_by_kind: None,
             decided_understanding: Vec::new(),
             mesh_change: None,
+            step: None,
             not_needed: false,
             choices: Vec::new(),
             approve_label: None,

@@ -348,6 +348,14 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             cut(text(row, "preview"))
         },
         "allows": allows,
+        // The same in plain words with the command folded; an app from before draws `allows`.
+        "step": if approval["step"]["folds"] == true {
+            approval["step"].clone()
+        } else if row["step"]["folds"] == true {
+            row["step"].clone()
+        } else {
+            Value::Null
+        },
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
         "answers": if is_approval { answers::with_roles(found.list) } else { found.list },

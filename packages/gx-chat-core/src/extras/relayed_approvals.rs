@@ -1262,6 +1262,11 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
             let code_cut = approval_code_cut(card);
             let path_display =
                 (!path.is_empty()).then(|| crate::questions::approval_text::inspect(&path, false));
+            let plain = crate::questions::plain_step::of_card(card);
+            let title = plain
+                .as_ref()
+                .and_then(crate::questions::plain_step::title)
+                .unwrap_or(title);
             let title_display = crate::questions::approval_text::inspect_prose(&title);
             let reason_text = text(&reason, "text");
             let reason_display = (!reason_text.is_empty())
@@ -1344,6 +1349,15 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "source": crate::questions::approval_text::plain_visible(&source),
                 "path": (!path.is_empty()).then_some(path),
                 "pathDisplay": path_display,
+                // The command folded under its plain words; `code` stays for apps from before.
+                "step": plain.as_ref().map(|plain| {
+                    crate::questions::plain_step::block(
+                        plain,
+                        &code,
+                        &approval_server_cut(card),
+                        &code_cut,
+                    )
+                }),
                 "code": code,
                 "codeDisplay": code_display,
                 "codePreview": code_preview,

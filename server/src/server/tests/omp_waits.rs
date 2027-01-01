@@ -606,6 +606,8 @@ async fn each_omp_approval_is_a_claude_permission_request() {
                         summary_cut_at: None,
                         summary_omitted_chars: None,
                         why: None,
+                        note: None,
+                        plain: None,
                     }),
                     "{label}"
                 );
@@ -942,6 +944,8 @@ async fn an_omp_approval_reads_like_a_claude_one() {
                     summary_cut_at: summary.contains(" not shown ").then_some(2001),
                     summary_omitted_chars: summary.contains(" not shown ").then_some(214),
                     why: None,
+                    note: None,
+                    plain: None,
                 }),
                 "{agent}: {input}"
             );

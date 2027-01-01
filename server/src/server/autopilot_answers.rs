@@ -104,6 +104,8 @@ pub(super) struct PromptMemory {
     /// Why the last decision approved or answered, in the user's words, for the chat's
     /// "Autopilot did" rows (server/src/autopilot/card.rs).
     pub(super) why: Option<String>,
+    /// What the command it decided about does, in plain words, for the same rows.
+    pub(super) step: Option<String>,
 }
 
 impl PromptMemory {
@@ -613,6 +615,61 @@ fn question_why_for(minutes: u64, live_page: bool) -> String {
 
 fn question_why(config: &AutopilotConfig) -> String {
     question_why_for(config.answer_after_minutes, false)
+}
+
+/// Every hard limit an approval crosses that Autopilot may not ([`refused_limit`]).
+fn refused_limits(config: &AutopilotConfig, class: Class) -> Vec<Limit> {
+    let (Class::Limit(limits) | Class::Left(limits, _) | Class::Unread(limits, _)) = class else {
+        return Vec::new();
+    };
+    if config.tier == Tier::Everything {
+        limits.all_refused(&config.limits).collect()
+    } else {
+        limits.all_refused(&Default::default()).collect()
+    }
+}
+
+/// The step an approval asks for: in plain words too when Autopilot holds it. Those words, or the
+/// agent's own, go to the chat's "Autopilot did" rows.
+fn step_of(
+    config: &AutopilotConfig,
+    class: Class,
+    (tool, text): (&str, &str),
+    note: Option<&str>,
+    project_path: Option<&str>,
+    judged: &Verdict,
+    memory: &mut PromptMemory,
+) -> Step {
+    let held = matches!(judged, Verdict::Decline(_, _, None));
+    let plain = super::autopilot_hard_limits::plain_step(&super::autopilot_hard_limits::Request {
+        tool,
+        text,
+        project_path,
+        note,
+        never: held && matches!(class, Class::Never(_)),
+        limits: if held {
+            refused_limits(config, class)
+        } else {
+            Vec::new()
+        },
+        unread: matches!(class, Class::Unread(..)),
+        held,
+    });
+    memory.step = plain
+        .as_ref()
+        .map(|plain| {
+            if plain.does.is_empty() {
+                plain.note.clone()
+            } else {
+                plain.does.clone()
+            }
+        })
+        .filter(|words| !words.is_empty());
+    Step {
+        tool: tool.to_string(),
+        text: text.to_string(),
+        plain: plain.filter(|_| held).map(Box::new),
+    }
 }
 
 /// Whether what stops an approval is only the "GitHub commands" choice set to the supervisor's
@@ -1137,6 +1194,7 @@ pub(super) fn decide_prompt(
         });
     }
     memory.why = None;
+    memory.step = None;
     let first_seen = match &memory.seen {
         Some((seen, at)) if *seen == fingerprint => *at,
         _ => {
@@ -1242,11 +1300,9 @@ pub(super) fn decide_prompt(
                         })
                     };
                     let class = classify(config, tool, &text, project_path);
-                    let step = Step {
-                        tool: tool.to_string(),
-                        text: text.clone(),
-                    };
                     let judged = verdict(config, class, read_only, false);
+                    let asked = (tool, text.as_str());
+                    let step = step_of(config, class, asked, None, project_path, &judged, memory);
                     let held_back = matches!(judged, Verdict::Decline(..));
                     let judged = unless_allowed(judged, key, &step, &fingerprint);
                     memory.why = Some(if held_back && matches!(judged, Verdict::Approve) {
@@ -1384,6 +1440,7 @@ pub(super) fn decide_prompt(
                 tool_use_id,
                 reason,
                 summary_omitted_chars,
+                note,
                 ..
             } => {
                 let text = summary.clone().unwrap_or_default();
@@ -1419,11 +1476,15 @@ pub(super) fn decide_prompt(
                 User, after the security review of the Codex Native network ask: "Autopilot must always leave Codex managed-network asks (the 'Network access to host (protocol)' cards) to the user, at every Autopilot level, including for sub-agents." The card is Codex enforcing the user's, or their admin's, network allowlist, so only a person answers it: Autopilot neither approves it (All but limits approved it as a plain command) nor declines it (a read-only thread declined it). It is known by the reason the Codex driver gives it (`crate::acp::CODEX_NETWORK_ASK_REASON`), which a sub-agent's ask carries too. Where Autopilot answers no approvals it waits as before.
                 */
                 let flagged = crate::acp::is_claude_flagged_removal(reason.as_deref());
-                let step = Step {
-                    tool: tool.clone(),
-                    text: text.clone(),
-                };
                 let judged = verdict(config, class, read_only, reads_only(&tool, &text));
+                // Codex gives its own words as the reason it asks.
+                let codex = crate::acp::session_acp_family(session).as_deref() == Some("codex")
+                    && !crate::acp::is_codex_network_ask(reason.as_deref());
+                let note = note
+                    .as_deref()
+                    .or_else(|| reason.as_deref().filter(|_| codex));
+                let asked = (tool.as_str(), text.as_str());
+                let step = step_of(config, class, asked, note, project_path, &judged, memory);
                 let held_back = matches!(judged, Verdict::Decline(..));
                 let judged = unless_allowed(judged, key, &step, &fingerprint);
                 let allowed = held_back && matches!(judged, Verdict::Approve);
@@ -1740,11 +1801,22 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
-        let step = Step {
-            tool: tool.clone(),
-            text: text.clone(),
-        };
         let judged = verdict(config, class, read_only && !trust, reads);
+        // Claude's panel names a command by Claude's own words for it.
+        let note = notice
+            .permission_request
+            .as_ref()
+            .and_then(|request| request.subject.as_deref())
+            .filter(|subject| read_command.is_some() && *subject != text);
+        let step = step_of(
+            config,
+            class,
+            (&tool, &text),
+            note,
+            project_path,
+            &judged,
+            memory,
+        );
         let held_back = matches!(judged, Verdict::Decline(..));
         let judged = unless_allowed(judged, key, &step, &fingerprint);
         memory.why = Some(if trust {

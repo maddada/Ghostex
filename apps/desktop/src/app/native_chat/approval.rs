@@ -32,7 +32,11 @@ impl NativeChatView {
             crate::app::screenshot_mode::real_piece(&summary, prompt["realSummary"].as_str());
         let tool = text(prompt, "tool");
         let mut body = Vec::new();
-        if summary.is_empty() {
+        let step = &card["approvalStep"];
+        body.extend(self.plain_step(step, "card", p, cx));
+        if super::plain_step::folds(step) {
+            // The command is in it, folded.
+        } else if summary.is_empty() {
             // Nothing to show but the question itself, so the body asks it.
             let ask = Some(text(card, "approvalAsk"))
                 .filter(|ask| !ask.is_empty())

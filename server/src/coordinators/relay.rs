@@ -130,10 +130,18 @@ pub(super) fn with_why(
     let why = card["prompt"].is_object().then(|| {
         let stored = session_chat_prompt_setting(session)?;
         let prompt = parse_stored_session_chat_prompt(&stored)?;
-        crate::stop_asking::why_of(paths, session, &prompt)
+        Some((
+            crate::stop_asking::why_of(paths, session, &prompt),
+            crate::server::plain_prompt(paths, session, &prompt),
+        ))
     });
-    if let Some(why) = why.flatten() {
-        card["prompt"]["why"] = json!(why);
+    if let Some((why, plain)) = why.flatten() {
+        if let Some(why) = why {
+            card["prompt"]["why"] = json!(why);
+        }
+        if let Some(plain) = plain {
+            card["prompt"]["plain"] = json!(plain);
+        }
     }
     card
 }

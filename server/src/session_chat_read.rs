@@ -189,10 +189,16 @@ pub(crate) fn resolve_session_chat_read_state(
     let lifecycle_running = is_session_chat_followable_session(&session);
     let working = session_chat_hook_working(&session);
     let stored_prompt = crate::agents::session_chat_prompt_setting(&session);
-    let approval_why = stored_prompt
+    let (approval_why, approval_plain) = stored_prompt
         .as_deref()
         .and_then(crate::session_chat::parse_stored_session_chat_prompt)
-        .and_then(|prompt| crate::stop_asking::why_of(&state.paths, &session, &prompt));
+        .map(|prompt| {
+            (
+                crate::stop_asking::why_of(&state.paths, &session, &prompt),
+                crate::server::plain_prompt(&state.paths, &session, &prompt),
+            )
+        })
+        .unwrap_or_default();
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
         &db, project_id, session_id,
     )
@@ -1441,7 +1447,7 @@ pub(crate) async fn handle_read_session_chat_http(
     let stored_prompt = stored_prompt
         .as_deref()
         .and_then(crate::session_chat::parse_stored_session_chat_prompt)
-        .map(|prompt| prompt.with_why(approval_why));
+        .map(|prompt| prompt.with_why(approval_why).with_plain(approval_plain));
 
     let Some(transcript_agent) =
         crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())

@@ -59,6 +59,10 @@ pub struct LogEntry {
     /// without one (and on lines older gxservers wrote).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// What the command it was about does, in plain words ("delete a folder outside the project");
+    /// empty when there are none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub step: String,
 }
 
 fn lock() -> &'static Mutex<()> {

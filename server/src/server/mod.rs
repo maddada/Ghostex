@@ -127,7 +127,7 @@ mod autopilot_command_prose;
 mod autopilot_folder_access;
 mod autopilot_github_check;
 mod autopilot_hard_limits;
-pub(crate) use autopilot_hard_limits::names_person_step;
+pub(crate) use autopilot_hard_limits::{names_person_step, plain_prompt};
 mod autopilot_http;
 mod autopilot_judge;
 mod autopilot_limit_words;

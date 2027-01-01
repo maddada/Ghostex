@@ -38,6 +38,10 @@ pub struct QuestionCard {
     /// Which level asked, "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_why: Option<serde_json::Value>,
+    /// The request in plain words with its command folded (`questions/plain_step.rs`); `approval_title`
+    /// then asks the decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_step: Option<serde_json::Value>,
     /// Processed approval display spans (hidden/bidi/control/escape markers + start/end shortening
     /// for long commands), while `prompt.summary` keeps the exact original text for copy and RPCs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

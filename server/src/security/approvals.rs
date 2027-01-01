@@ -17,6 +17,7 @@ use ghostex_gx_protocol::approval::{
     ApprovalChoice, ApprovalRequest, ApprovalRequester, ApprovalStatus, MeshChange, SensitiveAction,
 };
 use ghostex_gx_protocol::pairing::short_pairing_pin;
+use ghostex_gx_protocol::plain_step::PlainStep;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,6 +72,8 @@ pub struct ActionRequest {
     pub resume: Option<(&'static str, Value)>,
     /// The pairing key a computer asks to connect with ([`ApprovalRequest::asking_key`]).
     pub asking_key: Option<String>,
+    /// [`ApprovalRequest::step`].
+    pub step: Option<Box<PlainStep>>,
 }
 
 impl ActionRequest {
@@ -92,7 +95,14 @@ impl ActionRequest {
             approve_label: None,
             resume: None,
             asking_key: None,
+            step: None,
         }
+    }
+
+    /// A step Autopilot held, in plain words.
+    pub fn step(mut self, step: PlainStep) -> Self {
+        self.step = Some(Box::new(step));
+        self
     }
 
     /// The card's plain Approve says `approve`, and beside it stands one more way to say yes.
@@ -458,6 +468,7 @@ impl ApprovalStore {
             decided_choice: None,
             not_needed: false,
             asking_key: action.asking_key.clone(),
+            step: action.step.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {

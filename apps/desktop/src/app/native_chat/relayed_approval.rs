@@ -273,8 +273,10 @@ impl NativeChatView {
         let s = p.scale;
         let key = text(card, "key");
         let mut body = Vec::new();
+        body.extend(self.plain_step(&card["step"], &format!("{place}:{key}"), p, cx));
+        let folds = super::plain_step::folds(&card["step"]);
         let path = text(card, "path");
-        if !path.is_empty() {
+        if !path.is_empty() && !folds {
             body.push(
                 div()
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
@@ -290,7 +292,7 @@ impl NativeChatView {
             );
         }
         let code = text(card, "code");
-        if !code.is_empty() {
+        if !code.is_empty() && !folds {
             let open_key = format!("relay-code:{key}");
             let expanded = self.expanded.contains(&open_key);
             let code_display = &card["codeDisplay"];

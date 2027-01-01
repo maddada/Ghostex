@@ -135,6 +135,7 @@ mod open_questions;
 mod pagination;
 mod panel_blocks;
 mod paste_watch;
+pub(crate) mod plain_step;
 mod question;
 mod question_exchange;
 mod question_form;

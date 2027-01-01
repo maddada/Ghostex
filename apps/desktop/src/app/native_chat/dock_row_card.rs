@@ -264,8 +264,18 @@ impl NativeChatView {
             column = column.child(div().w_full().min_w_0().mt(px(body_lead * s)).child(block));
             first_body = false;
         }
+        if let Some(step) = self.plain_step(&row["step"], &format!("dock-ask:{key}"), p, cx) {
+            let lead = if first_body { body_lead } else { 8.0 };
+            column = column.child(div().w_full().min_w_0().mt(px(lead * s)).child(step));
+            first_body = false;
+        }
+        let has_step = row["step"]["folds"] == true;
         if !detail.is_empty() {
-            let body_lead = if has_approval_command { 8.0 } else { body_lead };
+            let body_lead = if has_approval_command || has_step {
+                8.0
+            } else {
+                body_lead
+            };
             first_body = false;
             column = column.child(div().mt(px(body_lead * s)).child(self.ask_markdown(
                 &format!("dock-ask:{key}"),
@@ -388,7 +398,7 @@ impl NativeChatView {
             first_body = false;
         }
         // The approval's command is already above; its copy chip would show it twice.
-        let command_strip = (!has_approval_command)
+        let command_strip = (!has_approval_command && !has_step)
             .then(|| self.needs_you_command_strip(&key, &row, false, false, p, cx))
             .flatten();
         let has_command_strip = command_strip.is_some();

@@ -229,7 +229,7 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
 /// groups whose commands have commands of their own (`gh repo deploy-key add`).
 ///
 /// CDXC:Autopilot 2026-12-01 SEE-ALSO: server/src/autopilot/config.rs (`GhCommands`, the user's words and the choices), server/src/server/autopilot_answers.rs (`classify_request`, where the choice is read). "Hold the risky ones" holds these; "Check them with the supervisor" also covers [`changes_things`].
-fn hard_to_undo(group: &str, command: &str, sub: Option<&Word>) -> bool {
+pub(super) fn hard_to_undo(group: &str, command: &str, sub: Option<&Word>) -> bool {
     match (group, command) {
         // Releases have their own hard limit; an alias and an extension are gh's own, on
         // this computer; a search's or an API call's words are no commands.
@@ -256,7 +256,7 @@ fn hard_to_undo(group: &str, command: &str, sub: Option<&Word>) -> bool {
 /// request or an issue closed, reopened, edited, locked, pinned or moved, a gist, a label or a
 /// project board made or edited, a run cancelled or run again, a workflow turned on or off, a
 /// fork made or brought up to date. (See [`hard_to_undo`] for the user's words.)
-fn changes_things(group: &str, command: &str) -> bool {
+pub(super) fn changes_things(group: &str, command: &str) -> bool {
     matches!(
         (group, command),
         (

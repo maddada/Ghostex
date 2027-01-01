@@ -63,6 +63,7 @@ pub mod over_approval;
 pub mod pairing;
 pub mod peek;
 pub mod plain_ask;
+pub mod plain_step;
 pub mod plural;
 pub mod presentation;
 pub mod project_icon;

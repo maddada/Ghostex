@@ -62,6 +62,10 @@ fn row(state: &AppState, ask: &OwnerAsk, home: &Home) -> Value {
         // Its agent went on without the step, so no "An agent waits for this" beside it.
         "nobodyWaits": held || request.action == SensitiveAction::OutsideAppMessage,
         "detail": request.detail,
+        // Drawn in place of `detail` by an app that knows it.
+        "step": request.step.as_deref().map(|step| {
+            ghostex_gx_chat_core::questions::plain_step::block(step, &step.command, &[], "")
+        }),
         "ownerAnswers": owner_asks::answers(request),
         "approvalRequest": request,
     })

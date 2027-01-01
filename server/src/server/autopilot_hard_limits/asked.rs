@@ -146,9 +146,17 @@ impl Limits {
 
     /// The first of them the user has not allowed.
     pub(in crate::server) fn refused(self, allowed: &HardLimits) -> Option<Limit> {
+        self.all_refused(allowed).next()
+    }
+
+    /// Every one of them the user has not allowed.
+    pub(in crate::server) fn all_refused(
+        self,
+        allowed: &HardLimits,
+    ) -> impl Iterator<Item = Limit> + '_ {
         Limit::ALL
             .into_iter()
-            .find(|limit| self.0 & (1 << *limit as u16) != 0 && !limit.allowed(allowed))
+            .filter(move |limit| self.0 & (1 << *limit as u16) != 0 && !limit.allowed(allowed))
     }
 }
 

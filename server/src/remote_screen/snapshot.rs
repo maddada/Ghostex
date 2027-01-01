@@ -87,6 +87,12 @@ pub(crate) struct TypedApprovalTarget {
     /// `gx-chat-core` prose display projection for `reason` (marks bidi/control/zero-width chars).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reason_display: Option<ApprovalDisplay>,
+    /// What it asks in plain words ("Delete a folder outside the project?").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) question: Option<String>,
+    /// What stands under it, the command folded (`gx-chat-core` `questions/plain_step.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) step: Option<serde_json::Value>,
 }
 
 fn build_typed_approval_target(
@@ -123,6 +129,8 @@ fn build_typed_approval_target(
         command_display,
         command_cut,
         reason_display,
+        question: None,
+        step: None,
     }
 }
 
@@ -201,6 +209,7 @@ pub(crate) fn resolve_live_typed_approval(
         let stored = crate::agents::session_chat_prompt_setting(&session)?;
         parse_stored_session_chat_prompt(&stored)?
     };
+    let plain = crate::server::plain_prompt(paths, &session, &prompt);
     match prompt {
         SessionChatInteractivePrompt::Approval {
             tool,
@@ -209,17 +218,34 @@ pub(crate) fn resolve_live_typed_approval(
             reason,
             summary_cut_at,
             summary_omitted_chars,
-            why: _,
-        } => Some(build_typed_approval_target(
-            project_id,
-            session_id,
-            tool,
-            summary,
-            tool_use_id,
-            reason,
-            summary_cut_at,
-            summary_omitted_chars,
-        )),
+            ..
+        } => {
+            let mut target = build_typed_approval_target(
+                project_id,
+                session_id,
+                tool,
+                summary,
+                tool_use_id,
+                reason,
+                summary_cut_at,
+                summary_omitted_chars,
+            );
+            target.question = (plain.as_deref())
+                .map(|plain| plain.question.clone())
+                .filter(|question| !question.is_empty());
+            target.step = plain.map(|plain| {
+                let cuts: Vec<ServerCut> = (summary_cut_at.into_iter())
+                    .map(|at| ServerCut {
+                        at,
+                        omitted_chars: summary_omitted_chars.unwrap_or(0),
+                    })
+                    .collect();
+                let command = target.summary.as_deref().unwrap_or_default();
+                let cut = target.command_cut.as_deref().unwrap_or_default();
+                ghostex_gx_chat_core::questions::plain_step::block(&plain, command, &cuts, cut)
+            });
+            Some(target)
+        }
         SessionChatInteractivePrompt::Question { .. } => None,
     }
 }

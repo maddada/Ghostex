@@ -95,6 +95,12 @@ pub enum SessionChatInteractivePrompt {
         /// card.
         #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
         why: Option<Box<crate::stop_asking::ApprovalWhy>>,
+        /// What the agent itself said its command is for (Claude's `description`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        /// The request in plain words (`plain_prompt`). Worked out for each frame like `why`.
+        #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+        plain: Option<Box<ghostex_gx_protocol::plain_step::PlainStep>>,
     },
 }
 
@@ -123,6 +129,16 @@ impl SessionChatInteractivePrompt {
     pub(crate) fn with_why(mut self, found: Option<Box<crate::stop_asking::ApprovalWhy>>) -> Self {
         if let SessionChatInteractivePrompt::Approval { why, .. } = &mut self {
             *why = found;
+        }
+        self
+    }
+
+    pub(crate) fn with_plain(
+        mut self,
+        found: Option<Box<ghostex_gx_protocol::plain_step::PlainStep>>,
+    ) -> Self {
+        if let SessionChatInteractivePrompt::Approval { plain, .. } = &mut self {
+            *plain = found;
         }
         self
     }
@@ -225,6 +241,14 @@ fn truncate_approval_summary(
         APPROVAL_SUMMARY_MAX_CHARS,
         "\n",
     )
+}
+
+/// What the agent said its command is for, beside the command itself.
+fn agents_note(tool_input: Option<&Value>) -> Option<String> {
+    let input = tool_input?.as_object()?;
+    input.get("command")?.as_str()?;
+    let note = input.get("description")?.as_str()?.trim();
+    (!note.is_empty()).then(|| note.to_string())
 }
 
 /// Upstream `summarizeApprovalInput`: prefer the first present command/file_path/
@@ -562,6 +586,8 @@ pub fn derive_session_chat_prompt(
             summary_cut_at: cut.map(|cut| cut.at),
             summary_omitted_chars: cut.map(|cut| cut.omitted),
             why: None,
+            note: agents_note(tool_input),
+            plain: None,
         });
     }
     None

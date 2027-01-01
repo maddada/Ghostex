@@ -37,6 +37,12 @@ pub(crate) fn mark(state: &ChatState, rows: &mut [Value]) {
         let title = match text(row, "kind") {
             _ if row["settled"] == true => continue,
             "secret" | crate::extras::owner_asks::KIND => text(row, "title").to_string(),
+            "approval" if row["step"]["folds"] == true => {
+                let targets: Vec<&str> = (row["step"]["targets"].as_array().into_iter().flatten())
+                    .map(|target| text(target, "fullText"))
+                    .collect();
+                format!("{} {}", text(row, "title"), targets.join(", "))
+            }
             "approval" => asked(text(row, "title"), text(row, "path"), text(row, "command")),
             "threadWait" if is_thread_card(row) => relayed_approvals::relayed_cards(state)
                 .iter()
@@ -68,6 +74,12 @@ pub(crate) fn title_of(card: &Value) -> String {
     let short = relayed_approvals::short_title(card);
     if !short.is_empty() {
         return short;
+    }
+    if let Some(line) = crate::questions::plain_step::of_card(card)
+        .as_ref()
+        .and_then(crate::questions::plain_step::line)
+    {
+        return line;
     }
     let (_, title, _, code, code_label, _) = relayed_approvals::body(card);
     match text(card, "kind") {
