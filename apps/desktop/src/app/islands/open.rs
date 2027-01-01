@@ -401,6 +401,14 @@ impl GhostexGpuiApp {
                 Some((content.id, page.clone()))
             })
             .collect::<Vec<_>>();
+        // For Reopen tab.
+        let lanes = &stage.read(cx).scene.lanes;
+        let left_of = |id: &ContentId| {
+            let at = lanes.place(*id)?;
+            let tabs = &lanes.tile(at.tile)?.tabs;
+            Some(tabs.get(at.tab.checked_sub(1)?)?.content.id)
+        };
+        let behind: Vec<_> = pages.iter().map(|(id, _)| left_of(id)).collect();
         let (ended, ends): (Vec<_>, Vec<_>) = closing
             .into_iter()
             .filter(|content| content.kind == ContentKind::Terminal)
@@ -435,8 +443,12 @@ impl GhostexGpuiApp {
         });
         // The keyboard and the sidebar are at the next island before the row goes.
         self.islands_reconcile(cx);
-        for (_, page) in pages {
+        for ((_, page), behind) in pages.into_iter().zip(behind) {
             self.close_island_page_tab(&page, cx);
+            if let Some(behind) = behind {
+                self.browser_closed_tabs
+                    .note_pane(&page.project, page.tab, behind);
+            }
         }
         for session in ends {
             let project = workspace_project_id(&session);
