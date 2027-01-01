@@ -674,7 +674,8 @@ pub struct QuietTurnTail {
 }
 
 /// The host's own settings (the desktop and the web build), which a read's never replace.
-pub fn apply_from_host(state: &mut ChatState, settings: QuietViewSettings) {
+pub fn apply_from_host(state: &mut ChatState, mut settings: QuietViewSettings) {
+    settings.bubbles |= state.transcript_view.draws_bubbles;
     state.transcript_view.quiet_view_from_host = true;
     apply_settings(state, settings);
 }
@@ -693,7 +694,7 @@ pub fn apply_from_read(
     }
     let next = QuietViewSettings {
         expand_last: settings.expand_last.unwrap_or_default(),
-        bubbles: false,
+        bubbles: state.transcript_view.draws_bubbles,
     };
     if state.transcript_view.quiet_view_settings != Some(next) {
         apply_settings(state, next);

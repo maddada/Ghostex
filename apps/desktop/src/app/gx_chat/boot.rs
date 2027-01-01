@@ -333,6 +333,7 @@ pub(super) fn chat_settings() -> ChatSettings {
                 bubbles: true,
             }
         }),
+        draws_bubbles: None,
         // The desktop draws its own status line, which is what its gxserver sends the phone
         // (gx-chat-core `menus/context/computer_pins.rs`).
         status_line_from_computer: None,

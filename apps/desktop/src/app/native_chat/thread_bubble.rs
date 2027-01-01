@@ -224,7 +224,7 @@ impl NativeChatView {
             id.to_string(),
             text(message, "text"),
             message["realText"].as_str(),
-            &message["references"],
+            &message["markdownReferences"],
             &look,
             cx,
         );
