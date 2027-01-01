@@ -85,6 +85,13 @@ impl GhostexGpuiApp {
             self.bring_settings_window_back(window, cx);
         }
         self.sync_app_modal_over_chat(cx);
+        // The pane that gets the keyboard back gets it while this frame is drawn. An island drawn
+        // from its cache would not hear of it, and a terminal's cursor would stay hollow.
+        if let Some(main) = self.main_window_handle {
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, _| window.refresh());
+            });
+        }
         cx.notify();
         true
     }
