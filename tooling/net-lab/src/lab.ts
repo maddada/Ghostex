@@ -120,10 +120,19 @@ export class Lab {
     const told = Date.now();
     first.tell('paired', { ...paired, addressOnly });
     await first.event('done', 30, told);
-    first.tell('background');
-    await Bun.sleep(1000);
+    await this.leave(first);
     await first.stop();
     return join(first.folder, 'data');
+  }
+
+  /** The app is left, and has a second for what it still saves: from when it noticed, as a busy phone may take a while for that. */
+  private async leave(phone: Phone): Promise<void> {
+    // Past the answer to the command before this one.
+    await Bun.sleep(20);
+    const told = Date.now();
+    phone.tell('background');
+    await phone.event('done', 30, told);
+    await Bun.sleep(1000);
   }
 
   /** A chat over Easy Connect, then the app is left: from then on a phone has its second key, in versions that register one. */
@@ -134,9 +143,8 @@ export class Lab {
     phone.tell('open', { chat: this.chat });
     await phone.event('chat.painted', 30);
     await Bun.sleep(SECOND_KEY_DUE);
-    phone.tell('background');
+    await this.leave(phone);
     for (let waited = 0; waited < 8000 && !phone.hasSecondKey(); waited += 100) await Bun.sleep(100);
-    await Bun.sleep(1000);
     await phone.stop();
     return join(phone.folder, 'data');
   }
