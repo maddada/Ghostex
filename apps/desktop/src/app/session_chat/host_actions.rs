@@ -815,7 +815,12 @@ impl GhostexGpuiApp {
             {
                 self.open_session_chat_visual_page(
                     session_id,
-                    &serde_json::json!({ "type": "open", "modal": "visualPage", "url": url }),
+                    &serde_json::json!({
+                        "type": "open",
+                        "modal": "visualPage",
+                        "url": url,
+                        "step": message["step"],
+                    }),
                     window,
                     cx,
                 );
