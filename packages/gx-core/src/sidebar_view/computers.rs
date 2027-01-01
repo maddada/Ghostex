@@ -7,11 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::keys::MachineId;
+use crate::keys::{MachineId, ProjectKey};
 
 use super::groups::{GroupKind, GroupPlan};
 use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
-use super::view::NeedsYou;
+use super::view::{NeedsYou, SidebarView};
 
 /// One computer of the one list, as Sort & Filter › Computers offers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +132,44 @@ impl LeftOutComputers {
             computer.hidden_needs_you = self.waits.get(&computer.machine_id).copied();
         }
         computers
+    }
+}
+
+impl SidebarView {
+    /// Where a new session asked for from the project `group_id` starts: that copy, or while its
+    /// computer is hidden (in the sidebar or in this project) the copy on one that shows. A project
+    /// no shown computer has keeps its own.
+    pub fn shown_copy(&self, group_id: &str) -> String {
+        let Some(own) = ProjectKey::parse_sidebar_group_id(group_id) else {
+            return group_id.to_string();
+        };
+        let copies = self.project_copies(group_id).unwrap_or_default();
+        let is_copy = |id: &str| id == group_id || copies.iter().any(|copy| copy.group_id == id);
+        let entry = (self.groups.iter()).find(|group| is_copy(&group.core.group_id));
+        let hidden = |machine_id: &str| {
+            let left_out = (self.computers.iter())
+                .any(|computer| computer.hidden && computer.machine_id == machine_id);
+            left_out
+                || entry.is_some_and(|entry| {
+                    (entry.core.machine_names.iter())
+                        .any(|chip| chip.hidden && chip.machine_id == machine_id)
+                })
+        };
+        if !hidden(machine_id_of(&own.machine)) {
+            return group_id.to_string();
+        }
+        // The copy the entry's own buttons start in: its newest shown chat's.
+        let target = entry.map(|entry| match &entry.core.action_target {
+            Some(target) => target.group_id.as_str(),
+            None => entry.core.group_id.as_str(),
+        });
+        let shown = || copies.iter().filter(|copy| !hidden(&copy.machine_id));
+        shown()
+            .find(|copy| Some(copy.group_id.as_str()) == target)
+            .or_else(|| shown().find(|copy| copy.connected))
+            .or_else(|| shown().next())
+            .map_or(group_id, |copy| copy.group_id.as_str())
+            .to_string()
     }
 }
 

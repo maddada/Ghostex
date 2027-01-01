@@ -155,6 +155,9 @@ fn rows(group_id: Option<&str>, computers: &[Computer<'_>], shown: usize) -> Vec
                 "command": command("only", Some(id)),
             });
         }
+        if !computer.connected {
+            more["away"] = json!(true);
+        }
         if let Some(wait) = computer.wait.filter(|_| computer.hidden) {
             more["wait"] = json!(wait.as_str());
         }

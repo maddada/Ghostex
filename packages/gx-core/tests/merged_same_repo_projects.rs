@@ -7,8 +7,8 @@
 use ghostex_gx_core::protocol::SidebarSpacesState;
 use ghostex_gx_core::{
     plan_space_switch_restore, project_machine_key, ConnectionUpdate, Core, Event, Intent,
-    MachineId, MachineTabInput, NeedsYou, SessionKey, SideStateUpdate, SidebarInputs, SidebarView,
-    SidebarViewModel, SpaceSwitchFocus, MACHINE_STATE_CONNECTED,
+    MachineId, MachineTabInput, NeedsYou, ProjectKey, SessionKey, SideStateUpdate, SidebarInputs,
+    SidebarView, SidebarViewModel, SpaceSwitchFocus, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -597,6 +597,16 @@ fn a_computer_left_out_of_the_sidebar_leaves_every_project() {
     assert!(target
         .remote_machine
         .is_some_and(|remote| remote.machine_id == REMOTE));
+
+    // So does New session from a chat of the copy left out, which is still open.
+    let local_copy = ProjectKey::local("TR").to_sidebar_group_id();
+    let remote_copy = ProjectKey::remote(REMOTE, "R-TR").to_sidebar_group_id();
+    assert_eq!(there.shown_copy(&local_copy), remote_copy);
+    assert_eq!(here.shown_copy(&remote_copy), local_copy);
+    assert_eq!(all.shown_copy(&remote_copy), remote_copy);
+    // A project only the hidden computer has keeps its own.
+    let only_there = ProjectKey::remote(REMOTE, "R-HEALTH").to_sidebar_group_id();
+    assert_eq!(here.shown_copy(&only_there), only_there);
 
     // None ticked: nothing is listed, and the empty list says why.
     let (none, _) = build(&["local", REMOTE]);

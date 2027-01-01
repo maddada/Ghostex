@@ -75,8 +75,11 @@ impl GhostexGpuiApp {
     /// Hub), else, with no chat open, the one project the sidebar is filtered to
     /// (`filtered_new_session_project`), else this computer's No project ([`no_project_row`]), else
     /// the active project or the first non-hidden local project.
+    ///
+    /// On a computer the sidebar shows: the chat in front may be on a hidden one.
     pub(crate) fn gx_store_new_session_default_group_id(&self) -> Option<String> {
-        self.new_session_group(false)
+        let group_id = self.new_session_group(false)?;
+        Some(self.gx_store.sidebar_list.view().shown_copy(&group_id))
     }
 
     /// A saved login belongs to this computer even when Settings opened over a remote chat.

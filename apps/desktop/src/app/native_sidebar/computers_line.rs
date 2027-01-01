@@ -6,7 +6,6 @@
 
 use ghostex_gx_core::{COMPUTERS_LIST_KEY, PICK_COMPUTERS, computers_shown};
 use ghostex_i18n::{tr, tr_args};
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Rgba,
     StatefulInteractiveElement, Styled, div, px, rgb,
@@ -47,7 +46,7 @@ pub(super) fn wait_color(wait: &str) -> Rgba {
 pub(super) fn wait_dot(wait: &str, scale: f32) -> gpui::Div {
     div()
         .flex_none()
-        .size(px(7.0 * scale))
+        .size(px(super::menu_state::WAIT_DOT * scale))
         .rounded_full()
         .bg(wait_color(wait))
 }

@@ -286,6 +286,8 @@ pub(crate) const MENU_MAX_WIDTH: f32 = 400.0;
 /// The button that leaves only its row ticked (`only`): its word, and the room on either side.
 pub(crate) const ONLY_LABEL: &str = "Only";
 pub(crate) const ONLY_PADDING: f32 = 6.0;
+/// The dot of a chat a row hides, before the zoom.
+pub(crate) const WAIT_DOT: f32 = 7.0;
 /// Between a row's parts, and the size of its icons at the end (an arrow, a tick, a pin).
 const ROW_GAP: f32 = 8.0;
 const ROW_END_ICON: f32 = 14.0;
@@ -1191,6 +1193,15 @@ impl SidebarMenuPanel {
         }
         if picks {
             part(ONLY_PADDING * 2.0 + self.text_width(ONLY_LABEL, 11.0));
+        }
+        // A computer's icon, and the dot of a chat it hides: kept while it shows, so the list stays
+        // as wide when it is hidden.
+        let computer = item["computerIcon"].is_string();
+        if computer {
+            part(16.0);
+        }
+        if computer || item["wait"].is_string() {
+            part(WAIT_DOT);
         }
         if item["fold"].is_boolean() {
             part(ROW_END_ICON);

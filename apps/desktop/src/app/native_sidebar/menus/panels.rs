@@ -329,7 +329,14 @@ impl GhostexGpuiApp {
                 // A greyed out row whose `detail` says why (`saysWhy`) keeps that line readable:
                 // only its icon and name dim.
                 let says_why = disabled && item["saysWhy"] == true;
-                let dim = if says_why { 0.42 } else { 1.0 };
+                let dim = if says_why {
+                    0.42
+                } else if item["away"] == true {
+                    // An offline computer in a list of computers: it can still be picked.
+                    0.5
+                } else {
+                    1.0
+                };
                 // A menu's main action (a computer tile's Open screen, machines.rs) is filled in
                 // the menu's text colour with its words and icon in the menu's own colour.
                 let primary = item["primary"] == true;
