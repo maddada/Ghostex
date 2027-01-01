@@ -1397,6 +1397,15 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        super::super::session_clear_http::COMPACTION_PROGRESS_ENDPOINT => {
+            super::super::session_clear_http::handle_compaction_progress_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         // `ghostex needs-you`: a session's to-dos for the user (session_needs_you/).
         crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT => {
             let caller = caller.clone();
