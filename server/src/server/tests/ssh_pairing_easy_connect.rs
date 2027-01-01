@@ -169,24 +169,23 @@ impl Computer {
     }
 
     fn status(&self, phone: &Phone, pending_id: &str) -> crate::remote_access::PairingStatusAnswer {
-        self.try_status(phone, pending_id, true).expect("status")
+        self.try_status(phone, pending_id, &|| Ok(()))
+            .expect("status")
     }
 
-    /// The phone's ask; with `key_line_written` false its SSH key line can't be written.
+    /// The phone's ask; `key_line` runs while its SSH key line is written, and may fail.
     pub(super) fn try_status(
         &self,
         phone: &Phone,
         pending_id: &str,
-        key_line_written: bool,
+        key_line: &dyn Fn() -> anyhow::Result<()>,
     ) -> Result<
         crate::remote_access::PairingStatusAnswer,
         crate::remote_access::pair_device::PairDeviceError,
     > {
         let db = crate::storage::open_gxserver_database(&self.state.paths).unwrap();
         let append = |_key: &crate::remote_access::ParsedSshPublicKey, id: &str, _name: &str| {
-            if !key_line_written {
-                anyhow::bail!("the key line could not be written");
-            }
+            key_line()?;
             self.key_lines.lock().unwrap().push(id.to_string());
             Ok(())
         };

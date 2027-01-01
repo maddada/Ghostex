@@ -293,6 +293,7 @@ pub fn replace_earlier_pairings_of_same_phone(
         remove_key_line,
         on_kept,
         |_| {},
+        |_| {},
     )
 }
 
@@ -343,7 +344,8 @@ pub(crate) fn earlier_ssh_trusts_of_same_device(
 }
 
 /// Retires `earlier` (`earlier_pairings_of_same_device`) for the new entry `new_device_id`; an
-/// entry already gone is skipped.
+/// entry already gone is skipped. `on_own_key_dropped` hears of an own key the new entry didn't take
+/// over because it has one already: the caller takes it off the allow-list.
 pub(crate) fn retire_earlier_pairings(
     paths: &GxserverPaths,
     db: &Connection,
@@ -352,6 +354,7 @@ pub(crate) fn retire_earlier_pairings(
     mut remove_key_line: impl FnMut(&str) -> Result<bool>,
     mut on_kept: impl FnMut(&RemotePairedDeviceRecord, &anyhow::Error),
     mut on_removed: impl FnMut(&str),
+    mut on_own_key_dropped: impl FnMut(String),
 ) -> Result<Vec<RemotePairedDeviceRecord>> {
     let repository = RemotePairingRepository::new(db);
     let mut replaced = Vec::new();
@@ -381,8 +384,10 @@ pub(crate) fn retire_earlier_pairings(
         // The phone keeps dialing this computer with the link key it registered
         // (`register_device_link_key`), so its new entry takes it over instead of losing it.
         if let Some(link_key) = repository.remove_device_link_key(&device.id)? {
-            if repository.device_link_key(new_device_id)?.is_none() {
-                repository.set_device_link_key(new_device_id, &link_key)?;
+            match repository.device_link_key(new_device_id)? {
+                None => repository.set_device_link_key(new_device_id, &link_key)?,
+                Some(taken) if taken != link_key => on_own_key_dropped(link_key),
+                Some(_) => {}
             }
         }
         // A computer paired again keeps dialing with the keys it registered per purpose, too.

@@ -25,6 +25,14 @@ fn other() -> String {
     format!("nodekey:{}", "b".repeat(64))
 }
 
+/// What writing the phone's SSH key line comes to.
+fn written() -> anyhow::Result<()> {
+    Ok(())
+}
+fn not_written() -> anyhow::Result<()> {
+    anyhow::bail!("the key line could not be written")
+}
+
 impl Phone {
     /// The body `pairing.ts` sends.
     fn scan(&self, secret: &str, client_key: &str, link_key: Option<&str>) -> Value {
@@ -89,7 +97,9 @@ impl Computer {
         let body = phone.scan(&self.code(), &shared(), link_key);
         let started = self.scanned(&body).expect("begin");
         self.approve(&started.pending_id);
-        let answer = self.try_status(phone, &started.pending_id, true).unwrap();
+        let answer = self
+            .try_status(phone, &started.pending_id, &written)
+            .unwrap();
         assert_eq!(answer.status, PairingStatus::Approved);
         answer.approved.expect("answer")
     }
@@ -111,6 +121,19 @@ impl Computer {
             .unwrap();
         let keys = statement.query_map([], |row| row.get(0)).unwrap();
         keys.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    /// `/api/registerEasyConnectClientKey` by `device_id`: whether anything changed.
+    fn register(&self, device_id: &str, key: &str) -> bool {
+        register_device_link_key(
+            &self.state.paths,
+            &self.db(),
+            &self.state.tailcat_runtime,
+            device_id,
+            key,
+        )
+        .unwrap()
+        .expect("registered")
     }
 
     fn remove(&self, device_id: &str) {
@@ -147,13 +170,13 @@ fn the_key_counts_once_approved_and_leaves_with_the_phone() {
     // The owner approves this key with the rest; until then it lets nobody in.
     let pending = computer.pending(&started.pending_id);
     assert_eq!(pending.action.params["tailcatLinkKey"], json!(own()));
-    let asked = computer.try_status(&phone, &started.pending_id, true);
+    let asked = computer.try_status(&phone, &started.pending_id, &written);
     assert_eq!(status_of(asked), PairingStatus::Pending);
     computer.holds_nothing();
 
     computer.approve(&started.pending_id);
     computer.holds_nothing();
-    let answer = computer.try_status(&phone, &started.pending_id, true);
+    let answer = computer.try_status(&phone, &started.pending_id, &written);
     let answer = answer.unwrap().approved.expect("answer");
     assert_eq!(answer["tailcatLinkKey"], json!(own()));
     assert_eq!(computer.let_in(), vec![shared(), own()]);
@@ -161,14 +184,7 @@ fn the_key_counts_once_approved_and_leaves_with_the_phone() {
 
     // Registering it again, as an older phone does after its first connect, changes nothing: no helper restarts.
     let device_id = answer["deviceId"].as_str().unwrap();
-    let registered = register_device_link_key(
-        &computer.state.paths,
-        &computer.db(),
-        &computer.state.tailcat_runtime,
-        device_id,
-        &own(),
-    );
-    assert_eq!(registered.unwrap(), Ok(false));
+    assert!(!computer.register(device_id, &own()));
 
     computer.remove(device_id);
     computer.holds_nothing();
@@ -189,7 +205,7 @@ fn a_denied_cancelled_or_lapsed_pairing_leaves_no_key() {
     approvals
         .deny(&approval_id, &Principal::LocalAgent, now_ms())
         .expect("deny");
-    let answer = computer.try_status(&phone, &denied, true);
+    let answer = computer.try_status(&phone, &denied, &written);
     assert_eq!(status_of(answer), PairingStatus::Denied);
     computer.holds_nothing();
 
@@ -203,7 +219,7 @@ fn a_denied_cancelled_or_lapsed_pairing_leaves_no_key() {
     }));
     let runtime = &computer.state.remote_pairing_runtime;
     assert!(cancel_pairing(runtime, &computer.state.security, &back.unwrap()).unwrap());
-    let answer = computer.try_status(&phone, &cancelled, true);
+    let answer = computer.try_status(&phone, &cancelled, &written);
     assert_eq!(status_of(answer), PairingStatus::Expired);
     computer.holds_nothing();
 
@@ -213,7 +229,7 @@ fn a_denied_cancelled_or_lapsed_pairing_leaves_no_key() {
     let mut pending = computer.pending(&lapsed);
     pending.expires_at_ms = 1;
     runtime.insert_pending(pending);
-    let answer = computer.try_status(&phone, &lapsed, true);
+    let answer = computer.try_status(&phone, &lapsed, &written);
     assert_eq!(status_of(answer), PairingStatus::Expired);
     computer.holds_nothing();
 }
@@ -251,48 +267,75 @@ fn a_pairing_that_cannot_be_saved_leaves_no_key() {
     };
     // No SSH key line.
     let id = approved();
-    assert!(computer.try_status(&phone, &id, false).is_err());
+    assert!(computer.try_status(&phone, &id, &not_written).is_err());
     computer.holds_nothing();
     // Easy Connect was turned off while the phone waited.
     let id = approved();
     switch(false);
-    assert!(computer.try_status(&phone, &id, true).is_err());
+    assert!(computer.try_status(&phone, &id, &written).is_err());
     computer.holds_nothing();
     switch(true);
 
     // A later pairing that fails takes nothing from the one there is.
     computer.pair(&phone, Some(&own()));
     let id = approved();
-    assert!(computer.try_status(&phone, &id, false).is_err());
+    assert!(computer.try_status(&phone, &id, &not_written).is_err());
     assert_eq!(computer.let_in(), vec![shared(), own()]);
     assert_eq!(computer.own_keys(), vec![own()]);
     assert_eq!(computer.devices().len(), 1);
 }
 
 #[test]
-fn another_devices_key_is_refused_before_and_after_the_wait() {
+fn another_devices_key_stays_with_that_device() {
     let (_one_at_a_time, computer) = Computer::new();
     let (owner, claims) = (Phone::new(), Phone::new());
-    // Both ask; the one that is approved first has the key.
+    // Both name one own key and wait; the one saved first has it.
     let body = claims.scan(&computer.code(), &other(), Some(&own()));
     let waiting = computer.scanned(&body).expect("begin").pending_id;
-    computer.pair(&owner, Some(&own()));
+    let device_id = computer.pair(&owner, Some(&own()))["deviceId"].clone();
     computer.approve(&waiting);
-    let late = computer.try_status(&claims, &waiting, true);
-    assert!(matches!(
-        late,
-        Err(PairDeviceError::KeyHeldByAnotherDevice { .. })
-    ));
-    // Its own key and its pairing key alike, as soon as it asks.
+    // The other one pairs as if it had sent none, as today: while it waited, and when it asks only now.
+    let late = computer.try_status(&claims, &waiting, &written).unwrap();
+    assert_eq!(late.approved.unwrap().get("tailcatLinkKey"), None);
     for taken in [own(), shared()] {
         let body = claims.scan(&computer.code(), &other(), Some(&taken));
-        assert!(matches!(
-            computer.scanned(&body),
-            Err(PairDeviceError::KeyHeldByAnotherDevice { .. })
-        ));
+        let id = computer.scanned(&body).expect("begin").pending_id;
+        assert_eq!(computer.pending(&id).tailcat_link_key, None);
+        computer.approve(&id);
+        let answer = computer.try_status(&claims, &id, &written).unwrap();
+        assert_eq!(answer.approved.unwrap().get("tailcatLinkKey"), None);
     }
+    assert_eq!(computer.own_keys(), vec![own()]);
+    computer.remove(device_id.as_str().unwrap());
+    assert_eq!(computer.let_in(), vec![other()]);
+    assert_eq!(computer.own_keys(), Vec::<String>::new());
+    // Its pairing key is refused as before.
+    let body = owner.scan(&computer.code(), &other(), Some(&own()));
+    assert!(matches!(
+        computer.scanned(&body),
+        Err(PairDeviceError::KeyHeldByAnotherDevice { .. })
+    ));
+}
+
+#[test]
+fn a_key_registered_while_the_pairing_is_saved_is_not_left_behind() {
+    let (_one_at_a_time, computer) = Computer::new();
+    let phone = Phone::new();
+    let earlier = computer.pair(&phone, None)["deviceId"].clone();
+    let body = phone.scan(&computer.code(), &shared(), Some(&own()));
+    let id = computer.scanned(&body).expect("begin").pending_id;
+    computer.approve(&id);
+    // Writing the key line can take minutes, and the earlier pairing still works meanwhile.
+    let registers = || {
+        assert!(computer.register(earlier.as_str().unwrap(), &other()));
+        Ok(())
+    };
+    let answer = computer.try_status(&phone, &id, &registers).unwrap();
+    assert_eq!(answer.approved.unwrap()["tailcatLinkKey"], json!(own()));
     assert_eq!(computer.let_in(), vec![shared(), own()]);
-    assert_eq!(computer.devices().len(), 1);
+    assert_eq!(computer.own_keys(), vec![own()]);
+    computer.remove(&computer.devices()[0].id);
+    computer.holds_nothing();
 }
 
 #[test]
@@ -325,7 +368,7 @@ fn an_older_phone_pairs_as_before() {
     let params = computer.pending(&started.pending_id).action.params;
     assert_eq!(params.get("tailcatLinkKey"), None);
     computer.approve(&started.pending_id);
-    let answer = computer.try_status(&phone, &started.pending_id, true);
+    let answer = computer.try_status(&phone, &started.pending_id, &written);
     let answer = answer.unwrap().approved.expect("answer");
     assert_eq!(answer.get("tailcatLinkKey"), None);
     assert_eq!(computer.let_in(), vec![shared()]);
@@ -347,7 +390,7 @@ fn a_waiting_key_survives_a_restart_of_the_server() {
     assert_eq!(back.tailcat_link_key, Some(own()));
     computer.state.remote_pairing_runtime.insert_pending(back);
     computer.approve(&id);
-    let answer = computer.try_status(&phone, &id, true).unwrap();
+    let answer = computer.try_status(&phone, &id, &written).unwrap();
     assert_eq!(answer.approved.unwrap()["tailcatLinkKey"], json!(own()));
 }
 

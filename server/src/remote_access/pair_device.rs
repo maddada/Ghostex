@@ -585,7 +585,7 @@ pub fn begin_pairing(
     db: &Connection,
     pairing_runtime: &RemotePairingRuntime,
     security: &SecurityState,
-    params: PairDeviceParams,
+    mut params: PairDeviceParams,
     paths: &GxserverPaths,
     own_server_id: &str,
 ) -> Result<PairingStarted, PairDeviceError> {
@@ -697,16 +697,19 @@ pub fn begin_pairing(
 
     // Checked once the code is spent, so it tells nobody without a code which keys are paired
     // (CDXC:RemotePairing 2026-11-11 SECURITY in paired_devices.rs).
-    for key in [&params.tailcat_client_key, &params.tailcat_link_key]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(holder) = super::paired_devices::tailcat_key_held_by_another_device(
-            db,
-            key,
-            &device_key.public_key,
-        )? {
+    let held_by_another = |key: &str| {
+        super::paired_devices::tailcat_key_held_by_another_device(db, key, &device_key.public_key)
+    };
+    if let Some(client_key) = params.tailcat_client_key.as_deref() {
+        if let Some(holder) = held_by_another(client_key)? {
             return Err(key_held_by(&holder));
+        }
+    }
+    // The pairing goes on without such an own key, as if the phone had sent none: registering it
+    // later is refused with the reason, and the phone keeps to the key it pairs with.
+    if let Some(link_key) = params.tailcat_link_key.as_deref() {
+        if held_by_another(link_key)?.is_some() {
+            params.tailcat_link_key = None;
         }
     }
 
@@ -1626,15 +1629,15 @@ fn finish_pairing(
     // The holder check, the new entry and the entries it retires, read in one IMMEDIATE transaction.
     let save_entry = || -> Result<Result<SavedEntry, PairDeviceError>, anyhow::Error> {
         // Checked again here: a device may have paired with that key while this one waited.
-        for key in [&pending.tailcat_client_key, &pending.tailcat_link_key]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(holder) = super::paired_devices::tailcat_key_held_by_another_device(
+        let held_by_another = |key: &str| {
+            super::paired_devices::tailcat_key_held_by_another_device(
                 context.db,
                 key,
                 &pending.device_key.public_key,
-            )? {
+            )
+        };
+        if let Some(client_key) = pending.tailcat_client_key.as_deref() {
+            if let Some(holder) = held_by_another(client_key)? {
                 return Ok(Err(key_held_by(&holder)));
             }
         }
@@ -1674,6 +1677,11 @@ fn finish_pairing(
         SEE-ALSO: apps/mobile/app/src/machines/pairing.ts.
         */
         let mut link_key = pending.tailcat_link_key.clone();
+        if let Some(key) = pending.tailcat_link_key.as_deref() {
+            if held_by_another(key)?.is_some() {
+                link_key = None;
+            }
+        }
         for device in &earlier {
             let known = repository.device_link_key(&device.id)?;
             if known.is_some() && known != link_key {
@@ -1786,6 +1794,8 @@ fn finish_pairing(
             &pending.device_key.public_key,
         );
     }
+    // One an earlier entry got while this pairing was being saved.
+    let mut dropped_keys = Vec::new();
     let replaced = super::paired_devices::retire_earlier_pairings(
         context.paths,
         context.db,
@@ -1797,7 +1807,17 @@ fn finish_pairing(
             context.device_tokens.revoke_device(id);
             crate::remote_screen::forget_device(context.paths, id);
         },
+        |own_key| dropped_keys.push(own_key),
     )?;
+    for own_key in &dropped_keys {
+        super::paired_devices::remove_tailcat_client_key(
+            context.paths,
+            context.db,
+            context.tailcat_runtime,
+            own_key,
+            Some(&pending.device_key.public_key),
+        )?;
+    }
     for device in &replaced {
         super::paired_devices::forget_approver_key(context.security, device, &Principal::Anonymous);
     }
@@ -1859,6 +1879,23 @@ fn finish_pairing(
                 signer: None,
             }),
     );
+
+    if link_key.is_some() {
+        // The same line as for a key registered later (`/api/registerEasyConnectClientKey`).
+        crate::audit::record(
+            crate::audit::Action::new(
+                "pairing.linkKey",
+                "A paired device gave its own Easy Connect key for this computer",
+            )
+            .target(device_id.clone()),
+            crate::audit::Actor::PairedDevice {
+                id: Some(device_id.clone()),
+                name: pending.name.clone(),
+            },
+            crate::audit::Outcome::Done,
+            None,
+        );
+    }
 
     let identity = read_remote_access_identity()?;
     let mut answer = json!({
