@@ -13,8 +13,8 @@ const SSHD_PID: u32 = 9792;
 const SERVER_PORT: u16 = 58744;
 const CLIENT_PORT: u16 = 55996;
 const OWN_USER: i64 = 358822019404285;
-const OWN_IP: &str = "100.77.81.4";
-const PHONE_IP: &str = "100.71.245.28";
+const OWN_IP: &str = "100.64.0.10";
+const PHONE_IP: &str = "100.64.0.9";
 
 /// A computer whose answers each test bends one way.
 struct FakeProbe {
@@ -44,7 +44,7 @@ fn session_files(source: &str) -> String {
     let source: IpAddr = source.parse().unwrap();
     let ssh = match source {
         IpAddr::V4(_) => format!("{OWN_IP}:22->{source}:52090"),
-        IpAddr::V6(_) => format!("[fd7a:115c:a1e0::a601:51ab]:22->[{source}]:52090"),
+        IpAddr::V6(_) => format!("[fd7a:115c:a1e0::10]:22->[{source}]:52090"),
     };
     format!(
         "p{SSHD_PID}\ncsshd-session\nftxt\nn/usr/libexec/sshd-session\n\
@@ -59,7 +59,7 @@ fn status() -> Value {
             "ID": "nz9Qd3csZX11CNTRL",
             "UserID": OWN_USER,
             "Tags": null,
-            "TailscaleIPs": [OWN_IP, "fd7a:115c:a1e0::a601:51ab"],
+            "TailscaleIPs": [OWN_IP, "fd7a:115c:a1e0::10"],
         },
     })
 }
@@ -395,7 +395,7 @@ fn tailnet_addresses_are_the_cgnat_range_and_tailscales_ipv6_prefix() {
 fn lsof_output_parses_ipv6_and_the_executable() {
     let processes = parse_lsof(
         "p12\ncsshd-session\nftxt\nn/usr/libexec/sshd-session\nftxt\nn/usr/lib/dyld\n\
-         f7\nn[fd7a:115c:a1e0::a601:51ab]:22->[fd7a:115c:a1e0::1]:52090\nf8\nn*:22\n",
+         f7\nn[fd7a:115c:a1e0::10]:22->[fd7a:115c:a1e0::1]:52090\nf8\nn*:22\n",
     );
     assert_eq!(processes.len(), 1);
     assert_eq!(processes[0].command, "sshd-session");

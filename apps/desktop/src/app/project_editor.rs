@@ -112,7 +112,11 @@ impl GhostexGpuiApp {
                 }
             };
             if owns_surface {
-                self.sleep_titlebar_view(mode, cx);
+                if mode == TitlebarMode::Source {
+                    self.sleep_titlebar_view_keeping_local_code_warm(mode, cx);
+                } else {
+                    self.sleep_titlebar_view(mode, cx);
+                }
             }
         }
     }
