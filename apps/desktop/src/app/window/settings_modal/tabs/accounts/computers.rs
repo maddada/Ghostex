@@ -9,7 +9,7 @@
 use super::super::super::super::native_modal_kit::{hsla, tr_text};
 use super::super::super::fields::{
     SizedButtonSize, SizedButtonVariant, keep_answer, last_answer, settings_icon,
-    settings_list_item, settings_sized_button,
+    settings_sized_button, settings_small_icon_item,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_host_message, store_machine_gxserver_rpc};
@@ -376,10 +376,9 @@ impl AccountsTab {
                 .text_color(hsla(if asks { p.foreground } else { p.muted }))
                 .child(computer.words())
         });
-        settings_list_item(
+        settings_small_icon_item(
             p,
-            None,
-            Some(settings_icon(computer.icon, 16.0, p.muted).into_any_element()),
+            settings_icon(computer.icon, 16.0, p.muted).into_any_element(),
             computer.name.clone(),
             None,
             Some(

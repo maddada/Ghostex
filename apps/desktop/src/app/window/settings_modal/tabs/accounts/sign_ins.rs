@@ -6,8 +6,8 @@
 //! User, of the long Sign-ins card with Advanced and Remove under it: "i dont like this area in managing an account too please live page make this way better". Picked "One line until something needs you" (Q4166): one line with Manage, and when a sign-in ended or is about to, that same line says so and has the button. While it asks, it stands right under the account's name. It stays a neutral card with muted words, only its small icon is amber: of an amber box with amber text the user said "i dont like this alert here" (2026-11-18, Q3990 C). Supersedes that card's words and its Reconnect button (Q3991).
 use super::super::super::super::native_modal_kit::{modal_rgba, tr_text};
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item,
-    settings_list_item_wrapped_with_icon, settings_section, settings_sized_button, tooltip_text,
+    SizedButtonSize, SizedButtonVariant, settings_icon, settings_section, settings_sized_button,
+    settings_small_icon_item, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -104,11 +104,11 @@ impl AccountsTab {
         } else {
             settings_icon("titlebar/check.svg", 18.0, p.muted)
         };
-        let row = settings_list_item_wrapped_with_icon(
+        let row = settings_small_icon_item(
             p,
             icon.into_any_element(),
             said.title,
-            div().child(said.detail).into_any_element(),
+            Some(div().child(said.detail).into_any_element()),
             Some(
                 h_flex()
                     .gap(px(8.0))
@@ -319,7 +319,7 @@ impl AccountsTab {
                 None,
                 computers,
             ))
-            .children(settings_section(p, "Also", None, None, also))
+            .children(settings_section(p, "Other sign-ins", None, None, also))
             .children(last)
             .into_any_element()
     }
@@ -356,10 +356,9 @@ impl AccountsTab {
                 },
                 cx,
             );
-            return Some(settings_list_item(
+            return Some(settings_small_icon_item(
                 p,
-                None,
-                Some(website_icon(p)),
+                website_icon(p),
                 tr("ChatGPT website"),
                 Some(
                     div()
@@ -446,10 +445,9 @@ impl AccountsTab {
                     p.muted,
                 ))
         });
-        settings_list_item(
+        settings_small_icon_item(
             p,
-            None,
-            Some(website_icon(p)),
+            website_icon(p),
             tr("claude.ai website"),
             Some(
                 div()

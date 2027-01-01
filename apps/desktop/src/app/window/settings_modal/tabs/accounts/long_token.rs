@@ -11,11 +11,11 @@
 //! carries on with the token and says so."): a switch under the token, off until the user turns it on.
 //! SEE-ALSO: server/src/accounts/long_token/mod.rs, packages/gx-protocol/src/long_token.rs,
 //! tabs/cloud_boxes/cloud_logins.rs (the same token for boxes).
-use super::super::super::super::native_modal_kit::{hsla, tr_text};
+use super::super::super::super::native_modal_kit::{hsla, modal_rgba, tr_text};
 use super::super::super::fields::{
     ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, keep_answer,
     last_answer, setting_row, settings_icon, settings_list_item, settings_open_row,
-    settings_section, settings_sized_button, switch_control,
+    settings_section, settings_sized_button, settings_small_icon_item, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -355,10 +355,9 @@ impl AccountsTab {
                 "Couldn't read it"
             };
             let detail = div().child(tr_text(words)).into_any_element();
-            return Some(settings_list_item(
+            return Some(settings_small_icon_item(
                 p,
-                None,
-                Some(key()),
+                key(),
                 TITLE,
                 Some(detail),
                 None,
@@ -730,10 +729,14 @@ fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
         }
         (None, None) => "This computer uses it.".to_string(),
     };
-    settings_list_item(
+    let color = if held["endsSoon"] == true {
+        modal_rgba(0xfbbf24, 0.95)
+    } else {
+        p.muted
+    };
+    settings_small_icon_item(
         p,
-        (held["endsSoon"] == true).then_some(ListItemStatus::Warning),
-        None,
+        settings_icon("modals/settings/key.svg", 16.0, color).into_any_element(),
         TITLE,
         Some(
             div()
