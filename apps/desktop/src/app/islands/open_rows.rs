@@ -22,7 +22,7 @@ impl GhostexGpuiApp {
         Some(main.unwrap_or_else(|| key.clone()))
     }
 
-    /// Tells the sidebar what is open, in the order of the panes.
+    /// Tells the sidebar what is open.
     pub(super) fn islands_tell_open_rows(&mut self, cx: &App) {
         let mut open = OpenInFlow::default();
         let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
@@ -37,10 +37,9 @@ impl GhostexGpuiApp {
         let ids = ids.into_iter().flatten().chain(popped);
         for key in ids.filter_map(|id| self.island_row(id)) {
             let row = key.to_sidebar_session_id();
-            if open.rows.contains(&row) {
+            if !open.rows.insert(row) {
                 continue;
             }
-            open.rows.push(row);
             open.projects
                 .insert(key.project_key().to_sidebar_group_id());
             self.note_coordinators_above(key, &mut open.above);

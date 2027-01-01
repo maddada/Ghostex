@@ -518,13 +518,6 @@ impl GhostexGpuiApp {
                                                 cx,
                                             ))
                                         })
-                                        .children(
-                                            list_classic
-                                                .then(|| {
-                                                    self.render_open_in_flow_group(&appearance, cx)
-                                                })
-                                                .flatten(),
-                                        )
                                         .when(list_classic && content.automations_row, |column| {
                                             column.child(
                                                 self.render_native_sidebar_automations_row(

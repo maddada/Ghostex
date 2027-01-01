@@ -122,7 +122,6 @@ impl GhostexGpuiApp {
             && (group.is_active || group.holds_active_session_group);
         let highlighted = lane.as_ref().is_some_and(|lane| lane.highlighted);
         let shown_beside = lane.as_ref().is_some_and(|lane| lane.visible) && !highlighted;
-        let look = super::open_in_flow::look();
         let hides_open = !collapsed_active && self.sidebar_project_hides_open(group);
         let is_hidden = lane.as_ref().is_some_and(|lane| lane.view.plan.hidden);
         // CDXC:Sidebar 2026-11-10 DECISION: Discord request (a user with many experimental projects): Advanced > Dim inactive projects fades the header of a project whose sessions are all asleep or closed, none working or waiting on the user, or that has none. Like a dimmed sleeping session, hovering the header brings it back to full strength so its buttons stay readable. The rule is gx-core `GroupSummary::inactive`; a session group, Main Hub and the project holding the focused session never dim.
@@ -473,17 +472,9 @@ impl GhostexGpuiApp {
                 row.bg(appearance.selected)
                     .child(super::decorations::selected_outline(appearance))
             })
-            .when(
-                hides_open && look == super::open_in_flow::Look::Box,
-                |row| {
-                    row.bg(super::open_in_flow::open_fill(appearance, hovered))
-                        .child(super::open_in_flow::open_outline(appearance))
-                },
-            )
-            .when(
-                (hides_open || collapsed_active) && look == super::open_in_flow::Look::Bar,
-                |row| row.child(super::open_in_flow::open_bar(appearance, collapsed_active)),
-            )
+            .when(hides_open, |row| {
+                row.child(super::open_in_flow::open_dot(appearance))
+            })
             .when(cx.has_active_drag(), |row| {
                 let header = LineRow::Header {
                     group: id.clone(),
