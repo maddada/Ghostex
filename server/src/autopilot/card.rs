@@ -303,16 +303,17 @@ fn subject(saw: &str) -> Option<String> {
     .iter()
     .find_map(|start| saw.strip_prefix(start))?;
     let rest = if saw.starts_with("It asked to run ") {
-        rest.split_once(": ").map_or(rest, |(_, command)| command)
+        // The command follows on the same line, or on lines of its own.
+        (rest.split_once(':')).map_or(rest, |(_, command)| command)
     } else {
         rest
     };
-    let rest = rest.trim();
+    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     (!rest.is_empty()).then(|| {
         if rest.chars().count() > 72 {
             format!("{}…", rest.chars().take(72).collect::<String>())
         } else {
-            rest.to_string()
+            rest
         }
     })
 }

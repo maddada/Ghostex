@@ -653,6 +653,10 @@ fn step_of(
             Vec::new()
         },
         unread: matches!(class, Class::Unread(..)),
+        why_unread: match class {
+            Class::Unread(_, why) => Some(why),
+            _ => None,
+        },
         held,
     });
     memory.step = plain
@@ -778,6 +782,28 @@ fn short(text: &str, max: usize) -> String {
         text
     } else {
         format!("{}…", text.chars().take(max).collect::<String>())
+    }
+}
+
+/// The command as Autopilot's list and its log quote it: on the same line when it is short, else
+/// on its own lines, one step per line.
+fn asked_command(text: &str) -> String {
+    let rows: Vec<String> = ghostex_gx_protocol::plain_step::display_lines(text)
+        .into_iter()
+        .filter(|row| !row.trim().is_empty())
+        .map(|row| row.trim_end().to_string())
+        .collect();
+    match rows.as_slice() {
+        [] | [_] => format!(" {}", short(text, 160)),
+        rows => {
+            let rows = rows.join("\n");
+            let more = if rows.chars().count() > 600 {
+                "…"
+            } else {
+                ""
+            };
+            format!("\n{}{more}", rows.chars().take(600).collect::<String>())
+        }
     }
 }
 
@@ -1444,7 +1470,7 @@ pub(super) fn decide_prompt(
                 ..
             } => {
                 let text = summary.clone().unwrap_or_default();
-                let saw = format!("It asked to run {tool}: {}", short(&text, 160));
+                let saw = format!("It asked to run {tool}:{}", asked_command(&text));
                 let plan = tool == "ExitPlanMode";
                 if plan && read_only_thread {
                     return match plan_exit(

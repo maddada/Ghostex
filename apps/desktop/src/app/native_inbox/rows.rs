@@ -211,8 +211,15 @@ impl InboxPage {
         let refused = if notice { "" } else { text(row, "refused") }.to_string();
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
+        // What a held step touches stands beside its question, as on a waiting approval's row.
+        let held = plain_step::folds(&row["step"]).then(|| {
+            let targets: Vec<&str> = (row["step"]["targets"].as_array().into_iter().flatten())
+                .map(|target| text(target, "fullText"))
+                .collect();
+            format!("{} {}", text(row, "title"), targets.join(", "))
+        });
         let title = masked_string(match text(row, "notice") {
-            "" => text(row, "title"),
+            "" => held.as_deref().unwrap_or(text(row, "title")).trim_end(),
             asked => asked,
         });
         let finished = row["finished"] == true;

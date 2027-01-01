@@ -63,7 +63,8 @@ fn request(asked: &str) -> Option<String> {
         return Some("its plan".to_string());
     }
     let text = if let Some(rest) = asked.strip_prefix("It asked to run ") {
-        rest.split_once(": ").map_or(rest, |(_, command)| command)
+        // A command of several steps starts on a line of its own.
+        rest.split_once(':').map_or(rest, |(_, command)| command)
     } else {
         [
             "It asked on screen to run: ",
@@ -82,8 +83,15 @@ fn request(asked: &str) -> Option<String> {
         .map_or(text, |rest| {
             rest.split_once(" through ").map_or(rest, |(tool, _)| tool)
         });
-    let text = squeeze(text);
-    (!text.is_empty()).then_some(text)
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// What the command does, when gxserver named it ("Approved: delete a folder outside the project").
+fn plain(title: &str) -> Option<&str> {
+    ["Approved: ", "Declined: ", "Held: ", "Left for you: "]
+        .iter()
+        .find_map(|start| title.strip_prefix(start))
 }
 
 fn cut(text: &str) -> String {
@@ -120,10 +128,23 @@ fn long(kind: Detail, text: &str) -> Option<(Detail, String)> {
 pub fn words(action: &AutopilotAction) -> Words {
     let (asked, answer) = (action.asked.trim(), action.answer.trim());
     let request = request(asked);
-    let subject = request.as_deref().map(cut);
-    let detail = request
-        .as_deref()
-        .and_then(|text| long(Detail::Command, text));
+    let plain = plain(&action.title);
+    let subject = match plain {
+        Some(plain) => Some(plain.to_string()),
+        None => request.as_deref().map(|text| cut(&squeeze(text))),
+    };
+    // In plain words the title never shows the command itself.
+    let detail = request.as_deref().and_then(|text| {
+        if plain.is_some() {
+            Some((Detail::Command, text.to_string()))
+        } else {
+            long(Detail::Command, &squeeze(text))
+        }
+    });
+    let did = |did: &str, subject: &str| match plain {
+        Some(_) => format!("{did}: {subject}"),
+        None => format!("{did} {subject}"),
+    };
     let new = |kind, title: String, detail, why: &str| Words {
         kind,
         title,
@@ -190,7 +211,7 @@ pub fn words(action: &AutopilotAction) -> Words {
         if answer.starts_with("The supervisor checked ") {
             return new(
                 Kind::Approved,
-                format!("approved {subject}"),
+                did("approved", subject),
                 detail,
                 "Its supervisor checked it first.",
             );
@@ -200,14 +221,14 @@ pub fn words(action: &AutopilotAction) -> Words {
                 .rsplit_once(": \"")
                 .map(|(_, said)| sentence(said.trim_end_matches('"')))
                 .unwrap_or_default();
-            return new(Kind::Declined, format!("declined {subject}"), detail, &said);
+            return new(Kind::Declined, did("declined", subject), detail, &said);
         }
         if answer.starts_with("Approved") {
             let why = match answer.split_once(", because ") {
                 Some((_, because)) if action.why.is_empty() => sentence(because),
                 _ => action.why.clone(),
             };
-            return new(Kind::Approved, format!("approved {subject}"), detail, &why);
+            return new(Kind::Approved, did("approved", subject), detail, &why);
         }
         if answer.starts_with("Declined") || answer.starts_with("Kept it in plan mode") {
             let reason = decline_reason(answer);
@@ -220,14 +241,17 @@ pub fn words(action: &AutopilotAction) -> Words {
             let title = if answer.starts_with("Kept") {
                 "kept it in plan mode".to_string()
             } else {
-                format!("declined {subject}")
+                did("declined", subject)
             };
             return new(Kind::Declined, title, detail, &why);
         }
         if answer.starts_with("Left it for you") {
             return new(
                 Kind::Left,
-                format!("left {subject} for you"),
+                match plain {
+                    Some(plain) => format!("left for you: {plain}"),
+                    None => format!("left {subject} for you"),
+                },
                 detail,
                 &action.why,
             );
@@ -266,7 +290,7 @@ pub fn words(action: &AutopilotAction) -> Words {
     } else {
         format!("{why} {rest}")
     };
-    new(kind, title, None, &why)
+    new(kind, title, detail.filter(|_| plain.is_some()), &why)
 }
 
 /// "sent \"carry on\" 3 times", "answered 3 times", "left 3 things for you", "did 3 things".
@@ -350,13 +374,18 @@ pub fn rows(run: &[Words]) -> Vec<Words> {
             }
             let said = match words.kind {
                 Kind::Answered => words.title.strip_prefix("answered: "),
-                Kind::Approved => words.title.strip_prefix("approved "),
-                Kind::Declined => words.title.strip_prefix("declined "),
-                Kind::Left => words
-                    .title
-                    .strip_prefix("left ")
-                    .and_then(|title| title.strip_suffix(" for you"))
-                    .filter(|title| *title != "it"),
+                Kind::Approved => (words.title.strip_prefix("approved: "))
+                    .or_else(|| words.title.strip_prefix("approved ")),
+                Kind::Declined => (words.title.strip_prefix("declined: "))
+                    .or_else(|| words.title.strip_prefix("declined ")),
+                Kind::Left => ["held: ", "left for you: "]
+                    .iter()
+                    .find_map(|start| words.title.strip_prefix(start))
+                    .or_else(|| {
+                        (words.title.strip_prefix("left "))
+                            .and_then(|title| title.strip_suffix(" for you"))
+                            .filter(|title| *title != "it")
+                    }),
                 _ => None,
             };
             let nothing_else = match words.kind {
@@ -375,4 +404,53 @@ pub fn rows(run: &[Words]) -> Vec<Words> {
             row
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(title: &str, asked: &str, answer: &str) -> Words {
+        words(&AutopilotAction {
+            id: "1".to_string(),
+            at_ms: 0,
+            icon: "block".to_string(),
+            title: title.to_string(),
+            asked: asked.to_string(),
+            answer: answer.to_string(),
+            why: "It is outside the project.".to_string(),
+        })
+    }
+
+    #[test]
+    fn a_step_in_plain_words_keeps_its_command_with_its_lines_for_the_tooltip() {
+        let asked = "It asked to run Bash:\ncd web\nrm -rf ~/old-builds";
+        let command = Some("cd web\nrm -rf ~/old-builds");
+        for (did, answer) in [
+            ("Held", "Held it and told the agent to carry on without it."),
+            ("Approved", "Approved it."),
+            (
+                "Declined",
+                "Declined it and told the agent to carry on without it.",
+            ),
+        ] {
+            let title = format!("{did}: delete a folder outside the project");
+            let words = said(&title, asked, answer);
+            assert_eq!(words.title, lower_first(&title));
+            assert_eq!(full_title(&words), command, "{did}");
+            let twice = rows(&[words.clone(), words]);
+            assert_eq!(twice[0].title, "delete a folder outside the project");
+        }
+    }
+
+    #[test]
+    fn a_step_without_plain_words_is_titled_with_its_command() {
+        let words = said(
+            "Approved npm test",
+            "It asked to run Bash: npm test",
+            "Approved it.",
+        );
+        assert_eq!(words.title, "approved npm test");
+        assert_eq!(full_title(&words), None);
+    }
 }

@@ -194,6 +194,12 @@ impl Unreads {
         self.reasons == 0
     }
 
+    /// Whether these are all the reasons there are. `false` without any reason.
+    pub(in crate::server) fn only(self, these: &[Unread]) -> bool {
+        let these = these.iter().fold(0, |all, why| all | 1 << *why as u32);
+        self.reasons != 0 && self.reasons & !these == 0 && !self.sourced && !self.chained
+    }
+
     /// The reasons, the most particular first. `Other` stands alone only.
     pub(in crate::server) fn list(self) -> Vec<Unread> {
         let all: Vec<Unread> = Unread::ALL

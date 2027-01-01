@@ -36,13 +36,13 @@ pub(crate) fn mark(state: &ChatState, rows: &mut [Value]) {
     for row in rows {
         let title = match text(row, "kind") {
             _ if row["settled"] == true => continue,
-            "secret" | crate::extras::owner_asks::KIND => text(row, "title").to_string(),
-            "approval" if row["step"]["folds"] == true => {
+            "approval" | crate::extras::owner_asks::KIND if row["step"]["folds"] == true => {
                 let targets: Vec<&str> = (row["step"]["targets"].as_array().into_iter().flatten())
                     .map(|target| text(target, "fullText"))
                     .collect();
                 format!("{} {}", text(row, "title"), targets.join(", "))
             }
+            "secret" | crate::extras::owner_asks::KIND => text(row, "title").to_string(),
             "approval" => asked(text(row, "title"), text(row, "path"), text(row, "command")),
             "threadWait" if is_thread_card(row) => relayed_approvals::relayed_cards(state)
                 .iter()

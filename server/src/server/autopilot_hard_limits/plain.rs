@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::asked::{outside, Limit, DELETES, POSTS};
 use super::github::{changes_things, hard_to_undo};
 use super::words::{known_word, named_program, ruled_word};
-use crate::server::autopilot_limit_words::{program, read_knowing, Command, Word};
+use crate::server::autopilot_limit_words::{program, read_knowing, Command, Unread, Unreads, Word};
 use crate::server::autopilot_write_reach::{
     changes_files, deletes_files, named_paths, reach, written_by, Reach,
 };
@@ -30,6 +30,8 @@ pub(in crate::server) struct Request<'a> {
     pub limits: Vec<Limit>,
     /// It was not read to its end.
     pub unread: bool,
+    /// Why not; `None` when that is not known.
+    pub why_unread: Option<Unreads>,
     /// Autopilot holds it, so the words say why.
     pub held: bool,
 }
@@ -817,20 +819,57 @@ fn row_words(row: &str) -> Vec<String> {
         .collect()
 }
 
-fn marked(rows: &[String], parts: &[Part]) -> Vec<usize> {
-    rows.iter()
-        .enumerate()
-        .filter(|(_, row)| !row.trim_start().starts_with('#'))
-        .filter(|(_, row)| {
-            let words = row_words(row);
-            let holds = |name: &str| words.iter().any(|word| word == name);
-            parts
-                .iter()
-                .flat_map(|part| &part.marks)
-                .any(|(name, sub)| holds(name) && (sub.is_empty() || holds(sub)))
+/// The row without what stands in quotes, which is mostly text (a commit's message).
+fn without_quoted(row: &str) -> String {
+    let mut quote = None;
+    row.chars()
+        .filter(|c| match quote {
+            Some(open) => {
+                if *c == open {
+                    quote = None;
+                }
+                false
+            }
+            None if matches!(c, '\'' | '"') => {
+                quote = Some(*c);
+                false
+            }
+            None => true,
         })
-        .map(|(at, _)| at)
         .collect()
+}
+
+fn marked(rows: &[String], parts: &[Part]) -> Vec<usize> {
+    let words = |row: &String| {
+        let comment = row.trim_start().starts_with('#');
+        if comment {
+            Vec::new()
+        } else {
+            row_words(row)
+        }
+    };
+    let whole: Vec<Vec<String>> = rows.iter().map(words).collect();
+    let bare: Vec<Vec<String>> = (rows.iter())
+        .map(|row| words(&without_quoted(row)))
+        .collect();
+    let mut marked = std::collections::BTreeSet::new();
+    for (name, sub) in parts.iter().flat_map(|part| &part.marks) {
+        let holding = |rows: &[Vec<String>]| -> Vec<usize> {
+            let holds = |row: &[String], name: &str| row.iter().any(|word| word == name);
+            (rows.iter().enumerate())
+                .filter(|(_, row)| holds(row, name) && (sub.is_empty() || holds(row, sub)))
+                .map(|(at, _)| at)
+                .collect()
+        };
+        let found = holding(&bare);
+        // `bash -c "rm …"`: it stands in quotes only.
+        marked.extend(if found.is_empty() {
+            holding(&whole)
+        } else {
+            found
+        });
+    }
+    marked.into_iter().collect()
 }
 
 /// "delete a folder", "push to main" and "merge a pull request" in one sentence.
@@ -850,6 +889,30 @@ fn question(does: &str) -> String {
     }
 }
 
+/// Whether a part that was not read could hold more of what the words name. A build or a script
+/// it runs (`npm run build`, `node tools/prices.mjs`) and a loop do not: every command in the
+/// text itself was read, and the command says which program runs. One that is handed a delete,
+/// git or gh to run does.
+fn may_hold_more(request: &Request, commands: &[&Command]) -> bool {
+    if !request.unread {
+        return false;
+    }
+    let known = (request.why_unread).is_some_and(|why| why.only(&[Unread::Runner, Unread::Block]));
+    !known
+        || (request.text.split_whitespace()).any(|word| word == "case")
+        || commands.iter().any(|command| {
+            let Some((name, after)) = run(command) else {
+                return true;
+            };
+            !matches!(name.as_str(), "git" | "gh")
+                && !DELETES.contains(&name.as_str())
+                && after.iter().any(|word| {
+                    let named = named_program(word);
+                    DELETES.contains(&named) || matches!(named, "git" | "gh")
+                })
+        })
+}
+
 /// A command that takes a quoted text as text and hands it to no shell (a commit's message).
 fn only_reads_its_text(command: &Command) -> bool {
     let Some((name, after)) = run(command) else {
@@ -861,6 +924,7 @@ fn only_reads_its_text(command: &Command) -> bool {
         "git" => matches!(sub, "add" | "commit" | "tag" | "status"),
         "gh" => matches!(sub, "pr" | "issue" | "release"),
         "cd" | "ls" | "mkdir" | "echo" | "printf" => true,
+        "npm" | "pnpm" | "yarn" | "bun" => matches!(sub, "run" | "test" | "install" | "ci"),
         name => DELETES.contains(&name),
     }
 }
@@ -943,7 +1007,8 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
             .any(|(name, _)| {
                 DELETES.contains(&name.as_str()) || matches!(name.as_str(), "git" | "gh")
             });
-    let named = !request.unread && !hidden && parts.iter().all(|(_, part)| part.named);
+    let named =
+        !may_hold_more(request, &commands) && !hidden && parts.iter().all(|(_, part)| part.named);
     let mut does: Vec<String> = Vec::new();
     let mut targets = Vec::new();
     for (_, part) in &parts {
@@ -1015,6 +1080,7 @@ pub(crate) fn plain_prompt(
     if asked.writes_outside && !limits.contains(&Limit::WriteOutside) {
         limits.push(Limit::WriteOutside);
     }
+    let shortened = summary_omitted_chars.is_some_and(|count| count > 0);
     plain_step(&Request {
         tool,
         text,
@@ -1023,7 +1089,8 @@ pub(crate) fn plain_prompt(
         never: asked.never,
         limits,
         // A command gxserver shortened for the card is not all of what runs.
-        unread: asked.unread || summary_omitted_chars.is_some_and(|count| count > 0),
+        unread: asked.unread || shortened,
+        why_unread: (!shortened).then_some(asked.why),
         held: false,
     })
     .map(Box::new)
@@ -1046,6 +1113,7 @@ mod tests {
                 .all_refused(&Default::default())
                 .collect(),
             unread: asked.unread,
+            why_unread: Some(asked.why),
             held: true,
         })
         .unwrap_or_else(|| panic!("no words for {text}"))
@@ -1137,6 +1205,16 @@ mod tests {
             "git commit -m 'rm the old ones, git push later' && git push origin main",
         );
         assert!(message.named);
+        assert!(
+            held(
+                "bash",
+                "npm run build\nfor f in dist/*.js; do\n  gzip -k \"$f\"\ndone\nrm -rf /w1736/old"
+            )
+            .named
+        );
+        let steps = "npm run build\ngit commit -m 'rm it, git push later'\ngit push origin main";
+        assert_eq!(held("bash", steps).marked, [2]);
+        assert!(!held("bash", "nice rm -rf \"$A\"; rm -rf /w1736/old").named);
         let pushes = held(
             "bash",
             "git push origin main && git push backup --force old",

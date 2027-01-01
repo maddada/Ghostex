@@ -916,9 +916,14 @@ impl NativeChatView {
         // decision; the security review's finding 2 on the dock approval rows).
         let mut dock = row["dock"].clone();
         if let Some(relayed) = &relayed {
+            // In plain words, the command and the path stand in that block.
+            let folds = crate::app::native_chat::plain_step::folds(&relayed["step"]);
+            if relayed["step"].is_object() {
+                dock["step"] = relayed["step"].clone();
+            }
             let code = text(relayed, "code");
             let code = code.trim_end().trim_start_matches('\n');
-            if !code.trim().is_empty() {
+            if !code.trim().is_empty() && !folds {
                 let more = relayed["codeMoreRows"].as_u64().unwrap_or(0);
                 dock["command"] = json!(code);
                 dock["commandLines"] = json!(true);
@@ -931,7 +936,7 @@ impl NativeChatView {
                 dock["commandMore"] = json!(more);
                 dock["commandCut"] = relayed["codeCut"].clone();
             }
-            if !text(relayed, "path").trim().is_empty() {
+            if !text(relayed, "path").trim().is_empty() && !folds {
                 dock["path"] = relayed["path"].clone();
                 dock["pathDisplay"] = relayed["pathDisplay"].clone();
                 dock["commandLines"] = json!(true);
