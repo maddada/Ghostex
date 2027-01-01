@@ -118,7 +118,7 @@ impl GhostexGpuiApp {
             .gap(px(super::top_rows::TOP_ROW_ICON_GAP * scale))
             .cursor_pointer()
             .child(titlebar_svg_icon(
-                gpui_sidebar_command_icon_asset_path(Some("filter")),
+                "titlebar/filter.svg",
                 super::top_rows::TOP_ROW_ICON * scale,
                 appearance.chrome_icon,
             ))
@@ -158,7 +158,7 @@ impl GhostexGpuiApp {
                 crate::app::screenshot_mode::tooltip(tr("Show every computer")).build(window, cx)
             })
             .child(titlebar_svg_icon(
-                gpui_sidebar_command_icon_asset_path(Some("x")),
+                "titlebar/x.svg",
                 13.0 * scale,
                 appearance.chrome_icon,
             ))
