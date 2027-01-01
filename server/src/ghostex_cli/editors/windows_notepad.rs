@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const LOOK_EVERY: Duration = Duration::from_millis(150);
 /// A start that ends sooner may have handed the file to a Notepad that was already open.
 const QUICK_END: Duration = Duration::from_secs(3);
+const KEY_SEQUENCE: Duration = Duration::from_millis(30);
 const ESCAPE: u32 = 27;
 const ENTER: u32 = 13;
 /// Ctrl+G, so that the Ghostex app sees the key and brings the new window to the front.
@@ -92,7 +93,14 @@ pub(super) fn run(command_args: &[String], cwd: &Path, file: &Path) -> io::Resul
                 seen = Some(now);
             }
             match key_pressed() {
-                Some(ESCAPE) => break,
+                // An arrow key or a click can arrive as several keys that begin with this one.
+                Some(ESCAPE) => {
+                    std::thread::sleep(KEY_SEQUENCE);
+                    match key_pressed() {
+                        None => break,
+                        Some(_) => forget_keys(),
+                    }
+                }
                 Some(ENTER) if seen.as_ref().is_some_and(|seen| seen.misses_in(file)) => {
                     eprintln!("Not saved yet. Save it in Notepad first, or press Esc to go on with the text from before.");
                 }
@@ -143,7 +151,8 @@ fn is_open(window: isize) -> bool {
 }
 
 /// The window of Windows 11's Notepad whose title names the file now. The title is the open tab's,
-/// with a star in front while it holds unsaved text. The older Notepad asks before it closes.
+/// with a star in front while it holds unsaved text (it names the file's ending even where Explorer
+/// hides those). The older Notepad asks before it closes.
 fn look(name: &str) -> Option<Seen> {
     notepad_windows().into_iter().find_map(|(window, title)| {
         let unsaved = title.starts_with('*');
