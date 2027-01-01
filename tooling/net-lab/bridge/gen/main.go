@@ -119,6 +119,10 @@ func bridgeLikeAndroid(files []string, goOut string) {
 
 // likeAndroid gives the Linux build a copy of the module in which those packages have their Android files.
 func likeAndroid(goOut string) {
+	// A computer that never built the bridge does not have it yet; `go list` then names no folder.
+	fetch := exec.Command("go", "mod", "download", "tailscale.com")
+	fetch.Dir, fetch.Stderr = goOut, os.Stderr
+	must(fetch.Run())
 	list := exec.Command("go", "list", "-mod=mod", "-m", "-f", "{{.Dir}}", "tailscale.com")
 	list.Dir, list.Stderr = goOut, os.Stderr
 	found, err := list.Output()
