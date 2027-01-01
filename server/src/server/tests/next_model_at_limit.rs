@@ -142,6 +142,12 @@ async fn the_reason_stays_on_the_card_when_the_screen_is_gone() {
     pass(&chat);
     let before = chat.runtime("/accountRecovery");
     assert!(card(&chat).unwrap()["exactModel"].is_string());
+    let asleep = crate::session_chat_options::read_non_running_screen_state(
+        &chat.stored(),
+        &chat.project,
+        &chat.session,
+    );
+    assert!(asleep.notice.unwrap().account_wait.unwrap()["exactModel"].is_string());
     // The pass doesn't take its own card for a new limit.
     pass(&chat);
     assert_eq!(chat.runtime("/accountRecovery"), before);
