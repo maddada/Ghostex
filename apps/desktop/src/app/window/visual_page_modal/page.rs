@@ -23,6 +23,15 @@ pub(crate) fn page_id(url: &str) -> Option<String> {
         .then(|| id.to_ascii_lowercase())
 }
 
+/// Says before `PAGE_SCRIPT` that the page `id` shows from its top (page_script.js `fromTop`).
+pub(super) fn from_top_script(id: &str) -> String {
+    format!("window.__ghostexFromTop={id:?};")
+}
+
+/// Takes the page on screen to its top.
+pub(super) const TO_TOP: &str =
+    "window.__ghostexPageScroll&&__ghostexPageScroll.top&&__ghostexPageScroll.top();";
+
 /// The page a surface opened on `opened` shows now, by the address its browser gives: that page's
 /// id and its own address. `None` when it shows something else than a page of the same gxserver.
 ///

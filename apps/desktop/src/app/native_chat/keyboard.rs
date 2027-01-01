@@ -411,6 +411,14 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        if event.keystroke.key == "escape"
+            && !event.keystroke.modifiers.modified()
+            && self.close_staying_list(cx)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The subagent transcript is modal: Escape closes it and nothing behind it takes a
         // keystroke, the focus trap React's dialog applied. Application chords still pass.
         if self.snapshot["subagent"].is_object() && !event.keystroke.modifiers.platform {

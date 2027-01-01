@@ -1098,6 +1098,7 @@ impl NativeChatView {
                     Ok(handle) => {
                         let handle: gpui::AnyWindowHandle = handle.into();
                         this.board.dock_modal_window = Some(handle);
+                        this.keep_list_over(handle, cx);
                         cx.notify();
                         let chat = cx.weak_entity();
                         this.board.dock_modal_closed = Some(cx.on_window_closed(move |cx, id| {

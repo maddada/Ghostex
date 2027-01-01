@@ -192,6 +192,10 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     selection_highlight: Option<gpui_base::SelectionHighlightHold>,
     /// The working-row pill this menu belongs to (`chat_pills.rs`), told when the menu goes away.
     pill: Option<&'static str>,
+    /// A row opened something and the menu waits for the next pick (`stay_open`).
+    stays: bool,
+    /// Tells it when the window opened from it comes to the front, to go over it again.
+    over: Option<Subscription>,
     /// Whether the text box may still be getting the user's typing; see [`typing_belongs_to_message`].
     typing: TypingAtOpen,
     /// Its first panel opens above the trigger on this side of it (`NativeChatView::menu_side`).
@@ -402,6 +406,10 @@ impl ChatOptionMenu {
             return;
         }
         self.closed = true;
+        self.over = None;
+        if self.stays {
+            crate::app::window::popup_dismissal::set_staying_list(None);
+        }
         self.tooltips = None;
         self.selection_highlight = None;
         let restore_focus = restore_focus && !command.as_ref().is_some_and(row_opens_key_window);
@@ -482,7 +490,7 @@ impl ChatOptionMenu {
     /// within the last moments, or the app itself is no longer active, the menu takes key status
     /// back instead of closing, up to `MAX_REKEYS` times.
     fn check_active(&mut self, cx: &mut Context<Self>) {
-        if self.opening || self.closed || self.any_window_active(cx) {
+        if self.stays || self.opening || self.closed || self.any_window_active(cx) {
             return;
         }
         if self.retake_key(cx) {
@@ -502,6 +510,80 @@ impl ChatOptionMenu {
             .chat
             .update(cx, |chat, _| chat.menu_toggle.note_dismissed());
         self.close_with_focus(None, false, cx);
+    }
+
+    /// A row of Chat Resources opened something: the list stays for the next pick while the
+    /// keyboard goes to what it opened.
+    ///
+    /// CDXC:SessionChat 2027-01-01 DECISION:
+    /// User: "for this one let's keep resources open when i click on one to open it please right now i keep needing to lcick again on it to pick anbother one". The list stays over what a row opened, and the user closes it: its pill, Escape in it or in the chat, or a click in Ghostex beside it. The click that puts the page aside leaves it, so the list is there for the next page; the click after that closes it. The phone's list stays under the page's sheet (ChatPills.tsx).
+    pub(in crate::app::native_chat) fn stay_open(&mut self) {
+        self.stays = true;
+        crate::app::window::popup_dismissal::set_staying_list(
+            self.windows.first().map(|window| (*window).into()),
+        );
+    }
+
+    pub(in crate::app::native_chat) fn stays(&self) -> bool {
+        self.stays && !self.closed
+    }
+
+    /// `opened` shows what a row opened: the menu stays over it, also after a click in it.
+    pub(in crate::app::native_chat) fn stay_over(
+        &mut self,
+        opened: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = cx.entity();
+        cx.defer(move |cx| {
+            let over = opened.update(cx, |_, window, cx| {
+                menu.update(cx, |_, cx| {
+                    cx.observe_window_activation(window, |menu, window, cx| {
+                        if window.is_window_active() {
+                            menu.raise(cx);
+                        }
+                    })
+                })
+            });
+            menu.update(cx, |menu, cx| {
+                menu.over = over.ok();
+                menu.raise(cx);
+            });
+        });
+    }
+
+    fn raise(&mut self, cx: &mut Context<Self>) {
+        for handle in &self.windows {
+            let _ = handle.update(cx, |_, window, _| {
+                if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
+                    crate::app::ghostex_capture::platform::raise_among_own(native as usize);
+                }
+            });
+        }
+    }
+
+    /// A press in Ghostex outside the menu.
+    fn pressed_elsewhere(
+        &mut self,
+        press: crate::app::window::popup_dismissal::MainWindowPointerPress,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.stays {
+            // Elsewhere the press takes the keyboard from the menu, which closes it.
+            if cfg!(target_os = "linux") {
+                self.dismiss(cx);
+            }
+            return;
+        }
+        // A press in the page that was opened, or the one that put it aside, leaves the list.
+        let put_page_aside = || {
+            let chat = self.chat.upgrade()?;
+            let app = chat.read(cx).config.app.as_ref()?.upgrade()?;
+            Some(app.read(cx).press_put_resources_page_aside(press.at, cx))
+        };
+        if press.window == self.source.window_id() && !put_page_aside().unwrap_or(false) {
+            self.dismiss(cx);
+        }
     }
 
     /// Makes the deepest panel key again when nothing the user did took key status away.
@@ -1078,13 +1160,15 @@ impl ChatOptionMenu {
                                 },
                             );
                             let press =
-                                crate::app::window::popup_dismissal::observe_main_window_press(
+                                crate::app::window::popup_dismissal::observe_press_elsewhere(
                                     window,
                                     cx,
-                                    |panel: &mut ChatOptionMenuPanel, _, cx| {
+                                    |panel: &mut ChatOptionMenuPanel, press, _, cx| {
                                         let menu = panel.menu.clone();
                                         cx.defer(move |cx| {
-                                            menu.update(cx, |menu, cx| menu.dismiss(cx))
+                                            menu.update(cx, |menu, cx| {
+                                                menu.pressed_elsewhere(press, cx)
+                                            })
                                         });
                                     },
                                 );
@@ -1586,6 +1670,8 @@ impl NativeChatView {
             tooltips,
             selection_highlight,
             pill: None,
+            stays: false,
+            over: None,
             typing,
             side,
         });

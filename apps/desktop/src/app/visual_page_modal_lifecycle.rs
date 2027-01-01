@@ -508,6 +508,7 @@ impl GhostexGpuiApp {
             return;
         }
         let step = serde_json::from_value::<PageStep>(message["step"].clone()).ok();
+        let replaced = step.and_then(|_| self.shown_resources_page(cx));
         let place = self.gx_air_page_place(message);
         if self.gx_air_page_already_beside(&url, &place, cx) {
             visual_page_modal::open_timing::finish("shownAgain");
@@ -527,7 +528,10 @@ impl GhostexGpuiApp {
                     cx,
                     |modal: &mut GpuiVisualPageModalWindow, _, cx| modal.set_step(step, cx),
                 );
-                self.close_stepped_visual_pages(cx);
+                if let Some(replaced) = replaced {
+                    self.close_hidden_visual_page(replaced, cx);
+                }
+                self.keep_resources_list_over_page(cx);
             }
             return;
         }
@@ -591,8 +595,11 @@ impl GhostexGpuiApp {
         } else {
             let (width, height) = self.chat_preview_modal_size(cx);
             self.open_native_app_modal(GpuiAppModalKind::VisualPage, width, height, build, cx);
+            if let Some(replaced) = replaced {
+                self.close_hidden_visual_page(replaced, cx);
+            }
             if step.is_some() {
-                self.close_stepped_visual_pages(cx);
+                self.keep_resources_list_over_page(cx);
             }
         }
         visual_page_modal::open_timing::mark("windowOpened");

@@ -51,18 +51,18 @@ fn native_view(window: WindowHandle<Root>, cx: &mut gpui::App) -> Option<usize> 
 }
 
 impl GhostexGpuiApp {
-    /// The shown page window's key, when the open app modal is a page window.
-    pub(crate) fn shown_visual_page_key(&self, cx: &gpui::App) -> Option<u64> {
+    /// The shown page window, when the open app modal is one.
+    fn shown_visual_page(
+        &self,
+    ) -> Option<(WindowHandle<Root>, Entity<GpuiVisualPageModalWindow>)> {
         let modal = self.native_app_modal.as_ref()?;
-        if modal.kind != GpuiAppModalKind::VisualPage {
-            return None;
-        }
-        let view = modal
-            .view
-            .clone()
-            .downcast::<GpuiVisualPageModalWindow>()
-            .ok()?;
-        Some(view.read(cx).key())
+        let view = modal.view.clone().downcast().ok()?;
+        Some((modal.window, view))
+    }
+
+    /// Its key.
+    pub(crate) fn shown_visual_page_key(&self, cx: &gpui::App) -> Option<u64> {
+        Some(self.shown_visual_page()?.1.read(cx).key())
     }
 
     /// Opens the Live page on screen in the browser, then closes it in its window or beside the
@@ -100,13 +100,7 @@ impl GhostexGpuiApp {
 
     /// The shown page window's address.
     pub(crate) fn shown_visual_page_url(&self, cx: &gpui::App) -> Option<String> {
-        let modal = self.native_app_modal.as_ref()?;
-        let view = modal
-            .view
-            .clone()
-            .downcast::<GpuiVisualPageModalWindow>()
-            .ok()?;
-        Some(view.read(cx).url().to_string())
+        Some(self.shown_visual_page()?.1.read(cx).url().to_string())
     }
 
     /// Puts the shown page window aside, still running. False when no page window is shown.
@@ -216,17 +210,43 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Closes the page whose Previous or Next opened the one shown now, which put it aside: going
-    /// through many pages leaves no row of pills behind. Its draft stays with it, as on ×.
-    pub(crate) fn close_stepped_visual_pages(&mut self, cx: &mut gpui::Context<Self>) {
-        let stepped: Vec<u64> = self
-            .hidden_visual_pages
-            .iter()
-            .filter(|page| page.view.read(cx).stepped_away())
-            .map(|page| page.key)
-            .collect();
-        for key in stepped {
-            self.close_hidden_visual_page(key, cx);
+    /// The page window on screen that was opened from Chat Resources. The next page opened from
+    /// there, by its row or by Previous and Next, takes its place and closes it: going through many
+    /// pages leaves no row of pills behind. Its draft stays with it, as on ×.
+    pub(crate) fn shown_resources_page(&self, cx: &gpui::App) -> Option<u64> {
+        let (_, view) = self.shown_visual_page()?;
+        let page = view.read(cx);
+        page.step().is_some().then(|| page.key())
+    }
+
+    /// Whether the press in Ghostex at `at` put a page opened from Chat Resources aside.
+    pub(crate) fn press_put_resources_page_aside(
+        &self,
+        at: std::time::Instant,
+        cx: &gpui::App,
+    ) -> bool {
+        let shown = self.shown_visual_page().map(|(_, view)| view);
+        (self.hidden_visual_pages.iter().map(|page| &page.view))
+            .chain(&shown)
+            .any(|view| {
+                let page = view.read(cx);
+                page.step().is_some() && page.put_aside_by(at)
+            })
+    }
+
+    /// A page opened from a Chat Resources list that stays open (`ChatOptionMenu::stay_open`) is
+    /// on screen: the list stays over it.
+    pub(crate) fn keep_resources_list_over_page(&self, cx: &mut gpui::Context<Self>) {
+        let Some((window, _)) = self.shown_visual_page() else {
+            return;
+        };
+        for chat in self
+            .native_chat_views
+            .values()
+            .chain(self.side_panel_chat_views())
+            .chain(self.island_chat_views())
+        {
+            chat.update(cx, |chat, cx| chat.keep_list_over(window.into(), cx));
         }
     }
 
