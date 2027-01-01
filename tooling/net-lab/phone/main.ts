@@ -41,6 +41,9 @@ const once = (event: string, more?: object) => {
   say(event, more);
 };
 
+/** A finger on the screen, as the app's own root view reports one. The keyboard is a window of its own and counts for nothing. */
+const finger = (): void => app.personWaits?.notePersonActive?.();
+
 const machineId = (): string => app.useMachinesStore.getState().machines[0]?.id;
 const inventory = () => app.useInventoryStore.getState().inventoriesByMachineId[machineId()];
 
@@ -324,6 +327,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   open({ chat, marker }: { chat: Chat; marker?: string }) {
     say('chat.open', { chat: chat.sessionId });
+    finger();
     // What the chat before this one showed does not count for it.
     seen.delete('chat.painted');
     seen.delete('chat.live');
@@ -350,6 +354,7 @@ const commands: Record<string, (args: any) => unknown> = {
     open!.host.composerInput.replace(text);
   },
   send({ text }: { text: string }) {
+    finger();
     sending.set(text, clock());
     rows.set(text, '');
     say('send', { text });

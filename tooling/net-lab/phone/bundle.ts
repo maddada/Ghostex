@@ -39,9 +39,10 @@ const HANDLES: Record<string, string> = {
 const app = process.env.NETLAB_APP!;
 /** What only newer apps have. */
 const newer = Object.fromEntries(
-  Object.entries({ '* as besideAhead': 'src/chat/rust/besideAhead' }).filter(([, file]) =>
-    existsSync(join(app, `${file}.ts`))
-  )
+  Object.entries({
+    '* as besideAhead': 'src/chat/rust/besideAhead',
+    '* as personWaits': 'src/app/personWaits',
+  }).filter(([, file]) => existsSync(join(app, `${file}.ts`)))
 );
 const LAB = process.env.NETLAB_RENDERER!;
 const out = process.argv[2]!;
