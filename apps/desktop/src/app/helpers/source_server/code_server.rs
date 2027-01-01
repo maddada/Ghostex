@@ -944,6 +944,7 @@ pub(crate) fn source_code_server_wait_until_responsive_with_wake(
     timeout: Duration,
     wake_rx: Option<std::sync::mpsc::Receiver<()>>,
 ) -> SourceCodeServerReadiness {
+    use std::sync::mpsc::RecvTimeoutError;
     let deadline = Instant::now() + timeout;
     let mut poll_ms = 15u64;
     while Instant::now() < deadline {
@@ -956,13 +957,14 @@ pub(crate) fn source_code_server_wait_until_responsive_with_wake(
             break;
         }
         let sleep_for = Duration::from_millis(poll_ms).min(remaining);
-        if let Some(rx) = &wake_rx {
-            if rx.recv_timeout(sleep_for).is_ok() {
+        match wake_rx.as_ref().map(|rx| rx.recv_timeout(sleep_for)) {
+            Some(Ok(())) => {
                 poll_ms = 15;
                 continue;
             }
-        } else {
-            thread::sleep(sleep_for);
+            Some(Err(RecvTimeoutError::Timeout)) => {}
+            // The server's output has ended: nothing wakes this any more, so it pauses by itself.
+            Some(Err(RecvTimeoutError::Disconnected)) | None => thread::sleep(sleep_for),
         }
         poll_ms = (poll_ms * 2).min(SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL.as_millis() as u64);
     }
