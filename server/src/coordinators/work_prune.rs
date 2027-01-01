@@ -22,24 +22,40 @@ fn cutoff(days: i64) -> String {
 /// deleting them forever (work-items review Card 1), drops abandoned items past
 /// `DROPPED_KEEP_DAYS`, and prunes confirmed old `coordinatorItemOutcome` entries (Q1131).
 pub fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
+    // A finished item with an unanswered question can transfer. Until commit or cancel,
+    // both sides may still need the work rows and notes, including already archived copies.
+    let removed = super::playbook::in_write_transaction(db, |db| {
+        match super::handoff::try_active_handoff(db, key) {
+            Ok(None) => prune_in_transaction(db, key),
+            Ok(Some(_)) => Ok(0),
+            Err(error) => {
+                eprintln!("[coordinators] skipping cleanup because the handoff could not be checked: {error}");
+                Ok(0)
+            }
+        }
+    })?;
+    if removed > 0 {
+        note_work_items_written();
+    }
+    Ok(())
+}
+
+fn prune_in_transaction(db: &Connection, key: &SessionKey) -> Result<usize, DomainStateError> {
     db.execute_batch("SAVEPOINT coordinator_prune_items")
         .map_err(sql_error)?;
     match archive_and_delete(db, key) {
         Ok(removed) => {
             db.execute_batch("RELEASE SAVEPOINT coordinator_prune_items")
                 .map_err(sql_error)?;
-            if removed > 0 {
-                note_work_items_written();
-            }
+            Ok(removed)
         }
         Err(error) => {
             let _ = db.execute_batch(
                 "ROLLBACK TO SAVEPOINT coordinator_prune_items; RELEASE SAVEPOINT coordinator_prune_items",
             );
-            return Err(error);
+            Err(error)
         }
     }
-    Ok(())
 }
 
 /// Takes the aged items out of the active table and writes their archive rows. Returns how many
@@ -53,8 +69,12 @@ fn archive_and_delete(db: &Connection, key: &SessionKey) -> Result<usize, Domain
         .prepare_cached(
             "DELETE FROM coordinator_work_items \
              WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-               AND ((finishedAt IS NOT NULL AND finishedAt < ?3) \
-                 OR (droppedAt IS NOT NULL AND droppedAt < ?4)) \
+               AND ((droppedAt IS NULL AND status = 'finished' AND finishedAt < ?3) \
+                 OR (droppedAt < ?4 AND (finishedAt IS NULL OR finishedAt < ?3))) \
+               AND CASE WHEN json_valid(asksJson) THEN json_type(asksJson) = 'array' \
+                 AND NOT EXISTS (SELECT 1 FROM json_each(asksJson) ask \
+                   WHERE ask.type != 'object' OR ask.value ->> '$.settledAt' IS NULL) \
+                 ELSE 0 END \
              RETURNING *",
         )
         .map_err(sql_error)?
@@ -243,6 +263,24 @@ mod tests {
     }
 
     #[test]
+    fn an_old_finish_does_not_override_a_recent_drop_or_a_reopened_item() {
+        let db = db();
+        let mut dropped = finished(1, 1, 10);
+        dropped.dropped_at = Some(days_ago(1));
+        let mut reopened = finished(2, 2, 10);
+        reopened.status = "moving".to_string();
+        for row in [dropped, reopened] {
+            write_work_item(&db, &key(), &row).unwrap();
+            note(&db, &key(), row.number);
+        }
+        age_notes(&db);
+        prune(&db, &key()).unwrap();
+        assert_eq!(live(&db), vec![1, 2]);
+        assert!(archived(&db).is_empty());
+        assert_eq!(read_item_outcomes(&db, &key()).len(), 2);
+    }
+
+    #[test]
     fn recent_edits_get_a_full_week_and_a_restored_item_keeps_its_notes() {
         let db = db();
         for n in 1..=2 {
@@ -310,10 +348,26 @@ mod tests {
         use super::super::work_requests::{
             restore_transferred_items_on_cancel, transfer_items_with_exclusions_and_numbers,
         };
-        for days in [1, 9] {
+        for (days, open_question) in [(1, false), (9, false), (1, true), (9, true)] {
             let db = db();
             let successor = ("P1".to_string(), "Gnext".to_string());
-            write_work_item(&db, &key(), &item(3, 1)).unwrap();
+            let mut original = item(3, 1);
+            if open_question {
+                original = finished(3, 1, 12);
+                original.asks.push(super::super::work::WorkAsk {
+                    tag: "Q1".to_string(),
+                    text: "Keep this?".to_string(),
+                    asked_at: days_ago(11),
+                    ..Default::default()
+                });
+                db.execute(
+                    "INSERT INTO role_handoffs (handoffId, roleKind, sourceServerId, sourceProjectId, \
+                     sourceSessionId, sourceGlobalRef, targetProjectId, targetSessionId, state, createdAt, updatedAt) \
+                     VALUES ('H1', 'coordinator', 'S1', 'P1', 'Glead', 'S1:P1:Glead', 'P1', 'Gnext', 'transferred', ?1, ?1)",
+                    [days_ago(days)],
+                ).unwrap();
+            }
+            write_work_item(&db, &key(), &original).unwrap();
             note(&db, &key(), 3);
             age_notes(&db);
             transfer_items_with_exclusions_and_numbers(
@@ -332,7 +386,11 @@ mod tests {
             .unwrap();
             assert_eq!(read_item_outcome(&db, &successor, 1).target, "phone");
             bump_item_scope(&db, &successor, 1, "successor edit");
-            prune(&db, &key()).unwrap();
+            for _ in 0..2 {
+                prune(&db, &key()).unwrap();
+                prune(&db, &successor).unwrap();
+                assert_eq!(read_item_outcome(&db, &key(), 3).target, "phone");
+            }
             let tx = db.unchecked_transaction().unwrap();
             assert_eq!(
                 restore_transferred_items_on_cancel(
@@ -346,7 +404,13 @@ mod tests {
                 .unwrap(),
                 1
             );
+            tx.execute(
+                "UPDATE role_handoffs SET state = 'cancelled' WHERE handoffId = 'H1'",
+                [],
+            )
+            .unwrap();
             tx.commit().unwrap();
+            prune(&db, &key()).unwrap();
             prune(&db, &successor).unwrap();
             assert_eq!(live(&db), vec![3]);
             assert_eq!(read_item_outcome(&db, &key(), 3).target, "phone");
