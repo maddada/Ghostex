@@ -208,7 +208,8 @@ impl GhostexGpuiApp {
                             && this
                                 .remote_gxserver_connections
                                 .contains_key(progress_remote_machine_id.as_str());
-                        if has_link || (connecting && (silent_retry || beside.is_some())) {
+                        // And every attempt has said already that it connects or installs.
+                        if has_link || connecting {
                             return true;
                         }
                         this.dispatch_gpui_remote_machine_status(
