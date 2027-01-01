@@ -757,7 +757,12 @@ impl World {
             None => json!({ "text": "", "version": fresh, "submitted": false, "parked": false }),
         };
         if let Some(app) = &mut self.app {
-            if entry["submitted"] != true {
+            if entry["submitted"] == true {
+                // Noted as sent, and closed before the box was cleared.
+                for message in &mut self.messages {
+                    message.stayed &= entry["text"] != message.text.as_str();
+                }
+            } else {
                 app.field = entry["text"].as_str().unwrap_or_default().to_string();
                 for message in &mut self.messages {
                     let sent = message.sent_at.is_finite() && !message.boxed;
@@ -1771,7 +1776,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
         assert!(story.is_empty(), "{words}");
         return;
     }
-    let seeds = number("KEPT_SEEDS").unwrap_or(60);
+    let seeds = number("KEPT_SEEDS").unwrap_or(24000);
     let next = AtomicU64::new(0);
     let messages = AtomicU64::new(0);
     let wrong: Mutex<BTreeMap<String, Vec<(u64, String, Vec<String>)>>> = Mutex::default();
@@ -1811,7 +1816,7 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
     for (kind, mut all) in wrong.clone() {
         // The shortest ones say it best.
         all.sort_by_key(|(_, _, story)| story.len());
-        for (seed, words, story) in all.into_iter().take(2) {
+        for (seed, words, story) in all.into_iter().take(8) {
             println!("\n---- {kind}, seed {seed}\n{}\n{words}", story.join("\n"));
         }
     }
