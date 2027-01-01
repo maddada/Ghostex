@@ -72,6 +72,8 @@ impl Part {
 
 /// How many targets a card names; the rest it counts.
 const NAMED_TARGETS: usize = 3;
+/// How many paths are looked at on the disk before the card says it can't name them all.
+const MOST_PATHS: usize = 64;
 const LONGEST_TARGET: usize = 160;
 const LONGEST_NOTE: usize = 160;
 
@@ -237,6 +239,10 @@ fn deletes(request: &Request, commands: &[&Command]) -> Part {
         unsure |= command.fed;
         let mut crosses = command.fed;
         for word in plain_words(after) {
+            if out.len() + inside.len() >= MOST_PATHS {
+                (unsure, crosses) = (true, true);
+                break;
+            }
             let places = if open(word) {
                 None
             } else {
@@ -306,6 +312,7 @@ fn changed(request: &Request, commands: &[&Command], wanted: Reach) -> Part {
         _ => "change files outside the project",
     };
     let (mut paths, mut marks, mut unsure) = (Vec::new(), Vec::new(), false);
+    let mut looked = 0;
     if changes_files(&request.tool.to_ascii_lowercase()) {
         for path in named_paths(request.text).unwrap_or_default() {
             if reach(&path, request.project_path) == wanted {
@@ -316,6 +323,11 @@ fn changed(request: &Request, commands: &[&Command], wanted: Reach) -> Part {
     for command in commands {
         let writes = written_by(command);
         for file in &writes.files {
+            if looked >= MOST_PATHS {
+                unsure = true;
+                break;
+            }
+            looked += 1;
             let Some(places) = command.cwd.place(file.path).filter(|_| !file.open) else {
                 unsure = true;
                 continue;
@@ -884,7 +896,11 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
         };
         parts.extend(found.into_iter().map(|part| (Some(*limit), part)));
     }
-    let named = !request.unread && parts.iter().all(|(_, part)| part.named);
+    // Text that something may hand to a shell (`echo 'rm …' | sh`) can do more than the words say.
+    let hidden = (reading.commands.iter().filter(|command| command.quoted))
+        .filter_map(run)
+        .any(|(name, _)| DELETES.contains(&name.as_str()) || matches!(name.as_str(), "git" | "gh"));
+    let named = !request.unread && !hidden && parts.iter().all(|(_, part)| part.named);
     let mut does: Vec<String> = Vec::new();
     let mut targets = Vec::new();
     for (_, part) in &parts {
@@ -962,4 +978,120 @@ pub(crate) fn plain_prompt(
         held: false,
     })
     .map(Box::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(tool: &str, text: &str) -> PlainStep {
+        let project = Some("/w1736/cake-shop");
+        let asked = super::super::asked(tool, text, project, false);
+        plain_step(&Request {
+            tool,
+            text,
+            project_path: project,
+            note: None,
+            never: asked.never,
+            limits: (asked.limits.held_by(None))
+                .all_refused(&Default::default())
+                .collect(),
+            unread: asked.unread,
+            held: true,
+        })
+        .unwrap_or_else(|| panic!("no words for {text}"))
+    }
+
+    /// The person decides by these words, so each must ask for what the command does, name all of
+    /// it, and say so when it can't.
+    #[test]
+    fn a_card_names_what_its_command_does() {
+        for (text, question, targets, marked) in [
+            (
+                "cd web\nrm -rf /w1736/old-cache\necho done",
+                "Delete a folder outside the project?",
+                vec!["/w1736/old-cache"],
+                vec![1],
+            ),
+            (
+                "git add -A\ngit commit -m tidy\ngit push origin main",
+                "Push to main?",
+                vec!["main on origin"],
+                vec![2],
+            ),
+            (
+                "git push --force origin HEAD:refs/heads/main",
+                "Overwrite main on the server?",
+                vec!["main on origin"],
+                vec![0],
+            ),
+            (
+                "git push origin :old-prices",
+                "Delete a branch on the server?",
+                vec!["old-prices on origin"],
+                vec![0],
+            ),
+            (
+                "gh pr merge 42 --squash",
+                "Merge a pull request?",
+                vec!["#42"],
+                vec![0],
+            ),
+            (
+                "gh release create v2.4.0 --notes x",
+                "Publish a release?",
+                vec!["v2.4.0"],
+                vec![0],
+            ),
+        ] {
+            let step = held("bash", text);
+            assert_eq!(step.question, question, "{text}");
+            assert_eq!(step.targets, targets, "{text}");
+            assert_eq!(step.marked, marked, "{text}");
+            assert!(step.named, "{text}");
+        }
+        assert_eq!(held("bash", "npm login").question, "Sign in to npm?");
+    }
+
+    #[test]
+    fn everything_held_is_named_and_what_cannot_be_opens_the_command() {
+        let both = held("bash", "rm -rf /w1736/old && git push origin main");
+        assert_eq!(both.targets, ["/w1736/old", "main on origin"]);
+        assert!(
+            both.question.contains(" and push to main?"),
+            "{}",
+            both.question
+        );
+        let many = held(
+            "bash",
+            "rm -rf /w1736/a /w1736/b /w1736/c /w1736/d /w1736/e",
+        );
+        assert_eq!(many.targets.last().unwrap(), "and 2 more");
+        for text in [
+            "rm -rf \"$OLD_DIR\"",
+            "rm -rf /w1736/old \"$OLD_DIR\"",
+            "find /w1736/old -delete",
+            "git push origin \"$BRANCH\"",
+            "rm -rf /w1736/a; echo 'rm -rf /w1736/b' | sh",
+        ] {
+            assert!(!held("bash", text).named, "{text}");
+        }
+    }
+
+    /// Two deletes, pushes or merges in one command are all on the card.
+    #[test]
+    fn a_second_one_is_never_left_out() {
+        let merges = held("bash", "gh pr merge 41 && gh pr merge 42");
+        assert_eq!(merges.targets, ["#41", "#42"]);
+        let pushes = held(
+            "bash",
+            "git push origin main && git push backup --force old",
+        );
+        assert_eq!(pushes.targets, ["main on origin", "old on backup"]);
+        assert!(
+            pushes.question.contains("verwrite a branch"),
+            "{}",
+            pushes.question
+        );
+    }
 }
