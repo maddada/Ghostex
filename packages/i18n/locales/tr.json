@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Grafik kartı hazır olmadığı için Ghostex penceresini açamadı.\n\nÇok grafik belleği kullanan diğer programları kapatın veya bilgisayarı yeniden başlatın, sonra Ghostex'i yeniden açın. Sohbetleriniz çalışmaya devam eder.",
   "Add to Chat": "Sohbete ekle",
   "Catch up: Seen or Skip": "Arayı kapat: Görüldü veya Atla",
   "Catch up: Skip": "Arayı kapat: atla",
@@ -9943,7 +9944,11 @@
   "THIS ACCOUNT": "BU HESAP",
   "THIS COMPUTER": "BU BİLGİSAYAR",
   "THU": "PER",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Sohbet kutusunda Tab, yazdığınız satırı girintiler; Shift+Tab girintiyi geri alır. Tab artık mesajı sıraya almaz; Gönder'i basılı tutmak yine alır.\n\nSohbet kutusundan klavyeyle çıkmak için girintisiz bir satırda Shift+Tab'a veya kutu boşken Tab'a basın.",
+  "Tab indents by": "Tab girintisi",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "Bir Tab satırı ne kadar içeri alır: 4 boşluk veya 2. Shift+Tab aynı kadarını geri alır.",
+  "4 spaces": "4 boşluk",
+  "2 spaces": "2 boşluk",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Sohbet kutusunda Tab, yazdığınız satırı girintiler; Shift+Tab girintiyi geri alır. Tab artık mesajı sıraya almaz; Gönder'i basılı tutmak yine alır.\n\nSohbet kutusundan klavyeyle çıkmak için girintisiz bir satırda Shift+Tab'a basın.",
   "Tab indents": "Tab girinti ekler",
   "Tab name": "Sekme adı",
   "Tab queues": "Tab sıraya ekler",

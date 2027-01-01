@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex tidak dapat membuka jendelanya karena kartu grafis belum siap.\n\nTutup program lain yang memakai banyak memori grafis, atau mulai ulang komputer, lalu buka Ghostex lagi. Chat Anda tetap berjalan.",
   "Add to Chat": "Ke chat",
   "Catch up: Seen or Skip": "Kejar Kotak Masuk: Sudah dilihat atau Lewati",
   "Catch up: Skip": "Kejar Kotak Masuk: Lewati",
@@ -9941,7 +9942,11 @@
   "THIS ACCOUNT": "AKUN INI",
   "THIS COMPUTER": "KOMPUTER INI",
   "THU": "KAM",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab di kotak chat memberi indentasi pada baris yang Anda tulis, dan Shift+Tab menghapusnya lagi. Tab lalu tidak lagi mengantrekan pesan; menahan Kirim tetap melakukannya.\n\nUntuk keluar dari kotak chat dengan keyboard, tekan Shift+Tab pada baris tanpa indentasi, atau Tab saat kotak kosong.",
+  "Tab indents by": "Lebar indentasi Tab",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "Seberapa jauh satu Tab menggeser baris: 4 spasi atau 2. Shift+Tab menghapus sebanyak itu juga.",
+  "4 spaces": "4 spasi",
+  "2 spaces": "2 spasi",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab di kotak chat memberi indentasi pada baris yang Anda tulis, dan Shift+Tab menghapusnya lagi. Tab lalu tidak lagi mengantrekan pesan; menahan Kirim tetap melakukannya.\n\nUntuk keluar dari kotak chat dengan keyboard, tekan Shift+Tab pada baris tanpa indentasi.",
   "Tab indents": "Tab membuat indentasi",
   "Tab name": "Nama tab",
   "Tab queues": "Tab mengantrekan",

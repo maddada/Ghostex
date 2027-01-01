@@ -115,7 +115,7 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "sessionChatConfirmEscapeInterrupt" => &[Part::TwoEscapes],
         "chatTabQueues" => &[Part::QueuedMessage],
         "chatComposerMinLines" => &[Part::MinLines],
-        "chatTabIndents" => &[Part::TabIndents],
+        "chatTabIndents" | "chatTabIndentsTwoSpaces" => &[Part::TabIndents],
         "chatAutoList" => &[Part::AutoList],
         "chatBranchChangedCard" => &[Part::BranchCard],
         "chatStatusLineFontSize" => &[Part::StatusLine],

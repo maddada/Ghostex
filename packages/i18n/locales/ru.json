@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex не смог открыть окно: видеокарта не готова.\n\nЗакройте другие программы, которым нужно много видеопамяти, или перезагрузите компьютер, а затем снова откройте Ghostex. Ваши чаты продолжают работать.",
   "Add to Chat": "Добавить в чат",
   "Catch up: Seen or Skip": "Разбор: просмотрено или пропустить",
   "Catch up: Skip": "Разбор входящих: пропустить",
@@ -9945,7 +9946,11 @@
   "THIS ACCOUNT": "ЭТОТ АККАУНТ",
   "THIS COMPUTER": "ЭТОТ КОМПЬЮТЕР",
   "THU": "ЧТ",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab в поле чата делает отступ у строки, которую вы пишете, а Shift+Tab убирает его. Tab тогда больше не ставит сообщение в очередь; удерживание «Отправить» по-прежнему ставит.\n\nЧтобы выйти из поля чата с клавиатуры, нажмите Shift+Tab в строке без отступа или Tab, пока поле пустое.",
+  "Tab indents by": "Отступ по Tab",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "На сколько один Tab сдвигает строку: 4 пробела или 2. Shift+Tab убирает столько же.",
+  "4 spaces": "4 пробела",
+  "2 spaces": "2 пробела",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab в поле чата делает отступ у строки, которую вы пишете, а Shift+Tab убирает его. Tab тогда больше не ставит сообщение в очередь; удерживание «Отправить» по-прежнему ставит.\n\nЧтобы выйти из поля чата с клавиатуры, нажмите Shift+Tab в строке без отступа.",
   "Tab indents": "Tab делает отступ",
   "Tab name": "Имя вкладки",
   "Tab queues": "Tab ставит в очередь",

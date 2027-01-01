@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "显卡尚未就绪，Ghostex 无法打开窗口。\n\n请关闭其他占用大量显存的程序，或重启电脑，然后再次打开 Ghostex。你的聊天会继续运行。",
   "Add to Chat": "添加到聊天",
   "Catch up: Seen or Skip": "逐项处理：标记已查看或跳过",
   "Catch up: Skip": "逐项处理：跳过",
@@ -9948,7 +9949,11 @@
   "THIS ACCOUNT": "此账户",
   "THIS COMPUTER": "这台电脑",
   "THU": "周四",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "在聊天框中按 Tab 会缩进你正在写的行，按 Shift+Tab 则取消缩进。此时 Tab 不再将消息排队；按住“发送”仍然可以。\n\n要用键盘离开聊天框，请在没有缩进的行按 Shift+Tab，或在聊天框为空时按 Tab。",
+  "Tab indents by": "Tab 缩进宽度",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "按一次 Tab 缩进的宽度：4 个空格或 2 个。Shift+Tab 取消同样的宽度。",
+  "4 spaces": "4 个空格",
+  "2 spaces": "2 个空格",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "在聊天框中按 Tab 会缩进你正在写的行，按 Shift+Tab 则取消缩进。此时 Tab 不再将消息排队；按住“发送”仍然可以。\n\n要用键盘离开聊天框，请在没有缩进的行按 Shift+Tab。",
   "Tab indents": "Tab 缩进",
   "Tab name": "标签页名称",
   "Tab queues": "Tab 加入队列",

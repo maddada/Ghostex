@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex n'a pas pu ouvrir sa fenêtre, car la carte graphique n'est pas prête.\n\nFermez les autres programmes qui utilisent beaucoup de mémoire graphique, ou redémarrez l'ordinateur, puis rouvrez Ghostex. Vos chats continuent.",
   "Add to Chat": "Ajouter au chat",
   "Catch up: Seen or Skip": "Rattrapage : vu ou passer",
   "Catch up: Skip": "Rattrapage : passer",
@@ -9942,7 +9943,11 @@
   "THIS ACCOUNT": "CE COMPTE",
   "THIS COMPUTER": "CET ORDINATEUR",
   "THU": "JEU",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab dans la zone de saisie du chat met en retrait la ligne que vous écrivez, et Shift+Tab enlève ce retrait. Tab ne met alors plus de message en file ; maintenir Envoyer le fait toujours.\n\nPour quitter la zone de saisie au clavier, appuyez sur Shift+Tab sur une ligne sans retrait, ou sur Tab quand la zone est vide.",
+  "Tab indents by": "Retrait de Tab",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "De combien un Tab décale la ligne : 4 espaces ou 2. Shift+Tab en enlève autant.",
+  "4 spaces": "4 espaces",
+  "2 spaces": "2 espaces",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab dans la zone de saisie du chat met en retrait la ligne que vous écrivez, et Shift+Tab enlève ce retrait. Tab ne met alors plus de message en file ; maintenir Envoyer le fait toujours.\n\nPour quitter la zone de saisie au clavier, appuyez sur Shift+Tab sur une ligne sans retrait.",
   "Tab indents": "Tab met en retrait",
   "Tab name": "Nom de l'onglet",
   "Tab queues": "Tab met en file d'attente",

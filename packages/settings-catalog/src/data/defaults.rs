@@ -750,6 +750,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
     ("chatTabIndents", J::Bool(false)),
+    ("chatTabIndentsTwoSpaces", J::Bool(false)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
     // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).

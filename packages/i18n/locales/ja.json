@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "グラフィックカードの準備ができていないため、Ghostex のウィンドウを開けませんでした。\n\nグラフィックメモリを多く使うほかのプログラムを閉じるか、コンピューターを再起動してから、もう一度 Ghostex を開いてください。チャットはそのまま動き続けます。",
   "Add to Chat": "チャットに追加",
   "Catch up: Seen or Skip": "まとめて確認: 確認済みまたはスキップ",
   "Catch up: Skip": "まとめて確認: スキップ",
@@ -9946,7 +9947,11 @@
   "THIS ACCOUNT": "このアカウント",
   "THIS COMPUTER": "このコンピューター",
   "THU": "木",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "チャットボックスで Tab を押すと入力中の行をインデントし、Shift+Tab でインデントを戻します。その場合、Tab ではメッセージをキューに入れなくなりますが、「送信」の長押しでは引き続き入れられます。\n\nキーボードでチャットボックスから出るには、インデントのない行で Shift+Tab を押すか、ボックスが空のときに Tab を押します。",
+  "Tab indents by": "Tab のインデント幅",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "Tab 1 回で行を下げる幅: スペース 4 個または 2 個。Shift+Tab で同じ幅だけ戻します。",
+  "4 spaces": "スペース 4 個",
+  "2 spaces": "スペース 2 個",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "チャットボックスで Tab を押すと入力中の行をインデントし、Shift+Tab でインデントを戻します。その場合、Tab ではメッセージをキューに入れなくなりますが、「送信」の長押しでは引き続き入れられます。\n\nキーボードでチャットボックスから出るには、インデントのない行で Shift+Tab を押します。",
   "Tab indents": "Tab でインデント",
   "Tab name": "タブ名",
   "Tab queues": "Tab でキューに追加",

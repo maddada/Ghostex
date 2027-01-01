@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex no pudo abrir su ventana porque la tarjeta gráfica no está lista.\n\nCierra otros programas que usen mucha memoria gráfica, o reinicia el ordenador, y vuelve a abrir Ghostex. Tus chats siguen en marcha.",
   "Add to Chat": "Añadir al chat",
   "Catch up: Seen or Skip": "Ponerse al día: Visto u Omitir",
   "Catch up: Skip": "Ponerse al día: Omitir",
@@ -9943,7 +9944,11 @@
   "THIS ACCOUNT": "ESTA CUENTA",
   "THIS COMPUTER": "ESTE EQUIPO",
   "THU": "JUE",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab en el cuadro de chat aplica sangría a la línea que escribes, y Shift+Tab la vuelve a quitar. Tab ya no pone mensajes en cola; mantener pulsado Enviar sigue haciéndolo.\n\nPara salir del cuadro de chat con el teclado, pulsa Shift+Tab en una línea sin sangría, o Tab con el cuadro vacío.",
+  "Tab indents by": "Sangría de Tab",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "Cuánto mueve la línea un Tab: 4 espacios o 2. Shift+Tab quita lo mismo.",
+  "4 spaces": "4 espacios",
+  "2 spaces": "2 espacios",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab en el cuadro de chat aplica sangría a la línea que escribes, y Shift+Tab la vuelve a quitar. Tab ya no pone mensajes en cola; mantener pulsado Enviar sigue haciéndolo.\n\nPara salir del cuadro de chat con el teclado, pulsa Shift+Tab en una línea sin sangría.",
   "Tab indents": "Tab aplica sangría",
   "Tab name": "Nombre de la pestaña",
   "Tab queues": "Tab pone en cola",

@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex nie mógł otworzyć okna, ponieważ karta graficzna nie jest gotowa.\n\nZamknij inne programy, które używają dużo pamięci graficznej, albo uruchom komputer ponownie, a potem otwórz Ghostex jeszcze raz. Twoje czaty działają dalej.",
   "Add to Chat": "Dodaj do czatu",
   "Catch up: Seen or Skip": "Nadrabianie: widziane lub pomiń",
   "Catch up: Skip": "Nadrabianie: pomiń",
@@ -9943,7 +9944,11 @@
   "THIS ACCOUNT": "TO KONTO",
   "THIS COMPUTER": "TEN KOMPUTER",
   "THU": "CZW",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab w polu czatu dodaje wcięcie do pisanego wiersza, a Shift+Tab je usuwa. Tab nie dodaje wtedy wiadomości do kolejki; przytrzymanie Wyślij nadal to robi.\n\nAby wyjść z pola czatu za pomocą klawiatury, naciśnij Shift+Tab w wierszu bez wcięcia albo Tab, gdy pole jest puste.",
+  "Tab indents by": "Wcięcie klawisza Tab",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "O ile jeden Tab przesuwa wiersz: 4 spacje lub 2. Shift+Tab usuwa tyle samo.",
+  "4 spaces": "4 spacje",
+  "2 spaces": "2 spacje",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab w polu czatu dodaje wcięcie do pisanego wiersza, a Shift+Tab je usuwa. Tab nie dodaje wtedy wiadomości do kolejki; przytrzymanie Wyślij nadal to robi.\n\nAby wyjść z pola czatu za pomocą klawiatury, naciśnij Shift+Tab w wierszu bez wcięcia.",
   "Tab indents": "Tab dodaje wcięcie",
   "Tab name": "Nazwa karty",
   "Tab queues": "Tab dodaje do kolejki",

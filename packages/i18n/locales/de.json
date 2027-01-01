@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex konnte sein Fenster nicht öffnen, weil die Grafikkarte nicht bereit ist.\n\nSchließen Sie andere Programme, die viel Grafikspeicher brauchen, oder starten Sie den Computer neu, und öffnen Sie Ghostex dann noch einmal. Ihre Chats laufen weiter.",
   "Add to Chat": "In den Chat",
   "Catch up: Seen or Skip": "Aufholen: Gesehen oder Überspringen",
   "Catch up: Skip": "Aufholen: Überspringen",
@@ -9941,7 +9942,11 @@
   "THIS ACCOUNT": "DIESES KONTO",
   "THIS COMPUTER": "DIESER COMPUTER",
   "THU": "DO",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab im Chatfeld rückt die Zeile ein, die Sie schreiben, und Shift+Tab nimmt den Einzug wieder weg. Tab reiht dann keine Nachricht mehr ein; Senden gedrückt halten tut es weiterhin.\n\nUm das Chatfeld mit der Tastatur zu verlassen, drücken Sie Shift+Tab in einer Zeile ohne Einzug oder Tab, solange das Feld leer ist.",
+  "Tab indents by": "Tab rückt ein um",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "Wie weit ein Tab die Zeile einrückt: 4 Leerzeichen oder 2. Shift+Tab nimmt ebenso viel wieder weg.",
+  "4 spaces": "4 Leerzeichen",
+  "2 spaces": "2 Leerzeichen",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab im Chatfeld rückt die Zeile ein, die Sie schreiben, und Shift+Tab nimmt den Einzug wieder weg. Tab reiht dann keine Nachricht mehr ein; Senden gedrückt halten tut es weiterhin.\n\nUm das Chatfeld mit der Tastatur zu verlassen, drücken Sie Shift+Tab in einer Zeile ohne Einzug.",
   "Tab indents": "Tab rückt ein",
   "Tab name": "Tab-Name",
   "Tab queues": "Tab reiht ein",

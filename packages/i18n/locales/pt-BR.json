@@ -1,4 +1,5 @@
 {
+  "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "O Ghostex não conseguiu abrir a janela porque a placa de vídeo não está pronta.\n\nFeche outros programas que usam muita memória de vídeo, ou reinicie o computador, e abra o Ghostex de novo. Seus chats continuam em execução.",
   "Add to Chat": "Pôr no chat",
   "Catch up: Seen or Skip": "Pôr em dia: visto ou pular",
   "Catch up: Skip": "Pôr em dia: pular",
@@ -9943,7 +9944,11 @@
   "THIS ACCOUNT": "ESTA CONTA",
   "THIS COMPUTER": "ESTE COMPUTADOR",
   "THU": "QUI",
-  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.": "Tab na caixa de chat recua a linha que você escreve, e Shift+Tab desfaz o recuo. Tab deixa então de enfileirar mensagens; manter Enviar pressionado ainda enfileira.\n\nPara sair da caixa de chat pelo teclado, pressione Shift+Tab em uma linha sem recuo, ou Tab com a caixa vazia.",
+  "Tab indents by": "Recuo do Tab",
+  "How far one Tab moves the line in: 4 spaces or 2. Shift+Tab takes the same away.": "Quanto um Tab recua a linha: 4 espaços ou 2. Shift+Tab remove o mesmo tanto.",
+  "4 spaces": "4 espaços",
+  "2 spaces": "2 espaços",
+  "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent.": "Tab na caixa de chat recua a linha que você escreve, e Shift+Tab desfaz o recuo. Tab deixa então de enfileirar mensagens; manter Enviar pressionado ainda enfileira.\n\nPara sair da caixa de chat pelo teclado, pressione Shift+Tab em uma linha sem recuo.",
   "Tab indents": "Tab recua o texto",
   "Tab name": "Nome da aba",
   "Tab queues": "Tab coloca na fila",
