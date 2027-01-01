@@ -38,6 +38,8 @@ const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
 const MOBILE_ROUTE = ['default', 'via', '10.64.0.1', 'dev', 'cell0', 'metric', '600'];
 
+/** The phone's own port of the stand-in for Tailscale (src/network.sh). */
+const TAILSCALE_PORT = '41641';
 /** An assumption: how long Tailscale on a phone takes to find its way over the new network. Case 5s takes twice that. */
 export const TAILSCALE_FOLLOWS_MS = 1000;
 /** So long after a chat's handshake with the computer, a phone that leaves the app over Easy Connect registers its second key. */
@@ -318,7 +320,7 @@ export class Lab {
   }
 
   /** The stand-in for Tailscale takes the phone's present network, and the computer hears from there. */
-  private tailscaleMoves(): void {
+  tailscaleMoves(): void {
     this.network.in('phone', [join(this.setup.built.tools, 'labnet'), 'moved', 'tun0']);
     spawnSync('ip', ['netns', 'exec', 'phone', 'ping', '-c', '1', '-W', '1', '100.64.0.1']);
   }
@@ -460,47 +462,51 @@ export class Lab {
     return ends.filter((to) => (ports as number[]).some((port) => to.endsWith(`:${port}`))).length;
   }
 
-  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. `needed`: having none is a fault of the lab. `but`: these go on. */
-  killConnections(needed = true, but: string[] = []): string[] {
-    const ports = this.outsidePorts().filter((port) => !but.includes(port));
+  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. `needed`: having none is a fault of the lab. */
+  killConnections(needed = true): string[] {
+    const ports = this.outsidePorts();
     if (ports.length === 0 && !needed) return ports;
     if (ports.length === 0) throw new Error('net-lab: the phone has no connection to silence.');
-    // Never on the phone itself: the app reaches the server through ports of its own.
-    this.network.in('phone', [
-      'nft',
-      'add',
-      'rule',
-      'inet',
-      'lab',
-      'out',
-      'oifname',
-      '!=',
-      'lo',
-      'tcp',
-      'sport',
-      `{ ${ports.join(', ')} }`,
-      'drop',
-    ]);
-    this.network.in('phone', [
-      'nft',
-      'add',
-      'rule',
-      'inet',
-      'lab',
-      'in',
-      'iifname',
-      '!=',
-      'lo',
-      'tcp',
-      'dport',
-      `{ ${ports.join(', ')} }`,
-      'drop',
-    ]);
+    this.silence('tcp', ports);
     return ports;
   }
 
+  /** Nothing comes or goes any more at these ports of the phone. */
+  private silence(protocol: 'tcp' | 'udp', ports: string[]): void {
+    // Never on the phone itself: the app reaches the server through ports of its own.
+    for (const [chain, device, end] of [
+      ['out', 'oifname', 'sport'],
+      ['in', 'iifname', 'dport'],
+    ] as const)
+      this.network.in('phone', [
+        ...['nft', 'add', 'rule', 'inet', 'lab', chain, device, '!=', 'lo', protocol, end],
+        `{ ${ports.join(', ')} }`,
+        'drop',
+      ]);
+  }
+
+  /** The app's tunnel over Easy Connect goes silent, its relay and any direct path; a new tunnel works, and so does Tailscale. */
+  tunnelDies(): void {
+    const local = (...what: string[]) =>
+      this.network
+        .in('phone', ['ss', ...what])
+        .split('\n')
+        .map((line) => line.trim().split(/\s+/).slice(-2))
+        .filter(([own]) => own !== undefined && own.includes(':'));
+    const portOf = (address: string) => address.slice(address.lastIndexOf(':') + 1);
+    const relay = local('-Htn', 'state', 'established')
+      .filter(([, peer]) => /^(\[::ffff:)?20\.0\.[45]\.2\]?:/.test(peer!))
+      .map(([own]) => portOf(own!));
+    if (relay.length === 0) throw new Error('net-lab: the phone has no tunnel over Easy Connect to silence.');
+    this.silence('tcp', [...new Set(relay)]);
+    const direct = local('-Huan')
+      .map(([own]) => portOf(own!))
+      .filter((port) => port !== TAILSCALE_PORT);
+    if (direct.length > 0) this.silence('udp', [...new Set(direct)]);
+  }
+
   /** The phone's own ports of its connections to the outside. */
-  outsidePorts(): string[] {
+  private outsidePorts(): string[] {
     const outside = this.network
       .in('phone', ['ss', '-Htn', 'state', 'established'])
       .split('\n')
@@ -643,9 +649,9 @@ export class Lab {
     return Date.now();
   }
 
-  /** Wi-Fi goes out of reach and mobile data takes over; Tailscale, where it is on, follows a second later (README). */
-  toCellular(phone: Phone, tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS, mobileLaterMs = 0): void {
-    setTimeout(() => this.tailscaleMoves(), tailscaleFollowsMs + mobileLaterMs);
+  /** Wi-Fi goes out of reach and mobile data takes over; Tailscale, where it is on, follows a second later (README), or with null only when the case says so. */
+  toCellular(phone: Phone, tailscaleFollowsMs: number | null = TAILSCALE_FOLLOWS_MS, mobileLaterMs = 0): void {
+    if (tailscaleFollowsMs !== null) setTimeout(() => this.tailscaleMoves(), tailscaleFollowsMs + mobileLaterMs);
     this.network.cable('wifi', { delay: 2, loss: 100 });
     run(['ip', '-n', 'phone', 'route', 'delete', 'default', 'dev', 'wlan0', 'metric', '100']);
     // Android keeps mobile data up beside Wi-Fi unless a setting turns that off; then there is no network in between.
