@@ -418,6 +418,15 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             if was_closed && params.get("unlessClosed") == Some(&Value::Bool(true)) {
                 return Err(DomainStateError::bad_request("This chat was closed.").into());
             }
+            // A start only for the compaction: the user put the chat to sleep since it was picked.
+            if params.get("keepActivity") == Some(&Value::Bool(true))
+                && !crate::agents::idle_compaction::released_by_ghostex(&require_session(
+                    repository,
+                    &read_lifecycle_params(params)?,
+                )?)
+            {
+                return Err(DomainStateError::bad_request("This chat was put to sleep.").into());
+            }
             if endpoint_path == "/api/wakeSession" {
                 let lifecycle = read_lifecycle_params(params)?;
                 crate::session_chat_queue_hold::end(&lifecycle.project_id, &lifecycle.session_id);
