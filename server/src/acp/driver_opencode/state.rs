@@ -271,6 +271,10 @@ impl OpenCodeState {
         self.current_effort = effort;
         self.model_picks += 1;
         self.picked_after = Some(newest_reply(&self.messages));
+        // What the session named before is over, also when its next read fails.
+        if let Some(info) = self.session_info.as_object_mut() {
+            info.remove("model");
+        }
         self.update_window_for_current_model();
     }
 

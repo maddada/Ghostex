@@ -68,3 +68,26 @@ fn without_broadcast_mode_the_names_show() {
     );
     assert_eq!(reason, waits);
 }
+
+/// The waiting message drawn in the chat itself: its card's sentence, an answered question's line,
+/// and a refused start that holds the card's words.
+#[test]
+fn no_other_drawn_sentence_names_the_account() {
+    let mut model = json!({
+        "deliveryCard": {"title": "Waiting to send", "sentence": "Switch to Jane to send this."},
+        "questions": [{"queuedStatus": "Switch to Jane to send this."}],
+        "startupDelivery": {"waitReason": "Switch to Jane to send this.",
+            "errorMessage": "Claude can't start. This conversation belongs to Jane, which keeps its chats apart. Switch to it to go on. Try again."},
+        "other": "Switch to dark mode to see this.",
+    });
+    ghostex_gx_chat_core::transcript::screen_mask::mask_model(&mut model);
+    let unnamed = "This conversation belongs to an account that keeps its chats apart.";
+    assert_eq!(model["deliveryCard"]["sentence"], unnamed);
+    assert_eq!(model["questions"][0]["queuedStatus"], unnamed);
+    assert_eq!(model["startupDelivery"]["waitReason"], unnamed);
+    assert_eq!(
+        model["startupDelivery"]["errorMessage"],
+        format!("Claude can't start. {unnamed} Try again.")
+    );
+    assert_eq!(model["other"], "Switch to dark mode to see this.");
+}

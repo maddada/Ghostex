@@ -118,9 +118,11 @@ pub(crate) async fn serve(root: &Path, path: &str, query: Option<&str>) -> Optio
     let (mime, bytes) = match assets::cached(path, &kind) {
         Some(kept) => kept,
         None => {
-            let _turn = MAKING.acquire().await.ok()?;
+            let turn = MAKING.acquire().await.ok()?;
             let (root, path) = (root.to_path_buf(), path.to_string());
             tokio::task::spawn_blocking(move || {
+                // Held until the work ends, also when the phone has hung up.
+                let _turn = turn;
                 if let Some(kept) = assets::cached(&path, &kind) {
                     return Some(kept);
                 }
@@ -180,6 +182,10 @@ fn smaller(bytes: &[u8], width: u32) -> Option<(&'static str, Vec<u8>)> {
     limits.max_alloc = Some(LARGEST_MEMORY);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
+    // The limit above is for the decoder's own work, not for the picture it gives back.
+    if decoder.total_bytes() > LARGEST_MEMORY {
+        return None;
+    }
     // A photo's file says how it is turned; the copy has to be turned itself.
     let turned = decoder.orientation().ok()?;
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;

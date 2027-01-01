@@ -30,3 +30,17 @@ pub fn unnamed_wait_reason(reason: &str) -> Option<&'static str> {
     (reason.starts_with("Switch to ") && reason.ends_with(" to send this."))
         .then_some(BELONGS_TO_AN_ACCOUNT)
 }
+
+/// A drawn sentence that names the account a conversation belongs to, without the name: the waiting
+/// row's, or one that holds the card's words (a start gxserver refused). `None` when it names none.
+pub fn unnamed_sentence(text: &str) -> Option<String> {
+    const BEFORE: &str = "This conversation belongs to ";
+    const AFTER: &str = ", which keeps its chats apart. Switch to it to go on";
+    if let Some(words) = unnamed_wait_reason(text.trim()) {
+        return Some(words.to_string());
+    }
+    let start = text.find(BEFORE)?;
+    let end = start + text[start..].find(AFTER)?;
+    let rest = text[end + AFTER.len()..].trim_start_matches('.');
+    Some(format!("{}{BELONGS_TO_AN_ACCOUNT}{rest}", &text[..start]))
+}
