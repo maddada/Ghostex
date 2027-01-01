@@ -1053,8 +1053,8 @@ fn connectors_in_short(connectors: &ShownConnectors) -> Option<String> {
 fn browser_in_short(browser: &[ShownSignIns]) -> Option<String> {
     let row = browser.iter().find(|row| row.on)?;
     Some(match row.pick {
-        SignInsPick::Shared => tr("Shared").to_string(),
-        SignInsPick::Own => tr("Its own").to_string(),
+        SignInsPick::Shared => tr("Shared sign-ins").to_string(),
+        SignInsPick::Own => tr("Its own sign-ins").to_string(),
         SignInsPick::Profile(_) | SignInsPick::Away => row.name.clone(),
     })
 }
