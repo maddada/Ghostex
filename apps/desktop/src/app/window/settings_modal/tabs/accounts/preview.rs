@@ -240,6 +240,9 @@ impl AccountsTab {
                 self.preview_hub_setup(&state, cx);
                 self.pane = Some(Pane::SetUpHub);
             }
+            state if state.starts_with("accounts-line") => {
+                self.pane = Some(Pane::Account("claude-1".into()))
+            }
             "accounts-sign-ins" => self.pane = Some(Pane::SignIns("claude-1".into())),
             "accounts-resets" => {
                 self.pane = Some(Pane::Account("claude-1".into()));
