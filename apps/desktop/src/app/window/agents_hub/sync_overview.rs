@@ -261,12 +261,12 @@ fn problem_icon(kind: &str) -> &'static str {
     }
 }
 
-/// `Checked at 04:00 PM`, in the computer's time zone.
+/// `Checked at 4:00 PM`, in the computer's time zone.
 fn checked_label(generated_at: &str) -> Option<String> {
     let time = chrono::DateTime::parse_from_rfc3339(generated_at).ok()?;
     Some(format!(
         "Checked at {}",
-        time.with_timezone(&chrono::Local).format("%I:%M %p")
+        crate::app::helpers::clock::moment(&time.with_timezone(&chrono::Local), "{time}")
     ))
 }
 

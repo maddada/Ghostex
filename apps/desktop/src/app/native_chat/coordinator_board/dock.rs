@@ -30,10 +30,11 @@ impl NativeChatView {
             self.close_board_card_menu(cx);
         }
         let fits = self.board_fits(p);
+        // It stays while the chat box is maximized: the box would slide sideways into its room, away
+        // from the pointer that pressed Maximize (maximized.rs).
         let docked = self.board.open
             && fits
-            && (self.board_value().is_some() || self.awaits_first_document())
-            && self.maximized_window.is_none();
+            && (self.board_value().is_some() || self.awaits_first_document());
         if !docked {
             // Its edge is not drawn any more, so nothing would hear the end of a drag.
             self.board.width_drag = None;

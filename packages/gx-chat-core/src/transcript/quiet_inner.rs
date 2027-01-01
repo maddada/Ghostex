@@ -27,7 +27,7 @@ pub(super) fn fill_stretch(
     let mut last: Option<(String, Vec<QuietLoad>)> = None;
     let end = line.end.min(items.len());
     for row in line.start..end {
-        let tail = line.tail.as_ref().filter(|tail| tail.row == row);
+        let tail = line.tail_at(row);
         let look = line.turns.iter().find(|look| look.row == row);
         item_groups(items[row], row, tail, look, turn_loads, ctx, &mut last);
     }

@@ -658,12 +658,10 @@ fn dock_changes_at(
         for item in items {
             if let Some(at) = at_ms(text(item, "at")) {
                 note(next_age(at));
-                note(at + DAY_MS + 1);
             }
             for ask in item["asks"].as_array().into_iter().flatten() {
                 if let Some(at) = at_ms(text(ask, "askedAt")) {
                     note(next_age(at));
-                    note(at + DAY_MS + 1);
                 }
                 if let Some(at) = at_ms(text(ask, "settledAt")) {
                     note(next_age(at));
@@ -688,7 +686,6 @@ fn dock_changes_at(
         for item in items {
             if let Some(at) = at_ms(text(item, "askedAt")) {
                 note(next_age(at));
-                note(at + DAY_MS + 1);
             }
             if let Some(at) = at_ms(text(item, "settledAt")) {
                 note(next_age(at));
@@ -699,7 +696,6 @@ fn dock_changes_at(
     for asker in state.transcript_view.askers.iter() {
         if let Some(at) = asker.outside_answered_at.or(asker.at) {
             note(next_age(at));
-            note(at + DAY_MS + 1);
             note(at + super::recent_answers::RECENT_KEPT_MS + 1);
         }
     }

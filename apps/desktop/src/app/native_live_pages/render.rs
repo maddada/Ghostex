@@ -228,6 +228,7 @@ impl LivePagesPage {
                         format!("{} ({})", project.name, project.count)
                     }
                 },
+                note: row.and_then(|at| self.projects[at].note.clone()),
                 disabled: false,
             })
             .collect();

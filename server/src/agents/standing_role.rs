@@ -138,6 +138,24 @@ pub fn read_standing_role(
     })
 }
 
+/// Session keys with a saved standing role, without scanning unrelated session metadata.
+pub(crate) fn standing_role_keys(db: &Connection) -> Vec<SessionKey> {
+    let Ok(mut statement) = db.prepare_cached("SELECT key FROM metadata WHERE key GLOB ?1") else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([format!("{METADATA_PREFIX}*")], |row| {
+        row.get::<_, String>(0)
+    }) else {
+        return Vec::new();
+    };
+    rows.flatten()
+        .filter_map(|key| {
+            let (project_id, session_id) = key.strip_prefix(METADATA_PREFIX)?.split_once(':')?;
+            Some((project_id.to_string(), session_id.to_string()))
+        })
+        .collect()
+}
+
 fn store_record(
     db: &Connection,
     project_id: &str,

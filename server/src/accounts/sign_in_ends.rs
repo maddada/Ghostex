@@ -238,10 +238,10 @@ fn words(ending: &Ending, together: usize, now: DateTime<Utc>) -> (String, Strin
         1 => "in 1 day".to_string(),
         days => format!("in {days} days"),
     };
-    let day = ending
-        .ends_at
-        .with_timezone(&chrono::Local)
-        .format("%a %-d %b, %H:%M");
+    let day = crate::clock_text::moment(
+        &ending.ends_at.with_timezone(&chrono::Local),
+        "%a %-d %b, {time}",
+    );
     match ending.what {
         What::SignIn => (
             format!("Claude sign-in ends {left}"),

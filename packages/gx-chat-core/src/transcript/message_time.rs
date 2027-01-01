@@ -298,6 +298,7 @@ mod clock_format_tests {
             hour24: true,
             date_order: DateOrder::MonthDay,
             date_separator: '/',
+            ..ClockFormat::default()
         };
         let context = ChatContext::at(now as f64).with_clock_format(format);
         let time = message_time(Some(at), &context);

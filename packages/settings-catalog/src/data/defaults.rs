@@ -8,6 +8,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Languages 2026-12-03 DECISION: the user picked "English until you pick one" (Q5831):
     // Ghostex starts in English whatever the computer's language is (packages/i18n).
     ("language", J::Str("en")),
+    // CDXC:TimeFormat 2026-12-31 SEE-ALSO: `1:30 PM` for everyone until they pick `13:30`
+    // (packages/i18n/src/clock.rs, where the user's decision is).
+    ("timeFormat", J::Str("12h")),
     ("gpuiTitlebarActionCommandByProject", J::Obj(&[])),
     ("gpuiTitlebarOpenTargetByProject", J::Obj(&[])),
     // CDXC:GhostexCapture 2026-09-30 WHY:
@@ -747,6 +750,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
     ("chatTabIndents", J::Bool(false)),
+    ("chatTabIndentsTwoSpaces", J::Bool(false)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
     // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).
@@ -852,6 +856,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs). Everybody has it, new or not, and is asked once whether to keep it (unsend.rs).
     (crate::unsend::SWITCH_KEY, J::Bool(true)),
     ("chatUnsendSeconds", J::Num(5.0)),
+    ("chatSkipUnsendKey", J::Bool(false)),
     (crate::unsend::ASKED_KEY, J::Bool(false)),
     (crate::unsend::STARTED_OFF_KEY, J::Bool(false)),
     (crate::unsend::WAITS_KEY, J::Num(0.0)),
@@ -1340,6 +1345,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("customViewTemplates", J::Arr(&[])),
     ("viewScopes", J::Obj(&[])),
     ("titlebarViewOrder", J::Arr(&[])),
+    ("builtInViewOrder", J::Arr(&[])),
     // CDXC:Titlebar 2026-05-11-00:22
     // The titlebar Open In menu is configurable: built-in editor targets can be
     // hidden and user-defined command targets can be appended without changing

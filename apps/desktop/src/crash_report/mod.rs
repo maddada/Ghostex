@@ -59,9 +59,8 @@ pub(crate) fn catch_native_crashes() {
     native::start_catcher();
 }
 
-/// The feedback service gets 170 s from gxserver; a crash report has no images, so this is
-/// generous.
-const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longer than the 170 s gxserver gives the feedback service, so the window hears how it ended.
+const SEND_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Opt-in that lets a test copy post crash reports or feedback to a local/made-up
 /// `GHOSTEX_FEEDBACK_RELAY_URL` (never to the real feedback service).

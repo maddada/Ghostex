@@ -50,6 +50,7 @@ fn page(id: &str, seconds: i64, asks: bool) -> PublishedPageMark {
         source: None,
         tags: if asks { vec!["Q1".into()] } else { Vec::new() },
         awaits_seen: !asks,
+        waits: false,
         thread_title: "Free computers for agents (build)".into(),
         thread_ref: "P1:G1".into(),
         at_ms: T0 + seconds * 1_000,

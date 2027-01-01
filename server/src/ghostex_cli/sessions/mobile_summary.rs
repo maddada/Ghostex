@@ -1243,6 +1243,7 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "backgroundWorkDetectedAt",
         &[s("backgroundWorkDetectedAt")],
     );
+    insert_js(&mut map, "unseenNewsAt", &[s("unseenNewsAt")]);
     insert_js(&mut map, "awaitingApproval", &[s("awaitingApproval")]);
     insert_js(&mut map, "awaitingAnswer", &[s("awaitingAnswer")]);
     // The red not-moving dot (server/src/coordinators/stall.rs), which the phone's Unified list

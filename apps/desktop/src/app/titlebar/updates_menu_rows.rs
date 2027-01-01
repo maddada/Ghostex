@@ -69,6 +69,19 @@ fn item_trailing(item: &Value) -> String {
     }
 }
 
+/// The most of a row its right side takes: an update's step comes from its installer and can be long.
+const TRAILING_MAX_SHARE: f32 = 0.6;
+
+/// What the right side says in full, for its tooltip, when the row shows it shortened.
+fn item_trailing_full(item: &Value) -> Option<String> {
+    let full = match item["state"].as_str() {
+        Some("failed" | "needsYou") => None,
+        Some("updating") => text(item, "progress"),
+        _ => text(item, "latest"),
+    }?;
+    is_long_value(full).then(|| full.to_string())
+}
+
 /// The row's name; an item of another computer says which one ("Claude Code · Linux box"), while
 /// a computer's own Ghostex row is already named after it.
 pub(crate) fn item_label(item: &Value) -> String {
@@ -274,15 +287,25 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                 })
                 .child(
                     div()
+                        .id(ElementId::Name(format!("updates-version-{id}").into()))
                         .flex_shrink_0()
+                        .max_w(px(row_content_width(menu_width) * TRAILING_MAX_SHARE))
+                        .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(12.0))
                         .text_color(if failed {
                             titlebar_popup_menu_destructive()
                         } else {
                             titlebar_inactive_text_color()
                         })
-                        .child(item_trailing(item)),
+                        .child(item_trailing(item))
+                        .when_some(item_trailing_full(item), |this, full| {
+                            let full: gpui::SharedString = full.into();
+                            this.tooltip(move |window, cx| {
+                                titlebar_tooltip(full.clone(), window, cx)
+                            })
+                        }),
                 )
                 .when(!updating, |this| {
                     let dismiss = DismissGpuiTitlebarUpdateFailure {

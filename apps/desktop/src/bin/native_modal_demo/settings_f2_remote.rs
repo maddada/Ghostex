@@ -335,6 +335,9 @@ fn fixture_for(state: &str) -> RemoteFixture {
 /// `-remove`, `-visitors`.
 fn outside_apps(state: &str) -> Value {
     let now = chrono::Utc::now().timestamp_millis();
+    if state.starts_with("remote-apps-wizard-") {
+        return json!({ "on": false, "way": "tunnel", "apps": [], "visitors": [], "projects": [] });
+    }
     let apps = json!([
         { "id": "claude", "name": "Claude", "kind": "claude", "level": "send", "projects": ["shop", "docs"], "computers": [{ "id": "S2", "name": "Mini", "projects": ["api"] }], "enabled": true, "signedIn": true, "lastUsedAtMs": now - 120_000 },
         { "id": "grok", "name": "Grok Bot", "kind": "grok-bot", "level": "look", "projects": "all", "enabled": true, "signedIn": true, "lastUsedAtMs": now - 7_200_000 },
@@ -343,7 +346,8 @@ fn outside_apps(state: &str) -> Value {
     json!({
         "on": state != "remote-apps-off" && state != "remote-apps-none",
         "way": if state == "remote-apps-own" { "own" } else { "tunnel" },
-        "ownAddress": "https://ghostex.example.com",
+        "ownAddress": "https://studio.example.ts.net",
+        "funnelOff": (state == "remote-apps-own").then_some("tailscale funnel --https=443 off"),
         "addressLost": state == "remote-apps-lost",
         "apps": if state == "remote-apps-none" { json!([]) } else { apps },
         "fromNewer": [],

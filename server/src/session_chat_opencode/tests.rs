@@ -527,28 +527,27 @@ fn lineup_entry_keys_rows_by_provider_and_keeps_their_variants() {
     let entry = lineup_entry(&json!({"location":{"directory":"/home"},"data":[
         {"id":"particle-ai/particle-1","providerID":"openrouter","name":"Particle-1","variants":[{"id":"low"},{"id":"high"}],"limit":{"context":200000}},
         {"id":"big-pickle","providerID":"opencode","name":" ","variants":[]}
-    ]}), None, || panic!("no name is shared, so provider names are not read"))
+    ]}), None, || Some(json!({"data":[{"id":"openrouter","name":"OpenRouter"}]})))
     .unwrap();
     assert_eq!(entry["name"], "OpenCode");
     assert_eq!(
         entry["models"][0]["value"],
         "openrouter/particle-ai/particle-1"
     );
-    assert_eq!(entry["models"][0]["label"], "Particle-1");
+    assert_eq!(entry["models"][0]["label"], "Particle-1 \u{b7} OpenRouter");
     assert_eq!(entry["models"][0]["efforts"], json!(["low", "high"]));
     assert_eq!(entry["models"][0]["contextWindow"], 200000);
     // A model OpenCode names with a blank string is labelled by its id, so the catalog stays valid.
-    assert_eq!(entry["models"][1]["label"], "big-pickle");
+    assert_eq!(entry["models"][1]["label"], "big-pickle \u{b7} opencode");
     assert_eq!(entry["efforts"], json!(["high", "low"]));
     assert!(lineup_entry(&json!({"data": null}), None, || None).is_none());
 }
 
 /// Issue #482: OpenCode Console and OpenCode Go list the same models under the same names. Each
-/// shared name says its provider, by OpenCode's own provider name (else its id), so the rows, the
-/// pill (which shows the row label) and the search tell them apart; a name only one provider
-/// uses stays bare.
+/// name says its provider, by OpenCode's own provider name (else its id), so the rows, the pill
+/// (which shows the row label) and the search tell them apart.
 #[test]
-fn lineup_entry_names_the_provider_of_a_model_name_two_providers_share() {
+fn lineup_entry_names_the_provider_of_every_model() {
     let models = json!({"location":{"directory":"/home"},"data":[
         {"id":"deepseek-v4.1-flash","providerID":"opencode","name":"DeepSeek V4.1 Flash","variants":[]},
         {"id":"deepseek-v4.1-flash","providerID":"opencode-go","name":"DeepSeek V4.1 Flash","variants":[]},
@@ -598,10 +597,13 @@ fn lineup_entry_names_the_provider_of_a_model_name_two_providers_share() {
             ("opencode-go/glm-5.3", "GLM-5.3 \u{b7} OpenCode Go"),
             // A provider OpenCode's provider list does not name shows its id.
             ("zai/glm-5.3", "GLM-5.3 \u{b7} zai"),
-            ("opencode/iceman-free", "Iceman Free"),
+            (
+                "opencode/iceman-free",
+                "Iceman Free \u{b7} OpenCode Console"
+            ),
         ]
     );
-    // Without a provider list every shared name still says which provider it is.
+    // Without a provider list every name still says which provider it is.
     let entry = lineup_entry(&models, None, || None).unwrap();
     assert_eq!(
         entry["models"][1]["label"],

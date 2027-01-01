@@ -1515,7 +1515,7 @@ fn wake_body(
     .collect();
     let mut body = format!(
         "# Wake {n} ({})\n\nNot allowed without the user: {}; and never sign-ins, 2FA, identity checks or payments.\n",
-        chrono::Local::now().format("%Y-%m-%d %H:%M"),
+        crate::clock_text::moment(&chrono::Local::now(), "%Y-%m-%d {time}"),
         if not_allowed.is_empty() {
             "nothing beyond the never list".to_string()
         } else {

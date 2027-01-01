@@ -365,6 +365,7 @@ pub(crate) fn resolve_session_chat_read_state(
     if !lifecycle_running {
         if let Some(notice) = crate::accounts::long_token::night_cover::card(project_id, session_id)
             .or_else(|| crate::accounts::removed_account::card(project_id, session_id))
+            .or_else(|| crate::accounts::next_model::asleep_card(project_id, session_id))
         {
             notice.identity().hash(&mut hasher);
         }
@@ -591,6 +592,8 @@ async fn read_rows(
 /// `sign_in_link` is true only for callers the server counts as the user's own, the readers that
 /// get a chat's sign-in page address and sign-in id (Q216).
 /// `allow_saving_pictures` is true only for opened chat views (see [`caller_may_save_pictures`]).
+/// `guest` is true only for a Collab guest, whose sign-in card names no account; agents and connected
+/// computers have no `owner_view` either, and read the card as it is.
 #[crate::one_copy]
 pub(crate) async fn handle_read_session_chat_http(
     state: &AppState,
@@ -600,6 +603,7 @@ pub(crate) async fn handle_read_session_chat_http(
     owner_view: bool,
     sign_in_link: bool,
     allow_saving_pictures: bool,
+    guest: bool,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -1344,10 +1348,12 @@ pub(crate) async fn handle_read_session_chat_http(
         }
     } else {
         // A chat stopped while its account's sign-in is checked, or whose saved account was
-        // removed from Ghostex: nothing else says why it waits.
+        // removed from Ghostex, or a coordinator's thread that sleeps at its limit: nothing else
+        // says why it waits.
         if let Some(notice) =
             crate::accounts::long_token::night_cover::card(&project_id, &session_id)
                 .or_else(|| crate::accounts::removed_account::card(&project_id, &session_id))
+                .or_else(|| crate::accounts::next_model::asleep_card(&project_id, &session_id))
         {
             result.insert("terminalNotice".to_string(), notice.to_value());
         }
@@ -1439,6 +1445,9 @@ pub(crate) async fn handle_read_session_chat_http(
     }
     if !sign_in_link {
         crate::session_chat_agent_sign_in::drop_link(&mut result);
+    }
+    if guest {
+        crate::session_chat_agent_sign_in::hide_account_from_guest(&mut result);
     }
     let stored_prompt = stored_prompt
         .as_deref()

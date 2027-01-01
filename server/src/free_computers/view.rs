@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use super::presence::{now_ms, Use};
 use super::rules::{NewWork, Rule, REASON_MEMORY, REASON_STORAGE};
 
-/// "14:05", with the day when it was not today: "Mon 22:10".
+/// "2:05 PM", with the day when it was not today: "Mon 10:10 PM".
 pub fn clock(ms: i64) -> String {
     let Some(at) = Local.timestamp_millis_opt(ms).single() else {
         return "earlier".to_string();
@@ -15,9 +15,9 @@ pub fn clock(ms: i64) -> String {
     let today = Local::now().date_naive();
     let days = (today - at.date_naive()).num_days();
     if days == 0 {
-        at.format("%H:%M").to_string()
+        crate::clock_text::moment(&at, "{time}")
     } else if days < 7 {
-        at.format("%a %H:%M").to_string()
+        crate::clock_text::moment(&at, "%a {time}")
     } else {
         at.format("%-d %b").to_string()
     }

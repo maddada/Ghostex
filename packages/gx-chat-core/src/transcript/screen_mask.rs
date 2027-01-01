@@ -1196,9 +1196,13 @@ fn spans_outside(text: &str, kept: impl Fn(&str) -> Vec<Range<usize>>) -> Vec<Ma
 /// anything else as chat.
 fn mask_field_text(command: bool, text: &str) -> Cow<'_, str> {
     if command {
-        mask_command_text(text)
-    } else {
-        mask_chat_text(text)
+        return mask_command_text(text);
+    }
+    // A waiting message draws gxserver's sentence in many places (its row, its bubble's card, an
+    // answered question), and no known value holds the name of an account that is gone.
+    match crate::questions::removed_account::unnamed_sentence(text) {
+        Some(unnamed) => Cow::Owned(mask_chat_text(&unnamed).into_owned()),
+        None => mask_chat_text(text),
     }
 }
 

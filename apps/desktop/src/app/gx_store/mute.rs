@@ -50,7 +50,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn gx_store_other_copies(&self, project: &ProjectKey) -> Vec<ProjectKey> {
+    pub(super) fn gx_store_other_copies(&self, project: &ProjectKey) -> Vec<ProjectKey> {
         // The list says it when it shows every computer's projects as one; else their origins do.
         if !self.gx_store.sidebar_list.last_inputs.host.merge_machines {
             return copies_on_other_computers(self.gx_store.core.presentation(), project);

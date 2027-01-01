@@ -62,12 +62,20 @@ async fn call(mut params: Value) -> Result<Value, ConnectAppRefusal> {
     answer.map_err(|error| refusal(error.code, error.message))
 }
 
+fn calls() -> ConnectAppCalls {
+    Rc::new(|params, cx: &mut gpui::App| cx.background_executor().spawn(call(params)))
+}
+
+/// Settings > Devices > Apps draws the window's steps in its page and makes the same calls.
+pub(crate) fn offer_calls_to_settings(cx: &mut gpui::App) {
+    cx.set_global(ConnectAppCallsInSettings(calls()));
+}
+
 impl GhostexGpuiApp {
-    /// Opens it from Quick Access or Settings > Devices.
+    /// Opens it from Quick Access.
     pub(crate) fn open_gpui_connect_app_modal(&mut self, cx: &mut gpui::Context<Self>) {
         let palette = self.gpui_native_dialog_palette();
-        let calls: ConnectAppCalls =
-            Rc::new(|params, cx: &mut gpui::App| cx.background_executor().spawn(call(params)));
+        let calls = calls();
         let host = self.native_app_modal_host(cx, |app, command, cx| match command {
             ConnectAppCommand::Copied => gpui_copy_feedback(cx),
             ConnectAppCommand::OpenUrl(url) => {

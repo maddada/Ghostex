@@ -45,9 +45,20 @@ use crate::shared_settings;
 const HOTKEY: &str = "toggleViewPanel";
 
 /// Whether the view is an icon in the bar.
-fn view_pinned(mode: TitlebarMode) -> bool {
+pub(crate) fn view_pinned(mode: TitlebarMode) -> bool {
     let settings = shared_settings::shared_sidebar_settings_snapshot();
     header_pins::view_pinned(settings.object(), &mode.element_slug())
+}
+
+pub(crate) fn set_view_pinned_in_settings(view: TitlebarMode, pinned: bool) {
+    let mut settings = shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .clone();
+    let pins = header_pins::with_view_pin(&settings, &view.element_slug(), pinned);
+    settings.insert(header_pins::HEADER_PINS_KEY.to_string(), pins);
+    if let Err(error) = shared_settings::write_shared_sidebar_settings_object(settings) {
+        log::error!("Header pins: could not save a view: {error:?}");
+    }
 }
 
 /// What the menu of `tile`'s button is told apart by.
@@ -411,14 +422,7 @@ impl GhostexGpuiApp {
     }
 
     fn set_view_pinned(&mut self, view: TitlebarMode, pinned: bool, cx: &mut Context<Self>) {
-        let mut settings = shared_settings::shared_sidebar_settings_snapshot()
-            .object()
-            .clone();
-        let pins = header_pins::with_view_pin(&settings, &view.element_slug(), pinned);
-        settings.insert(header_pins::HEADER_PINS_KEY.to_string(), pins);
-        if let Err(error) = shared_settings::write_shared_sidebar_settings_object(settings) {
-            log::error!("Header pins: could not save a view: {error:?}");
-        }
+        set_view_pinned_in_settings(view, pinned);
         self.refresh_new_pane_menu(cx);
         cx.notify();
     }

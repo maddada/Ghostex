@@ -65,6 +65,7 @@ USAGE
   ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>... [--coordinator <ref>] [--json]
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
+  ghostex coordinator progress [--coordinator <ref>]
   ghostex coordinator item list [<W7>] [--all | --check] [--answers] [--json] [--coordinator <ref>]
   ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
@@ -144,6 +145,9 @@ USAGE
   ghostex coordinator setup welcome
   ghostex coordinator setup explain [--json] [--browser]
   ghostex coordinator setup threads <large|focused|simple> [--agent <a>] [--model <m>] [--effort <e>]
+  ghostex coordinator setup threads <large|focused|simple> --models "<agent> <model> <effort>, ..."
+  ghostex coordinator setup case <number|default> --models "<agent> <model> <effort>, ..."
+  ghostex coordinator setup carry-on <on|off>
   ghostex coordinator setup low-usage <switch|ask|wait> [--agent <a>]
 
 WHAT A COORDINATOR IS
@@ -755,10 +759,18 @@ SETUP
   setup explain shows "How coordinators work", the page Ghostex ships, in
   this chat like ghostex show, only when the user asks for it; Settings >
   Coordinators links it too.
-  setup threads and setup low-usage change it when the user asks in words
-  ("use Codex for simple work this week"). They change what the user spends,
-  so the user gets one card to approve first. ghostex changes lists each
-  change with Undo.
+  A kind of work can name up to six models in order. The first one with
+  room gets the new thread, after every account of an agent was looked at.
+  A thread whose model runs out while it works goes on with the next one by
+  itself, unless setup carry-on is off or the thread was started with a
+  named --agent or --model: that one stops and asks the user.
+  setup threads, setup carry-on and setup low-usage change it when the user
+  asks in words ("use Codex for simple work this week", "Opus first, then
+  Codex"). --models is the whole list, first one first, by the names
+  setup show --json has. setup case does the same for one case of this
+  coordinator's Control panel. They change what the user spends, so the
+  user gets one card to approve first. ghostex changes lists each change
+  with Undo.
   setup page, save, copy and suggest are gone and say where the setup went.
 
 COORDINATOR PLAYBOOK

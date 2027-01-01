@@ -422,6 +422,11 @@ pub struct ChatSettings {
     /// no Quiet View (the phone), whose chats stay in the full view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet_view: Option<crate::transcript::quiet_view::QuietViewSettings>,
+    /// The host draws what threads sent as bubbles a quiet line goes on past
+    /// (`QuietViewSettings::bubbles`), for one that takes the other settings from the computer: the
+    /// phone. An older phone leaves it out and keeps a line before each of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draws_bubbles: Option<bool>,
     /// The status line under the chat box follows the session's computer: the pins its reads carry
     /// (`statusLinePins`) are drawn in place of this host's own, which stay for a computer that
     /// sends none (`menus/context/computer_pins.rs`). The phone sends `true`; absent (the desktop,

@@ -1283,6 +1283,9 @@ pub struct SessionRow {
     /// A background shell or monitor is still running after the agent's turn; drawn as a grey dot
     /// when the row is otherwise idle.
     pub has_background_work: bool,
+    /// A coordinator's chat has news the user has not seen; a quiet blue ring on the row alone, when
+    /// nothing else is there (server/src/coordinators/unseen_news.rs). No header counts it.
+    pub has_unseen_news: bool,
     /// The model change the user picked failed and the messages behind it are held; drawn as a red
     /// dot ahead of every other status.
     pub model_selection_failed: bool,

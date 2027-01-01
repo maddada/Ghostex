@@ -1,8 +1,8 @@
 //! Cross-platform host lock-screen detection and verified lock-on-end execution.
 //!
-//! Viewers see a clean locked state instead of a black/frozen frame, agent input is refused while
-//! the screen is locked, and a lock-on-end request only reports `Locked` after `is_screen_locked()`
-//! actually observes the locked state.
+//! Viewers see a clean locked state instead of a black/frozen frame, screen calls are refused while
+//! the screen is locked (`endpoint/access.rs` says whose), and a lock-on-end request only reports
+//! `Locked` after `is_screen_locked()` actually observes the locked state.
 
 use std::time::{Duration, Instant};
 

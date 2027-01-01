@@ -374,13 +374,18 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // thread, here or on its computer, and then the same thread goes on with that agent below
     // (joined_chat/switch.rs). One on another computer, or whose new agent did not start, is
     // carried on in a new thread by the coordinator instead.
-    let switch_agent = relayed
-        .as_ref()
-        .and_then(|_| body.pointer("/params"))
+    let switch_agent = body
+        .pointer("/params")
         .filter(|params| params["kind"] == "switchAgent")
         .map(|params| params["agentId"].as_str().unwrap_or("claude").to_string());
+    // The same pick on the thread's own card (accounts/next_model.rs `Offer`).
+    if let (None, Some(agent_id)) = (&relayed, &switch_agent) {
+        return switch_on_own_card(state, caller, endpoint_path, request_id, body, agent_id).await;
+    }
     // The thread's own computer looks at its account before the wait is stopped: a coordinator can
     // answer a card without the button, and the card can be from before the account was kept apart.
+    // How it waits now, for a switch that doesn't come about: Stop ends the wait.
+    let mut waiting = crate::accounts::next_model::Waiting::default();
     let asks_to_switch = switch_agent.is_some()
         || peer_relayed && body.pointer("/params/switchesAgent") == Some(&json!(true));
     if let Some(relayed) = relayed
@@ -393,12 +398,13 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             if may.is_err() {
                 crate::coordinators::settle_answer(&worker_state, &relayed, false);
             }
-            may
+            may.map(|()| crate::accounts::next_model::waiting(&worker_state, &relayed.thread))
         })
         .await
         .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
-        if let Err(error) = may {
-            return domain_error_response(endpoint_path, request_id, error);
+        match may {
+            Ok(now) => waiting = now,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
         }
     }
     let rerouted = relayed.as_ref().map(|relayed| {
@@ -530,15 +536,19 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             let agent_id = agent_id.to_string();
             // The new agent takes a moment to come up; the click is answered before that.
             tokio::spawn(async move {
-                let switched = here
-                    && crate::joined_chat::switch::carry_on_with(
+                let switched = if here {
+                    crate::accounts::next_model::switch_from_card(
                         &state,
                         &relayed_thread,
                         &agent_id,
+                        waiting,
                     )
-                    .await;
-                let message = if switched {
-                    crate::coordinators::switched_agent_message(&thread_ref, &title, &agent_id)
+                    .await
+                } else {
+                    None
+                };
+                let message = if let Some(label) = &switched {
+                    crate::coordinators::switched_agent_message(&thread_ref, &title, label)
                 } else if is_coordinator {
                     crate::coordinators::switch_agent_message(&thread_ref, &title, &agent_id)
                 } else {
@@ -581,6 +591,51 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
         {
             crate::coordinators::question_answered(state, &params).await;
         }
+    }
+    response
+}
+
+/// Switch to <model> on a limited thread's own card: its wait ends like Stop, then the same thread
+/// goes on with that agent, which takes a moment to come up.
+async fn switch_on_own_card(
+    state: &AppState,
+    caller: Option<&crate::security::Principal>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+    agent_id: &str,
+) -> RoutedResponse {
+    let mut stop = body.clone();
+    let mut thread = (String::new(), String::new());
+    if let Some(params) = stop.get_mut("params").and_then(Value::as_object_mut) {
+        let id = |key: &str| {
+            let value = params.get(key).and_then(Value::as_str);
+            value.unwrap_or_default().to_string()
+        };
+        thread = (id("projectId"), id("sessionId"));
+        params.insert("kind".into(), json!("stopRecovery"));
+        params.remove("agentId");
+    }
+    let (worker, key, wanted) = (state.clone(), thread.clone(), agent_id.to_string());
+    let may = tokio::task::spawn_blocking(move || {
+        may_switch_agent(&worker, &key)?;
+        crate::accounts::next_model::offers(&worker, &key, &wanted)?;
+        Ok(crate::accounts::next_model::waiting(&worker, &key))
+    })
+    .await
+    .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
+    let waiting = match may {
+        Ok(waiting) => waiting,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let response =
+        answer_session_chat_prompt(state, caller, endpoint_path, request_id, &stop, false).await;
+    if response.response.status().is_success() {
+        let (state, agent_id) = (std::sync::Arc::new(state.clone()), agent_id.to_string());
+        tokio::spawn(async move {
+            crate::accounts::next_model::switch_from_card(&state, &thread, &agent_id, waiting)
+                .await;
+        });
     }
     response
 }

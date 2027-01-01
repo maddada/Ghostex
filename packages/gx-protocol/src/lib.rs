@@ -49,6 +49,8 @@ pub mod extension_panel;
 pub mod freefall;
 /// Git hosting provider identity, remote detection, URL validation and host-specific wording.
 pub mod git_provider;
+/// Whether a saved limit reset helps with what ran out; used module-qualified.
+pub mod limit_resets;
 /// A Claude account's one-year token for the user's other computers; used module-qualified.
 pub mod long_token;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.

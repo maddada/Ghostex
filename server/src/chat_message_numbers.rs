@@ -981,11 +981,10 @@ struct Stored {
 impl Stored {
     fn sent_label(&self) -> Option<String> {
         let at = chrono::DateTime::from_timestamp_millis(self.sent_at)?;
-        Some(
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string(),
-        )
+        Some(crate::clock_text::moment(
+            &at.with_timezone(&chrono::Local),
+            "%Y-%m-%d {time}",
+        ))
     }
 
     fn json(&self, text: Value) -> Value {

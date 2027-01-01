@@ -156,9 +156,13 @@ mod indicator_animation;
 #[allow(dead_code)]
 #[path = "../../app/helpers/menu_letters.rs"]
 pub(crate) mod menu_letters;
+// How the app writes a time of day; the preview opens no settings, so it is `1:30 PM`.
+#[allow(dead_code)]
+#[path = "../../app/helpers/clock.rs"]
+pub(crate) mod clock;
 
 pub(crate) mod helpers {
-    pub(crate) use super::menu_letters;
+    pub(crate) use super::{clock, menu_letters};
 
     /// The preview's Mac (os_cli/spaceo_status.rs reads the real one's).
     pub(crate) fn gpui_macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {

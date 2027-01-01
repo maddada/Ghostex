@@ -437,6 +437,7 @@ pub(crate) fn session_row(
         attention_needs_input: attention_needs_input(session),
         finished_turn_held: false,
         has_background_work: session.background_work_detected_at.is_some(),
+        has_unseen_news: session.unseen_news_at.is_some(),
         // One red dot says something went wrong and needs the user, whichever it was.
         model_selection_failed: failure.is_some(),
         program_status_failed,

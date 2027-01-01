@@ -28,6 +28,16 @@ pub(crate) enum Target {
     ThreadModel {
         work: String,
     },
+    /// The models a case of a coordinator's Control panel uses, in order; `when` is the case's own
+    /// words, none for everything else.
+    #[serde(rename_all = "camelCase")]
+    CaseModels {
+        project_id: String,
+        session_id: String,
+        when: String,
+    },
+    /// Whether a thread whose model runs out goes on with the next one by itself.
+    CarryOn {},
     /// What new threads do when an agent runs low: `{ lowUsage, otherAgent }`.
     LowUsage {},
     /// Whether an agent is offered.
@@ -94,12 +104,45 @@ impl Target {
             }
             Self::ThreadModel { work } => {
                 let view = call(state, "/api/readCoordinatorSettings", json!({})).await?;
-                let row = &view["setup"]["work"][if work == "focused" {
+                let kind = if work == "focused" {
                     "hard"
                 } else {
                     work.as_str()
-                }];
-                json!({ "agent": row["agent"], "model": row["model"], "effort": row["effort"] })
+                };
+                let named = |row: &Value| json!({ "agent": row["agent"], "model": row["model"], "effort": row["effort"] });
+                let mut value = named(&view["setup"]["work"][kind]);
+                if let Some(then) = view["setup"]["then"][kind]
+                    .as_array()
+                    .filter(|then| !then.is_empty())
+                {
+                    value["then"] = then.iter().map(named).collect();
+                }
+                value
+            }
+            Self::CaseModels {
+                project_id,
+                session_id,
+                when,
+            } => {
+                let db = crate::joined_chat::switch::open(state)?;
+                let key = (project_id.clone(), session_id.clone());
+                let config = crate::coordinators::control::config(&db, &key)?;
+                let case = config
+                    .rules
+                    .iter()
+                    .position(|rule| rule.when == *when)
+                    .map_or("default".to_string(), |at| (at + 1).to_string());
+                let (found, models) = crate::coordinators::control::case_models(&db, &key, &case)?;
+                if found != *when {
+                    return Err(failed(
+                        "That case is no longer in the Control panel.".to_string(),
+                    ));
+                }
+                json!(models)
+            }
+            Self::CarryOn {} => {
+                let view = call(state, "/api/readCoordinatorSettings", json!({})).await?;
+                json!(view["setup"]["carryOn"] != false)
             }
             Self::LowUsage {} => {
                 let setup = call(state, "/api/readCoordinatorSettings", json!({})).await?["setup"]
@@ -201,12 +244,30 @@ impl Target {
                 .await?;
             }
             Self::ThreadModel { work } => {
-                let change = json!({ "work": {
-                    "kind": work,
-                    "agent": value["agent"],
-                    "model": value["model"],
-                    "effort": value["effort"],
-                } });
+                // The first by itself too: a Ghostex from before lists reads only that.
+                let first = json!({ "agent": value["agent"], "model": value["model"], "effort": value["effort"] });
+                let mut change = json!({ "work": first });
+                change["work"]["kind"] = json!(work);
+                change["work"]["list"] = std::iter::once(&first)
+                    .chain(value["then"].as_array().into_iter().flatten())
+                    .cloned()
+                    .collect();
+                call(state, "/api/setCoordinatorSettings", change).await?;
+            }
+            Self::CaseModels {
+                project_id,
+                session_id,
+                when,
+            } => {
+                let models: Vec<crate::coordinators::control::RuleModel> =
+                    serde_json::from_value(value.clone())
+                        .map_err(|error| failed(error.to_string()))?;
+                let db = crate::joined_chat::switch::open(state)?;
+                let key = (project_id.clone(), session_id.clone());
+                crate::coordinators::control::set_case_models(&db, &key, when, &models)?;
+            }
+            Self::CarryOn {} => {
+                let change = json!({ "carryOn": value });
                 call(state, "/api/setCoordinatorSettings", change).await?;
             }
             Self::LowUsage {} => {

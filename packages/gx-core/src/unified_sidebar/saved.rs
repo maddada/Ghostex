@@ -82,11 +82,14 @@ impl UnifiedSavedState {
             older_shown: self.older_shown_coordinators.clone(),
             reveal: None,
             opened_last: Default::default(),
+            worker_order: Default::default(),
         }
     }
 
-    /// Flips a coordinator's fold.
+    /// Flips a coordinator's fold, which lists its first ten threads again (CDXC:Coordinators
+    /// 2026-12-31 in sidebar_view/worker_order.rs).
     pub fn toggle_coordinator(&mut self, key: &str) {
+        self.older_shown_coordinators.remove(key);
         if !self.unfolded_coordinators.remove(key) {
             self.unfolded_coordinators.insert(key.to_string());
         }

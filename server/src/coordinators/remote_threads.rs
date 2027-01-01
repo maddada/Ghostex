@@ -581,6 +581,9 @@ pub fn record_remote_thread_progress(
     )
     .map_err(sql_error)?;
     note_remote_threads_written();
+    if let Some(thread) = previous.filter(|thread| observed_working && !thread.observed_working) {
+        super::workers_run::owe_all_done(db, &thread.coordinator_key(), true);
+    }
     Ok(changed)
 }
 

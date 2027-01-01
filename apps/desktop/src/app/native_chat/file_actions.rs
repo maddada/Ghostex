@@ -245,7 +245,7 @@ impl NativeChatView {
 
     /// Makes a menu's file rows fit where the file is: Copy Path names another computer, Download
     /// comes after it, and the folder row goes when [`Self::file_locate_available`] says it cannot
-    /// work.
+    /// work. A Slack link's menu gets Open in Slack (slack_links.rs).
     pub(super) fn keep_available_file_rows(&self, rows: &mut Vec<Value>) {
         if let Some(at) = rows
             .iter()
@@ -273,6 +273,8 @@ impl NativeChatView {
         if !self.file_locate_available() {
             rows.retain(|row| row["command"]["action"] != "locateFile");
         }
+        #[cfg(not(ghostex_web))]
+        crate::app::slack_links::add_to_chat_menu(rows);
         // Ghostex web has no Browser of its own: Open in External Browser opens a tab of the
         // browser it runs in, so the Embedded row would only repeat it.
         if cfg!(ghostex_web) {

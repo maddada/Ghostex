@@ -109,8 +109,22 @@ fn each_line_sits_at_its_time() {
 /// its lines. A line's last row can be a finished turn, whose reply and kept rows stay in view
 /// after the line (`QuietTail`).
 fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Vec<String>) {
-    let mut state = coordinator(rows, lines);
-    ghostex_gx_chat_core::transcript::quiet_view::apply_settings(&mut state, Default::default());
+    quiet_in(coordinator(rows, lines), false)
+}
+
+/// [`quiet`] in an app that draws bubbles.
+fn quiet_bubbles(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Vec<String>) {
+    quiet_in(coordinator(rows, lines), true)
+}
+
+fn quiet_in(mut state: ChatState, bubbles: bool) -> (Vec<String>, Vec<String>) {
+    ghostex_gx_chat_core::transcript::quiet_view::apply_settings(
+        &mut state,
+        ghostex_gx_chat_core::transcript::quiet_view::QuietViewSettings {
+            bubbles,
+            ..Default::default()
+        },
+    );
     state.messages.composed = compose(&state, None, false);
     let context = ChatContext {
         now_ms: (T0 + 600_000) as f64,
@@ -131,7 +145,7 @@ fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Ve
         // Each finished turn's kept rows and its reply; one by itself, or several drawn as one row.
         let turns: Vec<(Vec<String>, Option<String>)> = match item {
             TranscriptItem::Message { message } => {
-                if line.is_none() {
+                if line.is_none_or(|line| line.tail_at(at).is_some()) {
                     seen.push(id(message));
                 }
                 continue;
@@ -162,9 +176,7 @@ fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Ve
                 continue;
             };
             let kept = line
-                .tail
-                .as_ref()
-                .filter(|tail| tail.row == at)
+                .tail_at(at)
                 .and_then(|tail| tail.turns.iter().find(|turn| turn.turn == place));
             if let Some(kept) = kept {
                 seen.extend(
@@ -180,7 +192,11 @@ fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Ve
         seen.iter()
             .map(|id| id.replace(&T0.to_string()[..7], ""))
             .collect(),
-        folds.iter().map(|line| line.text.clone()).collect(),
+        folds
+            .iter()
+            .filter(|line| !line.hidden)
+            .map(|line| line.text.clone())
+            .collect(),
     )
 }
 
@@ -313,4 +329,150 @@ fn words_about_a_report_alone_still_fold_beside_a_line() {
     assert_eq!(seen, ["asked", "started"], "{lines:?}");
     let (seen, lines) = quiet(rows, &[(90_000, "**Lake page:** half done.")]);
     assert_eq!(seen, ["asked", "started", "step-line:490000"], "{lines:?}");
+}
+
+/// Everything between two things the user reads is one line without counts, however many bubbles
+/// stand among it.
+#[test]
+fn the_coordinators_own_work_is_one_line_past_every_bubble() {
+    let mut rows = chat();
+    for (at, id) in [(120_000, "second"), (180_000, "third")] {
+        rows.push(row(id, "user", REPORT, at));
+        rows.extend(call(&format!("{id}-look"), at + 1_000));
+        rows.push(row(&format!("{id}-ack"), "assistant", "ok", at + 2_000));
+    }
+    let news = [
+        (90_000, "**Lake page:** half done."),
+        (150_000, "**Lake page:** done."),
+        // Inside the last turn.
+        (180_500, "**Forest page:** done."),
+    ];
+    let (seen, lines) = quiet_bubbles(rows.clone(), &news);
+    assert_eq!(
+        seen,
+        [
+            "asked",
+            "started",
+            "step-line:490000",
+            "step-line:550000",
+            "step-line:580500"
+        ],
+        "{lines:?}"
+    );
+    // The answer to what the user wrote keeps its time; everything after it is one line.
+    assert_eq!(lines.len(), 2, "FAILED {lines:?}");
+    assert!(lines[0].starts_with("Worked for"), "FAILED {lines:?}");
+    assert_eq!(
+        lines[1], "Coordinator\u{2019}s own work",
+        "FAILED {lines:?}"
+    );
+    // The phone's app doesn't know bubbles yet: a line ends at each update, as before.
+    let (_, lines) = quiet(rows, &news);
+    assert!(lines.len() > 1, "{lines:?}");
+}
+
+/// Work on what the user wrote says how long it took and nothing else.
+#[test]
+fn work_on_the_users_message_keeps_its_time() {
+    let mut rows = vec![row("asked", "user", "How far is the lake page?", 0)];
+    rows.extend(call("look", 2_000));
+    rows.push(row("answer", "assistant", "It has its water.", 9_000));
+    let (seen, lines) = quiet_bubbles(rows, &[]);
+    assert_eq!(seen, ["asked", "answer"], "{lines:?}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Worked"), "{lines:?}");
+    assert!(!lines[0].contains("call"), "{lines:?}");
+}
+
+/// News of a thread names it for the bubble's icon; the coordinator's own words don't.
+#[test]
+fn news_says_which_thread_it_came_from() {
+    let mut state = coordinator(chat(), &[]);
+    *state.session.coordinator_threads = Some(
+        json!({
+            "threads": [], "total": 0, "coordinatorVersion": "v2",
+            "work": { "items": [], "stepLines": [
+                { "at": T0 + 90_000, "text": "**Lake page:** The lake has water.",
+                  "say": "The lake has water.", "thread": "Lake page", "threadRef": "P1a:G1lak" },
+                { "at": T0 + 91_000, "text": "**Boats:** They come on Monday." },
+            ] },
+        })
+        .into(),
+    );
+    let rows = compose(&state, None, false);
+    let context = ChatContext::default();
+    let line = |at: usize| {
+        let row = &rows[rows.len() - at];
+        let sender = ghostex_gx_chat_core::transcript::inbox_deliveries::delivered(row, &context);
+        let ghostex_gx_protocol::ChatBlock::Text { text } = &row.blocks[0] else {
+            panic!("words");
+        };
+        (text.clone(), sender["title"].as_str().map(str::to_string))
+    };
+    assert_eq!(
+        line(2),
+        (
+            "The lake has water.".to_string(),
+            Some("Lake page".to_string())
+        )
+    );
+    assert_eq!(
+        line(1),
+        ("**Boats:** They come on Monday.".to_string(), None)
+    );
+}
+
+/// A thread's page stands only in the Inbox while it waits; marked Seen there it has its bubble,
+/// though its record still says it waits.
+#[test]
+fn a_page_has_its_bubble_once_it_was_marked_seen() {
+    use ghostex_gx_chat_core::transcript::published_pages::published_page_marks;
+    let id = "0123456789abcdef0123456789abcdef";
+    let mut state = coordinator(chat(), &[]);
+    *state.session.resource_index = vec![json!({
+        "id": id, "kind": "page", "title": "Lake pictures", "atMs": T0 + 30_000,
+        "status": "waiting", "url": format!("http://127.0.0.1:1/visual/{id}"),
+        "fromThread": { "title": "Lake page", "projectId": "P1a", "sessionId": "G1lak" },
+        "linkedFrom": "published", "awaitsSeen": true,
+    })]
+    .into();
+    assert!(published_page_marks(&state)[0].waits);
+    *state.session.removed_question_ids = vec![id.to_string()];
+    assert!(!published_page_marks(&state)[0].waits);
+    let bubble = format!("published-page:{id}");
+    assert!(compose(&state, None, false)
+        .iter()
+        .any(|row| row.id == bubble));
+}
+
+/// The coordinator answered with the same news a moment ago, so no line repeats it.
+#[test]
+fn a_line_does_not_repeat_the_reply_before_it() {
+    let rows = vec![
+        row("asked", "user", "Is the lake done?", 0),
+        row("answer", "assistant", "Yes, the lake page is done.", 5_000),
+    ];
+    // A line written at `line_at` about what happened at `since`.
+    let at = |line_at: i64, since: Option<i64>, text: &str| {
+        let mut state = coordinator(rows.clone(), &[]);
+        *state.session.coordinator_threads = Some(
+            json!({
+                "threads": [], "total": 0, "coordinatorVersion": "v2",
+                "v2Upgrade": { "version": "v2", "isV2": true },
+                "work": { "items": [], "stepLines": [
+                    { "at": T0 + line_at, "since": since.map(|since| T0 + since), "text": text },
+                ] },
+            })
+            .into(),
+        );
+        ids(&compose(&state, None, false)).len()
+    };
+    let lake = "**Lake page:** done.";
+    assert_eq!(at(70_000, Some(2_000), lake), 2);
+    assert_eq!(at(70_000, Some(2_000), "**Forest page:** done."), 3);
+    // The reply is older than the news, or long ago.
+    assert_eq!(at(70_000, Some(6_000), lake), 3);
+    assert_eq!(at(400_000, Some(2_000), lake), 3);
+    // An older computer doesn't say when it happened.
+    assert_eq!(at(70_000, None, lake), 3);
 }

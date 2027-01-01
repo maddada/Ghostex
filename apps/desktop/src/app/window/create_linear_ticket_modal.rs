@@ -66,9 +66,9 @@ pub(crate) type CreateLinearTicketModalHost = Rc<dyn Fn(CreateLinearTicketModalC
 pub(crate) struct CreateLinearTicketModalConfig {
     pub(crate) project_id: String,
     pub(crate) project_name: String,
-    /// `(projectId, name)` of the work-mode projects to pick from, when it was opened from the Work
+    /// Id and name of the work-mode projects to pick from, when it was opened from the Work
     /// page showing several; empty for a project's own "…" menu, which names its project.
-    pub(crate) projects: Vec<(String, String)>,
+    pub(crate) projects: Vec<(String, ModalProjectChoice)>,
     /// `(agentId, name)`, the New session launcher's agents.
     pub(crate) agents: Vec<(String, String)>,
     pub(crate) selected_agent: usize,
@@ -91,8 +91,8 @@ pub(crate) struct GpuiCreateLinearTicketModalWindow {
     palette: ModalPalette,
     project_id: String,
     project_name: String,
-    projects: Vec<Choice>,
-    project_select: ModalSelect,
+    projects: Vec<(String, ModalProjectChoice)>,
+    project_picker: ModalProjectPicker,
     tracker: Tracker,
     /// `owner/repo` the GitHub issue goes to, when known.
     repo: Option<String>,
@@ -166,7 +166,11 @@ impl GpuiCreateLinearTicketModalWindow {
             project_id: config.project_id,
             project_name: config.project_name,
             projects: config.projects,
-            project_select: ModalSelect::new(),
+            project_picker: ModalProjectPicker::new(
+                |dialog: &mut Self| &mut dialog.project_picker,
+                window,
+                cx,
+            ),
             tracker: Tracker::Loading,
             repo: None,
             title_input,
@@ -310,10 +314,35 @@ impl GpuiCreateLinearTicketModalWindow {
     }
 
     fn close_selects(&mut self) {
-        self.project_select.close();
+        self.project_picker.select.close();
         self.team_select.close();
         self.linear_project_select.close();
         self.agent_select.close();
+    }
+
+    fn project_choices(&self) -> Vec<ModalProjectChoice> {
+        (self.projects.iter())
+            .map(|(_, project)| project.clone())
+            .collect()
+    }
+
+    /// Enter and the arrows in the open project list. `false` for what is typed into its filter.
+    fn project_picker_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let projects = self.project_choices();
+        match self.project_picker.handle_key(key, &projects, cx) {
+            ModalSelectKey::Choose(index) => self.choose(3, index, window, cx),
+            ModalSelectKey::Consumed => cx.notify(),
+            ModalSelectKey::Ignored => return false,
+        }
+        if !self.project_picker.select.open {
+            self.focus_handle.focus(window, cx);
+        }
+        true
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,6 +498,11 @@ impl GpuiCreateLinearTicketModalWindow {
     /// Enter creates from the title; in the description it is a newline, and Cmd/Ctrl+Enter
     /// creates from anywhere.
     fn on_enter_action(&mut self, action: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_picker.select.open {
+            cx.stop_propagation();
+            self.project_picker_key("enter", window, cx);
+            return;
+        }
         let in_description = self
             .description_input
             .read(cx)
@@ -484,11 +518,11 @@ impl GpuiCreateLinearTicketModalWindow {
 
     fn on_escape_action(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.project_select.open
-            || self.team_select.open
-            || self.linear_project_select.open
-            || self.agent_select.open
-        {
+        if self.project_picker.select.open {
+            self.project_picker_key("escape", window, cx);
+            return;
+        }
+        if self.team_select.open || self.linear_project_select.open || self.agent_select.open {
             self.close_selects();
             cx.notify();
             return;
@@ -498,18 +532,22 @@ impl GpuiCreateLinearTicketModalWindow {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
+        if self.project_picker.select.open {
+            if self.project_picker_key(key, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         let lists = [
             (0, self.teams.len()),
             (1, self.linear_projects.len() + 1),
             (2, self.agents.len()),
-            (3, self.projects.len()),
         ];
         for (which, count) in lists {
             let select = match which {
                 0 => &mut self.team_select,
                 1 => &mut self.linear_project_select,
-                2 => &mut self.agent_select,
-                _ => &mut self.project_select,
+                _ => &mut self.agent_select,
             };
             match select.handle_key(key, count) {
                 ModalSelectKey::Consumed => {
@@ -538,13 +576,13 @@ impl GpuiCreateLinearTicketModalWindow {
         self.close_selects();
         match which {
             3 => {
-                if let Some((project_id, name)) = self.projects.get(index).cloned()
+                if let Some((project_id, project)) = self.projects.get(index).cloned()
                     && project_id != self.project_id
                 {
                     // The tracker, teams and Linear projects come from the project's own
                     // workspace and Linear key.
                     self.project_id = project_id;
-                    self.project_name = name;
+                    self.project_name = project.name;
                     self.tracker = Tracker::Loading;
                     self.repo = None;
                     self.teams.clear();
@@ -571,12 +609,7 @@ impl GpuiCreateLinearTicketModalWindow {
 
     fn toggle(&mut self, which: u8, window: &mut Window, cx: &mut Context<Self>) {
         let (select, selected) = match which {
-            3 => (
-                &self.project_select,
-                self.projects
-                    .iter()
-                    .position(|(id, _)| *id == self.project_id),
-            ),
+            3 => (&self.project_picker.select, None),
             0 => (&self.team_select, self.team_index),
             1 => (
                 &self.linear_project_select,
@@ -592,7 +625,10 @@ impl GpuiCreateLinearTicketModalWindow {
                 0 => self.team_select.toggle(selected),
                 1 => self.linear_project_select.toggle(selected),
                 2 => self.agent_select.toggle(selected),
-                _ => self.project_select.toggle(selected),
+                _ => {
+                    let picked = (self.projects.iter()).position(|(id, _)| *id == self.project_id);
+                    self.project_picker.toggle(picked, window, cx);
+                }
             }
         }
         cx.notify();
@@ -692,10 +728,10 @@ impl GpuiCreateLinearTicketModalWindow {
                 .projects
                 .iter()
                 .find(|(id, _)| *id == self.project_id)
-                .map(|(_, name)| name.clone());
+                .map(|(_, project)| project.name.clone());
             body = body.child(h_flex().w_full().child(self.select_field(
                 "Project",
-                &self.project_select,
+                &self.project_picker.select,
                 "create-linear-ticket-project",
                 project_value,
                 "Choose a project",
@@ -806,7 +842,6 @@ impl GpuiCreateLinearTicketModalWindow {
     /// picked row left its list on screen).
     fn render_open_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         for (select, id) in [
-            (&self.project_select, "create-linear-ticket-project-menu"),
             (&self.team_select, "create-linear-ticket-team-menu"),
             (
                 &self.linear_project_select,
@@ -819,24 +854,31 @@ impl GpuiCreateLinearTicketModalWindow {
             }
         }
         let p = self.palette;
-        let (select, id, labels, selected, which) = if self.project_select.open {
-            (
-                &self.project_select,
+        if self.project_picker.select.open {
+            return self.project_picker.menu(
+                &p,
                 "create-linear-ticket-project-menu",
-                self.projects
-                    .iter()
-                    .map(|(_, name)| name.clone())
-                    .collect::<Vec<_>>(),
-                self.projects
-                    .iter()
-                    .position(|(id, _)| *id == self.project_id),
-                3u8,
-            )
-        } else if self.team_select.open {
+                &self.project_choices(),
+                |this: &mut Self, index, window, cx| {
+                    this.choose(3, index, window, cx);
+                    this.focus_handle.focus(window, cx);
+                },
+                |this: &mut Self, _window, cx| {
+                    this.close_selects();
+                    cx.notify();
+                },
+                window,
+                cx,
+            );
+        }
+        let (select, id, labels, selected, which) = if self.team_select.open {
             (
                 &self.team_select,
                 "create-linear-ticket-team-menu",
-                self.teams.iter().map(|(_, label)| label.clone()).collect(),
+                self.teams
+                    .iter()
+                    .map(|(_, label)| label.clone())
+                    .collect::<Vec<_>>(),
                 self.team_index,
                 0,
             )

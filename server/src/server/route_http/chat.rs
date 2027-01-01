@@ -23,6 +23,26 @@ use crate::{
 
 use super::*;
 
+/// A chat request as `caller` gets it answered, past the auth gate.
+#[cfg(test)]
+pub(in crate::server) async fn chat_answer_for_test(
+    state: &Arc<AppState>,
+    caller: Principal,
+    path: &str,
+    body_json: Value,
+) -> RoutedResponse {
+    route_chat_http(RouteHttpRequest {
+        state: state.clone(),
+        endpoint: crate::protocol::endpoint_for(path).expect("a chat endpoint"),
+        request_id: "test".to_string(),
+        body_json,
+        token_extension_id: None,
+        caller,
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{path} is no chat endpoint"))
+}
+
 #[crate::one_copy]
 pub(super) async fn route_chat_http(
     request: RouteHttpRequest,
@@ -90,6 +110,7 @@ pub(super) async fn route_chat_http(
                 // and the owner's other desktop over an SSH tunnel, whose chat card hides them.
                 caller.is_users_own_caller(),
                 crate::session_chat_read::caller_may_save_pictures(&caller),
+                matches!(caller, Principal::Guest { .. }),
             );
             let (routed, ()) = tokio::join!(read, note_opener);
             if cut {

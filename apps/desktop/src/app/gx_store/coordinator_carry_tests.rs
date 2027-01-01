@@ -234,6 +234,25 @@ fn it_goes_on_where_it_was_when_it_does_not_arrive() {
     }
 }
 
+/// "This computer" is the other one there, so the user reads which one to update.
+#[test]
+fn a_computer_that_needs_an_update_is_named() {
+    for said in [
+        "Update Ghostex on this computer first: it doesn't know \"coordinatorNotKnownThere/{}\".",
+        "Update Ghostex on this computer first.",
+    ] {
+        let script = Script::new();
+        script.answer("New receive", [no("invalidState", said)]);
+        assert_eq!(
+            script.carry(false),
+            Err(Stopped::StaysThere(
+                "Update Ghostex on the studio first.".into()
+            ))
+        );
+        assert_eq!(script.times("Old cancel"), 1);
+    }
+}
+
 #[test]
 fn a_change_meanwhile_costs_a_second_try_and_no_third() {
     let script = Script::new();

@@ -123,6 +123,31 @@ const KNOWN: &[(&str, &str)] = &[
     ("prompt could not be delivered", NO_REASON),
 ];
 
+/// What the card says when the chat could not wake because its folder is not there, as on a drive
+/// that isn't connected (`folder_away_reason` in server/src/session_chat_send_wake.rs).
+///
+/// CDXC:SessionChat 2026-12-31 DECISION: User: "i get error when i tried to prompt a session on a
+/// folder that isn't available cuz my hdd isn't connected pls fix". The card names the folder. A
+/// gxserver that says "no longer exists" is an older one, which does not send the message by itself
+/// once the folder is back, so its card doesn't promise that.
+fn folder_away(raw: &str) -> Option<String> {
+    if !raw.contains("cannot be woken") {
+        return None;
+    }
+    let (_, rest) = raw.split_once("its folder ")?;
+    let before = |end: &str| rest.rsplit_once(end).map(|(folder, _)| folder.trim());
+    if let Some(folder) = before(" can't be reached because its drive isn't connected") {
+        return Some(format!("This chat's folder is on a drive that isn't connected: {folder}. Connect it and your message goes out by itself, or press Retry."));
+    }
+    if let Some(folder) = before(" can't be reached") {
+        return Some(format!("This chat's folder can't be reached: {folder}. Your message goes out by itself once it's back, or press Retry."));
+    }
+    let folder = before(" no longer exists")?;
+    Some(format!(
+        "This chat's folder can't be reached: {folder}. Put it back, then try again."
+    ))
+}
+
 /// Words of Ghostex's own insides, and the marks of raw output, which a card never shows.
 const INSIDE_WORDS: &[&str] = &[
     "gxserver",
@@ -184,6 +209,12 @@ pub fn not_sent_words(reason: &str) -> NotSentWords {
         return NotSentWords {
             sentence: NO_REASON.to_string(),
             details: None,
+        };
+    }
+    if let Some(sentence) = folder_away(&raw) {
+        return NotSentWords {
+            sentence,
+            details: Some(raw),
         };
     }
     let known = KNOWN

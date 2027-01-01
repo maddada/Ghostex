@@ -415,6 +415,38 @@ pub(crate) fn window_minimized(native: NativeWindow) -> bool {
     }
 }
 
+/// Whether Windows holds the window at a size of its own, maximized or snapped to a side: the frame
+/// it goes back to is then another one. False elsewhere.
+pub(crate) fn window_snapped(native: NativeWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowPlacement, GetWindowRect, IsZoomed, WINDOWPLACEMENT,
+        };
+        let hwnd = native as windows_sys::Win32::Foundation::HWND;
+        // SAFETY: both are plain data that Windows fills in, and `hwnd` is a window of this app.
+        let (mut placement, mut now): (WINDOWPLACEMENT, RECT) = unsafe { std::mem::zeroed() };
+        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        if unsafe { IsZoomed(hwnd) } != 0 {
+            return true;
+        }
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0
+            || unsafe { GetWindowRect(hwnd, &mut now) } == 0
+        {
+            return false;
+        }
+        let back = placement.rcNormalPosition;
+        let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+        size(back) != size(now)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = native;
+        false
+    }
+}
+
 /// Whether each display has its own Spaces, where a window that belongs to another (a child
 /// window) can only be shown on its owner's display. False where displays share one desktop.
 pub(crate) fn screens_have_separate_spaces() -> bool {

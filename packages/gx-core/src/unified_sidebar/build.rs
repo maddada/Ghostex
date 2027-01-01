@@ -382,6 +382,9 @@ pub struct UnifiedFilterOptions {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnifiedSidebarView {
+    /// The order each unfolded coordinator's threads are drawn in, for the host to put in
+    /// `UnifiedFolds::worker_order` so the next builds keep it.
+    pub worker_order: crate::sidebar_view::WorkerOrder,
     pub drafts: Vec<UnifiedRow>,
     pub pinned: Vec<UnifiedRow>,
     pub active: Vec<UnifiedRow>,
@@ -910,6 +913,7 @@ pub fn build_unified_sidebar_folded(
     let rows = super::tree::nest_unified_rows(rows, folds, filter, settings, now_ms);
     let total = rows.len();
     let mut view = UnifiedSidebarView {
+        worker_order: super::tree::orders_of(&rows),
         passing,
         options,
         repo_icons: repo_icons.picked(),

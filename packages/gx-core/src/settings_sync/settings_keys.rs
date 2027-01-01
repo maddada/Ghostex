@@ -95,6 +95,8 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// Turn on Broadcast mode automatically (`broadcastAutoOn`, 2026-12-19) follows the switch it belongs to.
 /// CDXC:SessionChat 2026-12-28 WHY: the answer to the sidebar's question about Unsend (`chatUnsendAsked`) follows the switch it is about, so nobody is asked on each of their computers.
 /// Agents hide private things in pictures (`agentsHideInPictures`, 2026-12-27) stands on the same page and syncs with it.
+/// CDXC:TimeFormat 2026-12-31 WHY: how times are written (`timeFormat`) belongs to the person, and the
+/// phone reads and writes it as `always/setting/timeFormat`, so it can't wait for the Appearance switch.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "screenshotMode",
     "screenshotModeAuto",
@@ -108,12 +110,14 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatQueueWhileWorking",
     "chatUnsend",
     "chatUnsendSeconds",
+    "chatSkipUnsendKey",
     "chatUnsendAsked",
     "chatAutoList",
     "workItemTopics",
     "agentSignIns",
     "readChatsOutsideGhostex",
     "quietPhoneWhileActive",
+    "timeFormat",
 ];
 
 /// Sidebar organization: the settings that change how the sidebar is organized, synced with the

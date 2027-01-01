@@ -3,9 +3,15 @@
 //!
 //! CDXC:OutsideApps 2026-12-30 DECISION:
 //! The user, on the page "Ghostex in other apps": `"address": ["tunnel","own"]`, `"may-do": "start"` and "put everything that t3 has in pls not just the few u showed in the screen". So every app T3 Code offers has a tile here, the address comes from the built-in tunnel or is the user's own, and an app gets at most Start. It starts at the least: Look, and no project ticked.
+//!
+//! CDXC:OutsideApps 2027-01-01 DECISION:
+//! The user, on a card that asked them to switch Tailscale Funnel on by hand: "this has to be part of the wizard we have for enabling grok bot if it's necessary please". So this is the one place for everything it takes: the app, the way in (way_in.rs, with Tailscale Funnel step by step), the code, what it may do, and whether it works. Settings > Devices > Apps draws the same thing in its page (`in_page`).
 //! WHY the user types the characters instead of comparing them: a stranger who knows the address can start a sign-in too, and a code shown here could be theirs. gxserver only says who asks after the right characters.
 //! SEE-ALSO: apps/desktop/src/app/connect_app_lifecycle.rs (opening it, the calls),
 //! server/src/outside_apps/http.rs (what every call does and who may make it).
+
+#[path = "connect_app_modal/way_in.rs"]
+mod way_in;
 
 use super::native_modal_kit::*;
 use ghostex_gx_core::outside_apps::{Elsewhere, ITS_NOTICES, what_it_may};
@@ -30,6 +36,8 @@ const COPY_ICON: &str = "modals/settings/copy.svg";
 const CHECK_ICON: &str = "modals/settings/check.svg";
 const CODE_LENGTH: usize = 6;
 const COPIED_FOR: Duration = Duration::from_millis(1600);
+/// How long the window looks for the app's first call.
+const USED_TRIES: usize = 900;
 /// How long an approved app has to come for its sign-in before the window says so.
 const FINISH_TRIES: usize = 60;
 const FINISH_EVERY: Duration = Duration::from_millis(1000);
@@ -40,6 +48,9 @@ const LEVELS: [(&str, &str); 3] = [
     ("send", "Send messages"),
     ("start", "Start chats"),
 ];
+
+/// The first question for a connected app: the least it may do answers it.
+const WHAT_TO_ASK: &str = "What is running in Ghostex?";
 
 /// Why a call did nothing: gxserver's code and its sentence for the user.
 #[derive(Clone, Debug)]
@@ -52,6 +63,11 @@ pub(crate) type ConnectAppAnswer = Result<Value, ConnectAppRefusal>;
 
 /// `/api/outsideApps` with these params.
 pub(crate) type ConnectAppCalls = Rc<dyn Fn(Value, &mut App) -> Task<ConnectAppAnswer>>;
+
+/// The same calls for Settings > Devices > Apps, which draws this window in its page.
+pub(crate) struct ConnectAppCallsInSettings(pub(crate) ConnectAppCalls);
+
+impl gpui::Global for ConnectAppCallsInSettings {}
 
 pub(crate) enum ConnectAppCommand {
     Copied,
@@ -67,6 +83,10 @@ pub(crate) type ConnectAppHost = Rc<dyn Fn(ConnectAppCommand, &mut App)>;
 enum Stage {
     Loading,
     Pick,
+    /// Which way the app comes in.
+    Way,
+    /// What Tailscale Funnel still needs.
+    Funnel,
     /// The way to this computer is being opened.
     Opening,
     /// The app gets the address; the window waits for the characters.
@@ -78,9 +98,17 @@ enum Stage {
     Done,
 }
 
-/// The error, the own address' field, the level, "All projects", and what is picked on how many other
-/// computers.
-type Shape = (Option<String>, bool, usize, bool, Elsewhere, usize);
+/// The error, the own address' field, the level, "All projects", what is picked on how many other
+/// computers, and Funnel's steps with whether the app has come.
+type Shape = (
+    Option<String>,
+    bool,
+    usize,
+    bool,
+    Elsewhere,
+    usize,
+    (Value, bool),
+);
 
 /// A refusal that the user can answer with one more button.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,7 +124,8 @@ enum Offer {
 pub(crate) struct GpuiConnectAppWindow {
     calls: ConnectAppCalls,
     host: ConnectAppHost,
-    palette: ModalPalette,
+    /// Settings changes it with the theme.
+    pub(crate) palette: ModalPalette,
     stage: Stage,
     /// gxserver's last whole answer (`service.rs` `read`).
     state: Value,
@@ -122,6 +151,13 @@ pub(crate) struct GpuiConnectAppWindow {
     other_steps: bool,
     own_open: bool,
     own_address: Entity<InputState>,
+    /// The way the user chose, as `openWindow` takes it.
+    asked_way: Value,
+    /// gxserver's last word on Tailscale Funnel, and the steps that were missing at first.
+    funnel: Value,
+    funnel_missing: Vec<&'static str>,
+    /// Drawn in Settings' page, not in a window of its own.
+    in_page: bool,
     busy: bool,
     error: Option<String>,
     offer: Option<Offer>,
@@ -169,6 +205,10 @@ impl GpuiConnectAppWindow {
             other_steps: false,
             own_open: false,
             own_address,
+            asked_way: json!({}),
+            funnel: Value::Null,
+            funnel_missing: Vec::new(),
+            in_page: false,
             busy: false,
             error: None,
             offer: None,
@@ -181,6 +221,12 @@ impl GpuiConnectAppWindow {
         cx.on_release(|this, cx| this.end_window(cx)).detach();
         this.load(window, cx);
         this
+    }
+
+    /// As a part of Settings' page.
+    pub(crate) fn in_page(mut self) -> Self {
+        self.in_page = true;
+        self
     }
 
     // ---- calls -----------------------------------------------------------------------------------
@@ -237,6 +283,7 @@ impl GpuiConnectAppWindow {
             self.all_projects,
             self.elsewhere.clone(),
             self.computers.len(),
+            (self.funnel.clone(), self.has_come()),
         )
     }
 
@@ -256,9 +303,10 @@ impl GpuiConnectAppWindow {
         );
     }
 
-    fn pick(&mut self, kind: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick(&mut self, kind: String, cx: &mut Context<Self>) {
         self.kind = kind;
-        self.open(json!({}), window, cx);
+        self.at(Stage::Way);
+        cx.notify();
     }
 
     /// Opens the way (`params`: which one) and the window's ten minutes on gxserver. That ends the
@@ -439,26 +487,37 @@ impl GpuiConnectAppWindow {
         cx: &mut Context<Self>,
     ) {
         self.polling = Some(cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..FINISH_TRIES {
+            for tried in 0..USED_TRIES {
                 cx.background_executor().timer(FINISH_EVERY).await;
                 let asked =
                     this.update_in(cx, |this, _, cx| (this.calls)(json!({ "op": "read" }), cx));
                 let Ok(asked) = asked else { return };
-                let Ok(state) = asked.await else { continue };
-                let found = this.update_in(cx, |this, _, cx| {
-                    this.state = state;
-                    let new = this.app_ids().into_iter().find(|app| !before.contains(app));
-                    let Some((id, _)) = new else { return false };
-                    this.connected = Some(id);
-                    this.at(Stage::Done);
+                let answer = asked.await.ok();
+                let ends = this.update_in(cx, |this, _, cx| {
+                    if let Some(state) = answer {
+                        this.state = state;
+                    }
+                    if this.connected.is_none() {
+                        let new = this.app_ids().into_iter().find(|app| !before.contains(app));
+                        let Some((id, _)) = new else {
+                            return tried >= FINISH_TRIES;
+                        };
+                        this.connected = Some(id);
+                        this.at(Stage::Done);
+                    }
                     cx.notify();
-                    true
+                    this.has_come()
                 });
-                if found.unwrap_or(true) {
-                    return;
+                match ends {
+                    Ok(false) => {}
+                    Ok(true) => break,
+                    Err(_) => return,
                 }
             }
             let _ = this.update_in(cx, |this, _, cx| {
+                if this.connected.is_some() {
+                    return;
+                }
                 this.error = Some(
                     tr_text("The app didn't finish signing in. Start again there.").to_string(),
                 );
@@ -471,7 +530,7 @@ impl GpuiConnectAppWindow {
     fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
         match offer {
             Offer::MoveApps => {
-                let mut params = self.own_params(cx);
+                let mut params = self.asked_way.clone();
                 params["moveApps"] = json!(true);
                 self.open(params, window, cx);
             }
@@ -481,7 +540,8 @@ impl GpuiConnectAppWindow {
                 self.level = 0;
                 self.all_projects = false;
                 self.projects.clear();
-                self.open(json!({}), window, cx);
+                self.connected = None;
+                self.open(self.asked_way.clone(), window, cx);
             }
             Offer::NewAddress => {
                 if self.busy {
@@ -497,27 +557,13 @@ impl GpuiConnectAppWindow {
                     |this, answer, window, cx| {
                         this.busy = false;
                         match answer {
-                            Ok(_) => this.open(json!({}), window, cx),
+                            Ok(_) => this.open(this.asked_way.clone(), window, cx),
                             Err(refusal) => this.refused(refusal),
                         }
                     },
                 );
             }
         }
-    }
-
-    /// The other way than the one in use, with the address typed for it.
-    fn own_params(&self, cx: &App) -> Value {
-        if self.state["way"] == "own" {
-            return json!({ "way": "tunnel" });
-        }
-        let address = self.own_address.read(cx).value();
-        json!({ "way": "own", "address": address.trim() })
-    }
-
-    fn change_way(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let params = self.own_params(cx);
-        self.open(params, window, cx);
     }
 
     fn copy(&mut self, id: &'static str, text: String, cx: &mut Context<Self>) {
@@ -547,7 +593,9 @@ impl GpuiConnectAppWindow {
     ) {
         self.polling = None;
         self.end_window(cx);
-        window.remove_window();
+        if !self.in_page {
+            window.remove_window();
+        }
         (self.host)(command, cx);
     }
 
@@ -561,7 +609,7 @@ impl GpuiConnectAppWindow {
         match key {
             "escape" => self.close(window, cx),
             "enter" if event.is_held => return,
-            "enter" if own_focused => self.change_way(window, cx),
+            "enter" if own_focused => self.use_own_address(window, cx),
             "enter" if self.stage == Stage::Done => self.close(window, cx),
             // Never Approve: it takes a press on the button that says so.
             "enter" => return,
@@ -613,6 +661,11 @@ impl GpuiConnectAppWindow {
         let (kind, app) = (self.app_name(), text(&self.asked["name"]));
         match self.stage {
             Stage::Loading | Stage::Pick => tr_text("Use Ghostex in another app").to_string(),
+            Stage::Way if self.kind == "other" => {
+                tr_text("How should the app reach this computer?").to_string()
+            }
+            Stage::Way => tr_args("How should {name} reach this computer?", &[("name", &kind)]),
+            Stage::Funnel => tr_text("Set up Tailscale Funnel").to_string(),
             Stage::Opening | Stage::Hand if self.kind == "other" => {
                 tr_text("Connect another app").to_string()
             }
@@ -658,9 +711,7 @@ impl GpuiConnectAppWindow {
                 .bg(hsla(p.panel))
                 .cursor_pointer()
                 .hover(move |tile| tile.bg(hsla(p.raised_hover)))
-                .on_press(cx, move |this: &mut Self, window, cx| {
-                    this.pick(id.clone(), window, cx)
-                })
+                .on_press(cx, move |this: &mut Self, _, cx| this.pick(id.clone(), cx))
                 .child(
                     gpui::img(logo)
                         .size(px(34.0))
@@ -684,7 +735,7 @@ impl GpuiConnectAppWindow {
                 None,
                 ModalButtonTone::Neutral,
                 false,
-                |this: &mut Self, window, cx| this.pick("other".into(), window, cx),
+                |this: &mut Self, _, cx| this.pick("other".into(), cx),
                 cx,
             )));
         }
@@ -734,6 +785,7 @@ impl GpuiConnectAppWindow {
         let name = self.app_name();
         let named = [("name", name.as_str())];
         let url = text(&self.state["url"]);
+        let installed = row["installed"] == true;
         let mut part = v_flex().w_full().gap(px(10.0));
         let label = match handoff["kind"].as_str() {
             Some("open") => Some(tr_args("Open {name}", &named)),
@@ -761,11 +813,20 @@ impl GpuiConnectAppWindow {
                 None,
                 ModalButtonTone::Primary,
                 false,
-                move |this: &mut Self, _, cx| {
+                move |this: &mut Self, window, cx| {
                     if let Some(text) = to_copy.clone() {
                         this.copy("connect-app-open", text, cx);
                     }
-                    (this.host)(ConnectAppCommand::OpenUrl(link.clone()), cx);
+                    if !installed {
+                        return (this.host)(ConnectAppCommand::OpenUrl(link.clone()), cx);
+                    }
+                    let link = link.clone();
+                    let ask = json!({ "op": "openApp" });
+                    this.call(ask, window, cx, move |this, answer, _, cx| {
+                        if answer.is_err() {
+                            (this.host)(ConnectAppCommand::OpenUrl(link), cx);
+                        }
+                    });
                 },
                 cx,
             )));
@@ -775,6 +836,9 @@ impl GpuiConnectAppWindow {
         let steps = strings(&row["steps"]);
         // An app without a button of its own needs the steps to see what to do.
         let alone = handoff["kind"] == "copyAddress" && handoff["link"].is_null();
+        if let Some(then) = row["then"].as_str() {
+            part = part.child(self.line(tr_sent(then)));
+        }
         if let Some(note) = row["note"].as_str() {
             part = part.child(modal_hint(&p, tr_sent(note)));
         }
@@ -790,7 +854,7 @@ impl GpuiConnectAppWindow {
                     .child(modal_hint(&p, tr_sent(step)).flex_1().min_w_0())
             });
             part = part.child(v_flex().w_full().gap(px(4.0)).children(numbered));
-        } else if !steps.is_empty() {
+        } else if !steps.is_empty() && row["then"].is_null() {
             part = part.child(self.link(
                 "connect-app-other-steps",
                 "Set it up by hand",
@@ -871,65 +935,6 @@ impl GpuiConnectAppWindow {
             .into_any_element()
     }
 
-    fn own_address_part(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
-        let own = self.state["way"] == "own";
-        if !self.own_open {
-            let label = if own {
-                "Use Ghostex's tunnel instead"
-            } else {
-                "Use my own address"
-            };
-            return self.link(
-                "connect-app-own",
-                label,
-                move |this, window, cx| {
-                    if own {
-                        return this.change_way(window, cx);
-                    }
-                    this.own_open = true;
-                    (this.own_address).update(cx, |input, cx| input.focus(window, cx));
-                    cx.notify();
-                },
-                cx,
-            );
-        }
-        let port = self.state["ownPort"].to_string();
-        v_flex()
-            .w_full()
-            .gap(px(8.0))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(div().flex_1().min_w_0().child(modal_text_input(
-                        &p,
-                        &self.own_address,
-                        self.busy,
-                        window,
-                        cx,
-                    )))
-                    .child(div().flex_shrink_0().child(modal_action_button(
-                        &p,
-                        "connect-app-own-use",
-                        "Use it",
-                        self.busy.then(|| modal_spinner(p.foreground)),
-                        ModalButtonTone::Neutral,
-                        self.busy || self.own_address.read(cx).value().trim().is_empty(),
-                        |this: &mut Self, window, cx| this.change_way(window, cx),
-                        cx,
-                    ))),
-            )
-            .child(modal_hint(
-                &p,
-                tr_args(
-                    "Your proxy has to send this address to 127.0.0.1:{port} on this computer and keep the Host header.",
-                    &[("port", &port)],
-                ),
-            ))
-            .into_any_element()
-    }
-
     fn hand_body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut body = v_flex()
@@ -960,12 +965,26 @@ impl GpuiConnectAppWindow {
         } else {
             "The address comes from OpenTunnel, a service Ghostex doesn't run. Only apps you approve get in."
         };
+        let new_name = way_in::is_tailscale(&self.state).then(|| {
+            modal_hint(
+                &p,
+                "The app can't find it yet? A new Tailscale address can take up to 10 minutes.",
+            )
+        });
         body.child(
             v_flex()
                 .w_full()
                 .gap(px(6.0))
+                .child(
+                    modal_hint(
+                        &p,
+                        "Leave this open until the app is connected. Closing it closes the address, and the sign-in page stops loading.",
+                    )
+                    .text_color(hsla(p.foreground)),
+                )
                 .child(modal_hint(&p, way))
-                .child(self.own_address_part(window, cx)),
+                .children(new_name)
+                .child(self.other_way_link(cx)),
         )
         .into_any_element()
     }
@@ -1162,23 +1181,67 @@ impl GpuiConnectAppWindow {
         .into_any_element()
     }
 
-    fn done_body(&self) -> AnyElement {
+    /// The app that was just connected.
+    fn connected_app(&self) -> Option<&Value> {
+        let id = self.connected.as_deref()?;
+        let mut apps = self.state["apps"].as_array()?.iter();
+        apps.find(|app| app["id"] == id)
+    }
+
+    /// Whether the connected app has asked Ghostex something with its new sign-in.
+    fn has_come(&self) -> bool {
+        self.connected_app()
+            .is_some_and(|app| app["lastUsedAtMs"].as_i64() > app["connectedAtMs"].as_i64())
+    }
+
+    fn done_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let apps = self.state["apps"].as_array();
-        let app = apps.and_then(|apps| {
-            let is_it = |app: &&Value| Some(text(&app["id"])) == self.connected;
-            apps.iter().find(is_it)
-        });
-        let level = app.map(|app| text(&app["level"])).unwrap_or_default();
-        let index = LEVELS.iter().position(|(id, _)| *id == level);
-        v_flex()
+        let name = text(&self.asked["name"]);
+        let named = [("name", name.as_str())];
+        let check = if self.has_come() {
+            h_flex()
+                .w_full()
+                .gap(px(8.0))
+                .items_center()
+                .child(modal_icon(CHECK_ICON, 15.0, p.success))
+                .child(self.line(tr_args("It works: {name} has reached Ghostex.", &named)))
+                .into_any_element()
+        } else {
+            self.spinner_row(tr_args(
+                "Waiting for the first question from {name}…",
+                &named,
+            ))
+        };
+        let question = tr_text(WHAT_TO_ASK).to_string();
+        let mut remove = v_flex()
             .w_full()
-            .gap(px(8.0))
-            .child(self.line(what_to_ask(index.unwrap_or(0))))
+            .gap(px(6.0))
+            .pt(px(14.0))
+            .border_t_1()
+            .border_color(hsla(p.hairline))
             .child(modal_hint(
                 &p,
-                "Change what it may do, or remove it, in Settings > Devices > Apps.",
-            ))
+                if self.in_page {
+                    "You can change what it may do, or remove it, on this page at any time."
+                } else {
+                    "Change what it may do, or remove it, in Settings > Devices > Apps."
+                },
+            ));
+        if let Some(command) = self.state["funnelOff"].as_str() {
+            remove = remove
+                .child(modal_hint(
+                    &p,
+                    "When no app needs Tailscale Funnel any more, this switches it off:",
+                ))
+                .child(self.copy_row("connect-app-funnel-off", command.to_string(), cx));
+        }
+        v_flex()
+            .w_full()
+            .gap(px(12.0))
+            .child(self.line(tr_args("Try it: ask {name} this.", &named)))
+            .child(self.copy_row("connect-app-question", question, cx))
+            .child(check)
+            .child(remove)
             .into_any_element()
     }
 
@@ -1207,6 +1270,19 @@ impl GpuiConnectAppWindow {
             ModalButtonTone::Primary,
             self.busy,
             move |this: &mut Self, window, cx| this.take_offer(offer, window, cx),
+            cx,
+        )
+    }
+
+    fn done_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        modal_action_button(
+            &self.palette,
+            "connect-app-done",
+            "Done",
+            None,
+            ModalButtonTone::Primary,
+            false,
+            |this: &mut Self, window, cx| this.close(window, cx),
             cx,
         )
     }
@@ -1254,6 +1330,7 @@ impl GpuiConnectAppWindow {
                     cx,
                 ),
             ]),
+            Stage::Done if self.in_page => modal_footer(vec![self.done_button(cx)]),
             Stage::Done => modal_footer(vec![
                 modal_action_button(
                     &p,
@@ -1267,18 +1344,14 @@ impl GpuiConnectAppWindow {
                     },
                     cx,
                 ),
-                modal_action_button(
-                    &p,
-                    "connect-app-done",
-                    "Done",
-                    None,
-                    ModalButtonTone::Primary,
-                    false,
-                    |this: &mut Self, window, cx| this.close(window, cx),
-                    cx,
-                ),
+                self.done_button(cx),
             ]),
             Stage::Finishing => modal_footer(vec![button("connect-app-close", "Close", cx)]),
+            Stage::Way => modal_footer(vec![self.back_button(Stage::Pick, cx)]),
+            Stage::Funnel => modal_footer(vec![
+                self.back_button(Stage::Way, cx),
+                self.funnel_button(cx),
+            ]),
             _ => modal_footer(vec![button("connect-app-cancel", "Cancel", cx)]),
         }
     }
@@ -1286,14 +1359,6 @@ impl GpuiConnectAppWindow {
 
 fn end_sign_in(calls: &ConnectAppCalls, id: String, cx: &mut App) {
     calls(json!({ "op": "closeWindow", "windowId": id }), cx).detach();
-}
-
-fn what_to_ask(level: usize) -> &'static str {
-    match level {
-        0 => "Ask it what is running in Ghostex, or what waits for you.",
-        1 => "Ask it what is running in Ghostex, or to send a message to one of your chats.",
-        _ => "Ask it what is running in Ghostex, or to start a chat in one of your projects.",
-    }
 }
 
 fn text(value: &Value) -> String {
@@ -1315,21 +1380,34 @@ impl Render for GpuiConnectAppWindow {
             self.fitted = shape;
             self.fit = ModalScrollFit::new();
         }
-        let header = modal_header(&p, self.title(), None::<SharedString>);
+        let step = match self.stage {
+            Stage::Loading | Stage::Pick => 1,
+            Stage::Way | Stage::Funnel | Stage::Opening => 2,
+            Stage::Hand => 3,
+            Stage::Ask => 4,
+            Stage::Finishing | Stage::Done => 5,
+        };
+        let step = tr_args(
+            "Step {n} of {total}",
+            &[("n", &step.to_string()), ("total", "5")],
+        );
+        let header = modal_header(&p, self.title(), Some(step));
         let body = match self.stage {
             Stage::Loading if self.error.is_some() => div().into_any_element(),
             Stage::Loading => self.spinner_row("Loading…"),
             Stage::Pick => self.pick_body(cx),
+            Stage::Way => self.way_body(window, cx),
+            Stage::Funnel => self.funnel_body(cx),
             Stage::Opening if self.busy => {
                 self.spinner_row("Getting an address for this computer…")
             }
-            // The tunnel didn't open: the user's own address may still do.
-            Stage::Opening => self.own_address_part(window, cx),
+            // This way didn't open: another one may still do.
+            Stage::Opening => self.other_way_link(cx),
             Stage::Hand => self.hand_body(window, cx),
             Stage::Ask => self.ask_body(cx),
             Stage::Finishing if self.error.is_some() => div().into_any_element(),
             Stage::Finishing => self.spinner_row("Waiting for the app to finish signing in…"),
-            Stage::Done => self.done_body(),
+            Stage::Done => self.done_body(cx),
         };
         let body = v_flex()
             .w_full()
@@ -1338,6 +1416,17 @@ impl Render for GpuiConnectAppWindow {
             .children(self.error.clone().map(|error| modal_error(&p, error)))
             .into_any_element();
         let footer = self.footer(cx);
+        if self.in_page {
+            return v_flex()
+                .id("ghostex-gpui-connect-app-page")
+                .w_full()
+                .gap(px(MODAL_SECTION_GAP))
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(Self::on_key_down))
+                .child(header)
+                .child(body)
+                .child(footer);
+        }
         modal_shell_scrolling(
             &p,
             "ghostex-gpui-connect-app-modal",
@@ -1358,13 +1447,41 @@ impl ModalCornerClose for GpuiConnectAppWindow {
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
     }
+
+    /// The code is read somewhere else, perhaps in Ghostex's own browser, and Tailscale's steps are
+    /// done there: a click there doesn't end what was begun.
+    fn keeps_open_on_click_away(&self, _window: &Window, _cx: &App) -> bool {
+        !matches!(self.stage, Stage::Loading | Stage::Pick | Stage::Done)
+    }
 }
 
 /// What the preview (bin/native_modal_demo/connect_app.rs) does in place of clicks.
 #[allow(dead_code)]
 impl GpuiConnectAppWindow {
-    pub(crate) fn preview_pick(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick(kind.to_string(), window, cx);
+    /// Goes to `state` (bin/native_modal_demo/connect_app.rs) the way a user does, one step after
+    /// the other.
+    pub(crate) fn preview_walk(state: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            for step in preview_steps(&state) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let _ = this.update_in(cx, |this, window, cx| step(this, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn preview_pick(&mut self, kind: &str, cx: &mut Context<Self>) {
+        self.pick(kind.to_string(), cx);
+    }
+
+    pub(crate) fn preview_way(&mut self, way: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match way {
+            "funnel" => self.choose_funnel(window, cx),
+            "own" => self.choose_own(window, cx),
+            _ => self.choose_tunnel(window, cx),
+        }
     }
 
     pub(crate) fn preview_code(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1389,12 +1506,67 @@ impl GpuiConnectAppWindow {
         cx.notify();
     }
 
-    pub(crate) fn preview_own(&mut self, cx: &mut Context<Self>) {
-        self.own_open = true;
-        cx.notify();
-    }
-
     pub(crate) fn preview_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.decide(true, window, cx);
     }
+}
+
+type PreviewStep =
+    Box<dyn Fn(&mut GpuiConnectAppWindow, &mut Window, &mut Context<GpuiConnectAppWindow>)>;
+
+#[allow(dead_code)]
+fn preview_steps(state: &str) -> Vec<PreviewStep> {
+    let mut steps: Vec<PreviewStep> = Vec::new();
+    let kind = match state {
+        "" | "pick" | "loading" => return steps,
+        "claude" | "chatgpt" | "openclaw" | "other" => state.to_string(),
+        "ask-unusual" => "claude".to_string(),
+        _ => "grok-bot".to_string(),
+    };
+    steps.push(Box::new(move |modal, _, cx| modal.preview_pick(&kind, cx)));
+    if state == "way" {
+        return steps;
+    }
+    let way = match state {
+        "own" => "own",
+        _ if state.starts_with("funnel") => "funnel",
+        _ => "tunnel",
+    };
+    steps.push(Box::new(move |modal, window, cx| {
+        modal.preview_way(way, window, cx)
+    }));
+    let checks = match state {
+        "funnel-allow" => 1,
+        "funnel-command" => 2,
+        "funnel-ready" => 3,
+        "funnel-hand" => 4,
+        _ => 0,
+    };
+    for _ in 0..checks {
+        steps.push(Box::new(|modal, window, cx| modal.funnel_next(window, cx)));
+    }
+    let asks = state.starts_with("ask");
+    if !(asks || matches!(state, "wrong" | "finishing" | "done" | "works")) {
+        return steps;
+    }
+    steps.push(Box::new(|modal, window, cx| {
+        modal.preview_code("h4w8pc", window, cx)
+    }));
+    if matches!(state, "ask" | "wrong") {
+        return steps;
+    }
+    steps.push(Box::new(|modal, _, cx| {
+        modal.preview_choose(1, &["shop", "website"], cx)
+    }));
+    if state == "ask-computers" {
+        steps.push(Box::new(|modal, _, cx| {
+            modal.preview_elsewhere(&[("S2", "api")], cx)
+        }));
+    }
+    if !asks {
+        steps.push(Box::new(|modal, window, cx| {
+            modal.preview_approve(window, cx)
+        }));
+    }
+    steps
 }

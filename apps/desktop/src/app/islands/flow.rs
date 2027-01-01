@@ -155,9 +155,18 @@ impl GhostexGpuiApp {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
         let ai_everywhere = settings.chief_show_on_all_spaces;
         // First in the sidebar too.
+        let shown = self.gx_store_home_shown();
         let home = [
-            (GHOSTEX_AI_STRIP, "Ghostex AI", ai_everywhere),
-            (NO_PROJECT_STRIP, ghostex_gx_core::CHATS_NAME, false),
+            (
+                GHOSTEX_AI_STRIP,
+                "Ghostex AI",
+                shown.ghostex_ai || ai_everywhere && !scope.is_active_projects(),
+            ),
+            (
+                NO_PROJECT_STRIP,
+                ghostex_gx_core::CHATS_NAME,
+                shown.no_project,
+            ),
         ];
         // The chats without a project are those of one workspace too, and in another one their strip
         // stands where it stood, like a project's.
@@ -173,9 +182,9 @@ impl GhostexGpuiApp {
             !projects.is_empty() && projects.iter().all(away)
         };
         let home = home.into_iter().filter(|(id, ..)| !elsewhere(id));
-        let home = home.map(|(id, name, everywhere)| {
+        let home = home.map(|(id, name, here)| {
             let name = ghostex_i18n::tr(name).to_string();
-            (id, name, everywhere || scope.has_home())
+            (id, name, here)
         });
         let home = home.collect::<Vec<_>>();
         let projects = list.lanes().map(|lane| {

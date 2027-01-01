@@ -66,6 +66,7 @@ pub(crate) mod model;
 pub(crate) mod model_fallback;
 mod moved_slots;
 pub(crate) mod named_by;
+pub(crate) mod next_model;
 mod process_login;
 mod usage_prices;
 mod usage_summary;

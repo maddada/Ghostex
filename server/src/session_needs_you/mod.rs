@@ -20,6 +20,7 @@
 mod answer_details;
 mod api;
 mod merge_asks;
+mod news;
 mod recent_reply;
 mod review;
 mod review_old;
@@ -44,7 +45,7 @@ pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 pub(crate) use answer_details::checked_answer_details;
 pub use api::SESSION_NEEDS_YOU_ENDPOINT;
 pub(crate) use api::{
-    add_auto_status_note_with_extras, add_ghostex_item, add_ghostex_question,
+    add_auto_status_note_with_extras, add_checked, add_ghostex_item, add_ghostex_question,
     add_ghostex_question_item, add_question_item, changed as notify_changed,
     changed_without_delta as notify_changed_without_delta, drop_ghostex_item, ghostex_item_open,
     handle_needs_you_request_with_window, highest_tag, hold_tags, hold_tags_locked,
@@ -54,6 +55,7 @@ pub(crate) use api::{
     turn_ended, update_ghostex_item, update_ghostex_question, withdraw_todos_with, GhostexQuestion,
     StatusNoteExtras,
 };
+pub(crate) use news::{is_filed, News, Stands, AUTO_CLOSED};
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
     is_approval_message, note_opened as note_review_opened, resume as resume_approvals,

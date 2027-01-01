@@ -359,7 +359,17 @@ impl Render for FrostedOverlayView {
                 None => div().into_any_element(),
             },
             FrostedOverlay::JumpDown => {
-                jump_down_button(self.chat.clone(), &p, self.tooltip_epoch.clone())
+                let ring = (chat.read(cx).status_ring_shown())
+                    .then(|| super::scroll_bottom::jump_ring(&p, cx.reduce_motion()));
+                div()
+                    .relative()
+                    .child(jump_down_button(
+                        self.chat.clone(),
+                        &p,
+                        self.tooltip_epoch.clone(),
+                    ))
+                    .children(ring)
+                    .into_any_element()
             }
         }
     }
