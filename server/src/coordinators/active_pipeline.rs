@@ -170,19 +170,11 @@ pub(super) fn outcome_numbers(
     db: &Connection,
     coord: &SessionKey,
 ) -> Result<HashSet<i64>, DomainStateError> {
-    let mut stmt = db
-        .prepare_cached("SELECT note.key FROM metadata m, json_each(m.value) note WHERE m.key = ?1")
-        .map_err(sql_error)?;
-    let keys = stmt
-        .query_map([outcome_storage_key(coord)], |row| row.get::<_, String>(0))
-        .map_err(sql_error)?;
-    let mut numbers = HashSet::new();
-    for key in keys {
-        if let Ok(number) = key.map_err(sql_error)?.parse::<i64>() {
-            numbers.insert(number);
-        }
-    }
-    Ok(numbers)
+    let notes = read_metadata(db, &outcome_storage_key(coord))?;
+    let Some(entries) = notes.as_object() else {
+        return Ok(HashSet::new());
+    };
+    Ok(entries.keys().filter_map(|key| key.parse().ok()).collect())
 }
 
 /// Runs under the work-item prune savepoint, after the DELETE has obtained the write lock.

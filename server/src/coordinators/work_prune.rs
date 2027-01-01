@@ -358,6 +358,21 @@ mod tests {
     }
 
     #[test]
+    fn damaged_notes_do_not_block_new_work_or_reserve_array_indices() {
+        for raw in ["broken", "null", "[{}, {}, {}]"] {
+            let db = db();
+            db.execute(
+                "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)",
+                params![NOTES, raw, days_ago(8)],
+            )
+            .unwrap();
+            let number = insert_new_work_item(&db, &key(), &mut item(0, 1)).unwrap();
+            assert_eq!(number, 1);
+            assert_eq!(live(&db), vec![1]);
+        }
+    }
+
+    #[test]
     fn unreadable_evidence_never_clears_notes_or_fails_a_saved_command() {
         let db = db();
         note(&db, &key(), 1);
