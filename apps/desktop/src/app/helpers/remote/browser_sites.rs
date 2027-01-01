@@ -33,6 +33,8 @@ pub(crate) struct RemoteBrowserSite {
     pub(crate) can_open: bool,
     pub(crate) detail: String,
     pub(crate) checked_at: SystemTime,
+    /// The process behind it, on this computer: what Stop ends (helpers/dev_server_stop.rs).
+    pub(crate) local_server: Option<crate::app::helpers::dev_server_stop::LocalDevServer>,
 }
 
 impl RemoteBrowserSite {
@@ -225,6 +227,7 @@ pub(crate) fn probe_browser_site(
         can_open: false,
         detail: "Web protocol unknown".into(),
         checked_at: SystemTime::now(),
+        local_server: None,
     };
     // Identify the protocol explicitly. Non-web TCP listeners remain visible as such.
     for scheme in ["http", "https"] {

@@ -6,6 +6,7 @@ use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::browser::*;
 use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::dev_server_stop::*;
 use crate::app::helpers::dev_servers::*;
 use crate::app::helpers::os_cli::notifications::*;
 use crate::app::helpers::remote::browser_sites::*;
@@ -45,6 +46,22 @@ impl MachineGroup {
     }
 }
 
+/// Where the Stop of one row is.
+enum StopStep {
+    /// The question under the row, before anything happens.
+    Asking,
+    Stopping,
+    /// Why it still runs.
+    Failed(String),
+}
+
+/// The row whose Stop was pressed; one at a time has its question open.
+struct StopOfRow {
+    key: String,
+    server: LocalDevServer,
+    step: StopStep,
+}
+
 pub(crate) struct RemoteSitesPanel {
     main_app: gpui::WeakEntity<GhostexGpuiApp>,
     groups: Vec<MachineGroup>,
@@ -54,6 +71,9 @@ pub(crate) struct RemoteSitesPanel {
     info_open: bool,
     copied: Option<(String, std::time::Instant)>,
     expanded: HashSet<String>,
+    stop: Option<StopOfRow>,
+    /// Ended from here: a scan that began before still has them.
+    stopped: Vec<LocalDevServer>,
     canceled: Arc<AtomicBool>,
 }
 
@@ -96,6 +116,8 @@ impl RemoteSitesPanel {
             info_open: false,
             copied: None,
             expanded: HashSet::new(),
+            stop: None,
+            stopped: Vec::new(),
             canceled: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -242,6 +264,7 @@ impl RemoteSitesPanel {
                         let Some(site) = site else { break work.await; };
                         let _ = this.update(cx, |panel, cx| {
                             if panel.epoch != epoch { return; }
+                            if panel.was_stopped(&site) { return; }
                             if let Some(group) = panel.groups.iter_mut().find(|group| group.local) {
                                 if let Some(existing) = group.sites.iter_mut().find(|existing| existing.port == site.port) { *existing = site; }
                                 else { group.sites.push(site); group.sites.sort_by_key(|site| site.port); }
@@ -253,6 +276,10 @@ impl RemoteSitesPanel {
             };
             let _ = this.update(cx, |panel, cx| {
                 if panel.epoch != epoch { return; }
+                let result = result.map(|mut sites: Vec<RemoteBrowserSite>| {
+                    sites.retain(|site| !panel.was_stopped(site));
+                    sites
+                });
                 panel.local_checked_at = Some(std::time::Instant::now());
                 if let Some(group) = panel.groups.iter_mut().find(|group| group.local) {
                     group.loading = false;
@@ -359,6 +386,202 @@ impl RemoteSitesPanel {
         })
         .detach();
         cx.notify();
+    }
+
+    fn was_stopped(&self, site: &RemoteBrowserSite) -> bool {
+        let server = site.local_server.as_ref();
+        server.is_some_and(|server| self.stopped.contains(server))
+    }
+
+    /// Stop on a row: opens its question, or closes it again.
+    fn ask_to_stop(&mut self, key: &str, server: &LocalDevServer, cx: &mut gpui::Context<Self>) {
+        let open = self.stop.as_ref().filter(|stop| stop.key == key);
+        match open.map(|stop| &stop.step) {
+            Some(StopStep::Stopping) => return,
+            Some(StopStep::Asking) if open.is_some_and(|stop| stop.server == *server) => {
+                self.stop = None;
+            }
+            _ => {
+                self.stop = Some(StopOfRow {
+                    key: key.to_string(),
+                    server: server.clone(),
+                    step: StopStep::Asking,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// "Stop server" in the question.
+    fn stop_server(&mut self, key: String, port: u16, cx: &mut gpui::Context<Self>) {
+        let Some(stop) = self
+            .stop
+            .as_mut()
+            .filter(|stop| stop.key == key && matches!(stop.step, StopStep::Asking))
+        else {
+            return;
+        };
+        stop.step = StopStep::Stopping;
+        let server = stop.server.clone();
+        let ended = server.clone();
+        let main_app = self.main_app.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { stop_local_dev_server(&server, port) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let failure = result.as_ref().err().cloned();
+            let shown = this.update(cx, |panel, cx| {
+                match result {
+                    Ok(()) => {
+                        panel.stopped.push(ended);
+                        panel.stop.take_if(|stop| stop.key == key);
+                        for group in panel.groups.iter_mut().filter(|group| group.local) {
+                            group.sites.retain(|site| site.port != port);
+                        }
+                        panel.refresh_local(cx);
+                    }
+                    Err(reason) => {
+                        if let Some(stop) = panel.stop.as_mut().filter(|stop| stop.key == key) {
+                            stop.step = StopStep::Failed(reason);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+            // The list was closed meanwhile.
+            if let (Err(_), Some(reason)) = (shown, failure) {
+                let _ = main_app.update(cx, |app, cx| {
+                    let title = ghostex_i18n::tr_args(
+                        "Port {port} was not stopped",
+                        &[("port", &port.to_string())],
+                    );
+                    app.dispatch_gpui_workspace_action_toast("warning", &title, &reason, cx);
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The question under a row whose Stop was pressed, then how it went.
+    fn render_stop(
+        &self,
+        key: &str,
+        site: &RemoteBrowserSite,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let stop = self.stop.as_ref().filter(|stop| stop.key == key)?;
+        let asking = matches!(stop.step, StopStep::Asking);
+        // Another server took the port while the question was open.
+        if asking && site.local_server.as_ref() != Some(&stop.server) {
+            return None;
+        }
+        let port = site.port;
+        let name = site.process.clone().unwrap_or_else(|| site.label());
+        let port_text = port.to_string();
+        let words = [("name", name.as_str()), ("port", port_text.as_str())];
+        let (title, text) = match &stop.step {
+            StopStep::Asking => (
+                ghostex_i18n::tr_args("Stop {name} on port {port}?", &words),
+                ghostex_i18n::tr_args(
+                    "Ghostex asks it to close, and ends it if it still runs after {seconds} seconds.",
+                    &[("seconds", &DEV_SERVER_CLOSE_SECONDS.to_string())],
+                ),
+            ),
+            StopStep::Stopping => (
+                ghostex_i18n::tr_args("Stopping {name} on port {port}…", &words),
+                String::new(),
+            ),
+            StopStep::Failed(reason) => (
+                ghostex_i18n::tr_args("Port {port} was not stopped", &words),
+                reason.clone(),
+            ),
+        };
+        let (press_key, close_key) = (key.to_string(), key.to_string());
+        let cancel = site_button(
+            format!("stop-cancel-{key}"),
+            if asking { "Cancel" } else { "Close" },
+        )
+        .on_click(cx.listener(move |panel, _, _, cx| {
+            panel.stop.take_if(|stop| stop.key == close_key);
+            cx.notify();
+        }));
+        Some(
+            h_flex()
+                .id(format!("stop-question-{key}"))
+                .role(gpui::Role::Group)
+                .aria_label(title.clone())
+                .w_full()
+                .items_center()
+                .gap(px(8.0))
+                // Under the row's own text, past its icon.
+                .pl(px(72.0))
+                .pr(px(8.0))
+                .py(px(9.0))
+                .border_t_1()
+                .border_color(resource_card_border())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .text_size(px(12.0))
+                        .line_height(px(16.2))
+                        .child(
+                            div()
+                                .text_color(chrome_ink().opacity(0.94))
+                                .child(crate::app::screenshot_mode::masked_string(title)),
+                        )
+                        .when(!text.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_color(chrome_ink().opacity(0.58))
+                                    .child(crate::app::screenshot_mode::masked_string(text)),
+                            )
+                        }),
+                )
+                .when(!matches!(stop.step, StopStep::Stopping), |this| {
+                    this.child(cancel)
+                })
+                .when(asking, |this| {
+                    this.child(
+                        site_button(format!("stop-confirm-{key}"), "Stop server")
+                            .text_color(chrome_color(0xe28b88, 0xb43d39))
+                            .on_click(cx.listener(move |panel, _, _, cx| {
+                                panel.stop_server(press_key.clone(), port, cx);
+                            })),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The Stop button of a row on this computer. A server Stop leaves alone says why.
+    fn render_stop_button(
+        &self,
+        key: &str,
+        server: &LocalDevServer,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let id = format!("stop-{key}");
+        if let Some(kept) = server.kept {
+            return resource_square_button(id)
+                .opacity(0.45)
+                .cursor_default()
+                .child(
+                    site_icon("titlebar/player-stop.svg", 12.0)
+                        .text_color(chrome_ink().opacity(0.65)),
+                )
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(kept.reason()).build(window, cx)
+                })
+                .into_any_element();
+        }
+        let (key, server) = (key.to_string(), server.clone());
+        site_icon_button(id, "titlebar/player-stop.svg", "Stop server")
+            .on_click(cx.listener(move |panel, _, _, cx| panel.ask_to_stop(&key, &server, cx)))
+            .into_any_element()
     }
 
     /// "…and close the dropdown", for the rows that open a site.
@@ -692,6 +915,11 @@ impl RemoteSitesPanel {
                 )
             }
         });
+        let stop_slot = group.local.then(|| {
+            let server = site.local_server.as_ref();
+            site_action_slot()
+                .children(server.map(|server| self.render_stop_button(&key, server, cx)))
+        });
         let status = match site.status_label() {
             "Login required" => "Login",
             "Certificate issue" => "Certificate",
@@ -700,7 +928,7 @@ impl RemoteSitesPanel {
         };
         let status_detail = site.status_label();
         resource_row_frame().flex_shrink_0()
-            .child(resource_row_content().child(identity).child(primary).child(secondary).children(share_slot)
+            .child(resource_row_content().child(identity).child(primary).child(secondary).children(share_slot).children(stop_slot)
                 .child(h_flex().flex_shrink_0().w(px(200.0)).gap(px(8.0))
                     .child(resource_metric(86.0).id(format!("status-{key}"))
                         .child(status_dot(color)).child(status)
@@ -711,6 +939,7 @@ impl RemoteSitesPanel {
             .when(self.expanded.contains(&key), |row| row.child(div().pb(px(8.0)).pr(px(8.0)).pl(px(64.0))
                 .text_size(px(12.0)).text_color(chrome_ink().opacity(0.58))
                 .child(format!("{}. This TCP port is listening, but the HTTP/HTTPS check did not return a web response. It may be a non-web service or still starting.", crate::app::screenshot_mode::mask_for_screen(&site.detail)))))
+            .children(self.render_stop(&key, site, cx))
             .into_any_element()
     }
 }

@@ -694,6 +694,62 @@ echo stopped
     Ok(output.trim() == "stopped")
 }
 
+/// For Stop in Dev servers: a line for each of `pids` that still runs, with its pid, `own` or
+/// `other` for whose it is, and its start, which tells it from a later process with that pid.
+pub(in crate::windows_terminal_backend) fn dev_server_process_facts(
+    pids: &[u32],
+) -> Option<String> {
+    if pids.is_empty() {
+        return None;
+    }
+    let ResolvedWindowsTerminalBackend::Wsl { distribution } =
+        resolve(super::current_preference()).ok()?
+    else {
+        return None;
+    };
+    let pids = pid_words(pids);
+    run_wsl_capture(
+        &distribution,
+        &format!(
+            r#"me="$(id -u)"
+for pid in {pids}; do
+    stat="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null)" || continue
+    case "$stat" in ""|Z*|X*) continue ;; esac
+    whose=other
+    if [ "$(stat -c %u "/proc/$pid" 2>/dev/null)" = "$me" ]; then whose=own; fi
+    printf '%s %s %s\n' "$pid" "$whose" "$(printf '%s' "$stat" | cut -d' ' -f20)"
+done
+"#
+        ),
+    )
+}
+
+/// Asks `pids` inside WSL to close, or ends them (`force`). False when WSL would not let it.
+pub(in crate::windows_terminal_backend) fn signal_dev_server(pids: &[u32], force: bool) -> bool {
+    let Ok(ResolvedWindowsTerminalBackend::Wsl { distribution }) =
+        resolve(super::current_preference())
+    else {
+        return false;
+    };
+    let signal = if force { "KILL" } else { "TERM" };
+    let pids = pid_words(pids);
+    let script = format!(
+        r#"for pid in {pids}; do
+    kill -{signal} "$pid" 2>/dev/null || [ ! -d "/proc/$pid" ] || {{ echo denied; exit 0; }}
+done
+echo sent
+"#
+    );
+    run_wsl_capture(&distribution, &script).is_some_and(|output| output.trim() == "sent")
+}
+
+fn pid_words(pids: &[u32]) -> String {
+    pids.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Sets `owners` to the pids of the WSL processes listening on `port`, read from `/proc` so it
 /// needs neither lsof nor ss.
 fn wsl_port_owners_script(port: u16) -> String {

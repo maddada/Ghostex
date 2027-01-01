@@ -264,6 +264,16 @@ pub(crate) fn source_code_server_port_owners(port: u16) -> Result<Vec<(u32, Stri
 }
 
 #[cfg(target_os = "windows")]
+pub(crate) fn dev_server_process_facts(pids: &[u32]) -> Option<String> {
+    platform::dev_server_process_facts(pids)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn signal_dev_server(pids: &[u32], force: bool) -> bool {
+    platform::signal_dev_server(pids, force)
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn end_source_code_server_port_owners(port: u16) -> Result<bool, String> {
     platform::end_source_code_server_port_owners(port)
 }

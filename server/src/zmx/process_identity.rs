@@ -841,39 +841,7 @@ fn infer_agent_id_from_process_executable(
     {
         return Some("rovodev".to_string());
     }
-    Some(
-        match executable_name.as_str() {
-            "agy" => "antigravity",
-            "amp" => "amp",
-            "claude" => "claude",
-            "codebuddy" => "codebuddy",
-            "codex" => "codex",
-            // Command Code 1.88 renames its node process to `command-code` (process.title).
-            "commandcode" | "command-code" => "command-code",
-            "copilot" => "copilot",
-            "cursor-agent" => "cursor",
-            "mastracode" => "mastra",
-            "devin" => "devin",
-            "droid" => "droid",
-            "empryo" | "em" => "empryo",
-            "freebuff" => "freebuff",
-            "dsh-tui" | "dst" => "dsh",
-            "grok" => "grok",
-            "hermes" => "hermes-agent",
-            "kimi" => "kimi",
-            "kiro-cli" => "kiro",
-            "omp" => "omp",
-            "openclaude" => "openclaude",
-            "opencode" => "opencode",
-            "pi" => "pi",
-            "qodercli" => "qoder",
-            "zcode" | "zcode-cli" => "zcode",
-            // `rovo run` ends up as the Rovo binary itself: its launchers exec `atlassian_cli_rovodev`.
-            "atlassian_cli_rovodev" | "rovo" | "rovodev" => "rovodev",
-            _ => return None,
-        }
-        .to_string(),
-    )
+    ghostex_paths::agent_programs::agent_of_program(&executable_name).map(str::to_string)
 }
 
 fn extract_agent_process_session_id(
