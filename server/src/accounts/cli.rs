@@ -201,6 +201,18 @@ pub(crate) fn account_named<'a>(
         })
 }
 
+/// The id of the saved Claude account `wanted` names, as [`account_named`] reads it.
+pub(crate) fn saved_claude_account(db: &rusqlite::Connection, wanted: &str) -> Option<String> {
+    let registry = super::store::read(db).ok()?;
+    account_named(
+        &registry,
+        &super::runtime::current_snapshot(),
+        Provider::Claude,
+        wanted,
+    )
+    .map(|account| account.id.clone())
+}
+
 /// CDXC:AgentProviders 2026-11-04 WHY:
 /// `switch-account` and `coordinator start-thread --account` name an account the same way (its number, email or id) and refuse the same ones (turned off, or not signed in on this computer), listing the accounts that would work, so the two never disagree about which account a session may use.
 /// CDXC:Coordinators 2026-11-22 DECISION:

@@ -42,5 +42,5 @@ Then do your own parts. When only the cloud is left, end your turn with one line
 
 - It asks something: answer it yourself when you can. Ask the user only when you can't.
 - It could not start, or stopped: ask the user with `ghostex needs-you add "<title>" --answer "Try again" --answer "Run it here" --recommended "Run it here"`. Don't choose for them.
-- "can't read the repository on GitHub": the user connects GitHub to that Claude account at claude.ai/code. Never accept an offer to upload the repository instead.
+- "can't read … on GitHub": Ghostex has given the user a card for connecting it, so don't ask them yourself. "Q<n>: Done" reaches you when it works; send the subworker its task again then. On "Not now", do the part here. Never accept an offer to upload the repository instead.
 - `ghostex claude-cloud status <ref>` shows its page, branch and state.
