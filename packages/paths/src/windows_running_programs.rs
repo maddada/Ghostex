@@ -106,11 +106,14 @@ fn session_programs<'a>(programs: &'a [Program], root: &str) -> Vec<&'a Program>
         .collect()
 }
 
+/// Putting a program back under its old name gets this long, whatever the moves before it took.
+const PUT_BACK_TIME: Duration = Duration::from_secs(2);
+
 /// Moves a running program's file into `folder` and puts the same file back under its old name.
-/// Until `deadline` it tries again when something holds the file; one try is always made.
+/// Until `deadline` it tries again when something holds the file.
 ///
-/// The file that goes back is there before the running one moves, so whatever fails or a virus
-/// scanner takes away in between, the installed Ghostex keeps its program.
+/// The file that goes back is there before the running one moves, so the installed Ghostex never
+/// waits for it.
 fn move_out(image: &Path, folder: &Path, deadline: Instant) -> io::Result<PathBuf> {
     let name = image
         .file_name()
@@ -121,16 +124,33 @@ fn move_out(image: &Path, folder: &Path, deadline: Instant) -> io::Result<PathBu
     let result = fs::hard_link(image, &spare)
         .or_else(|_| fs::copy(image, &spare).map(|_| ()))
         .and_then(|()| rename_until(image, &to, deadline))
-        .and_then(|()| {
-            rename_until(&spare, image, deadline).or_else(|error| {
-                fs::rename(&to, image)?;
-                Err(error)
-            })
-        });
-    let _ = fs::remove_file(&spare);
+        .and_then(|()| put_back(&spare, &to, image, Instant::now() + PUT_BACK_TIME));
+    if image.is_file() {
+        let _ = fs::remove_file(&spare);
+    }
     let _ = fs::remove_dir(&spare_folder);
     let _ = fs::remove_dir(folder);
     result.map(|()| to)
+}
+
+/// Gives `image` its file again after the running one moved to `to`. An error means the running
+/// one is back there itself, or that nothing worked and the spare stays.
+///
+/// The spare and the moved file are one file with two names, so a scanner that holds it without
+/// sharing blocks renaming both. Reading it is usually still allowed, hence the copy.
+fn put_back(spare: &Path, to: &Path, image: &Path, deadline: Instant) -> io::Result<()> {
+    let Err(error) = rename_until(spare, image, deadline) else {
+        return Ok(());
+    };
+    for from in [to, spare] {
+        if fs::copy(from, image).is_ok() {
+            return Ok(());
+        }
+    }
+    // Half a copy is no program.
+    let _ = fs::remove_file(image);
+    let _ = fs::rename(to, image);
+    Err(error)
 }
 
 fn rename_until(from: &Path, to: &Path, deadline: Instant) -> io::Result<()> {
@@ -143,6 +163,30 @@ fn rename_until(from: &Path, to: &Path, deadline: Instant) -> io::Result<()> {
     Ok(())
 }
 
+/// The name of an install's own folder in `running-programs`, from its install folder: one Windows
+/// user can have several, and uninstalling one must not touch the sessions of another.
+fn install_name(install_root: &Path) -> String {
+    // FNV-1a, the same in every version of Ghostex.
+    let hash = comparable(install_root)
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    format!("{:08x}", (hash >> 32) as u32 ^ hash as u32)
+}
+
+/// Deletes what can go in `folder`, past files that are in use.
+fn delete_what_goes(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            delete_what_goes(&entry.path());
+        } else {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let _ = fs::remove_dir(folder);
+}
+
 #[cfg(windows)]
 pub use windows::{delete_unused, end_and_delete_all, keep_running, update_keeps_sessions};
 
@@ -153,7 +197,10 @@ pub fn keep_running(_install_root: &Path) -> Vec<String> {
 
 #[cfg(windows)]
 mod windows {
-    use super::{comparable, is_inside, move_out, session_programs, Path, Program};
+    use super::{
+        comparable, delete_what_goes, install_name, is_inside, move_out, session_programs, Path,
+        Program,
+    };
     use std::{
         fs,
         path::PathBuf,
@@ -178,8 +225,11 @@ mod windows {
         },
     };
 
-    /// A virus scanner can hold a file for a moment; Update.exe gives its hook 15 seconds in all.
+    /// Update.exe gives its hook 15 seconds in all: no program starts to move after this, which
+    /// leaves time to put the last one back.
     const MOVE_TIME: Duration = Duration::from_secs(9);
+    /// A virus scanner can hold a file for a moment; the other files get their turn in between.
+    const FILE_TIME: Duration = Duration::from_secs(2);
     /// A folder this new may belong to an update that still runs.
     const UPDATE_GRACE: Duration = Duration::from_secs(10 * 60);
 
@@ -192,7 +242,8 @@ mod windows {
         }
         let root = crate::nonempty_env_path("LOCALAPPDATA")?
             .join("GhostexData")
-            .join("running-programs");
+            .join("running-programs")
+            .join(install_name(install_root));
         let outside = !is_inside(&comparable(&root), &comparable(install_root));
         (outside && volume(&root)? == volume(install_root)?).then_some(root)
     }
@@ -226,12 +277,14 @@ mod windows {
         let root = comparable(install_root);
         let deadline = Instant::now() + MOVE_TIME;
         let mut log = Vec::new();
+        let kept = comparable(&kept_root);
         for program in programs() {
-            if is_inside(&program.image, &root)
+            // After an update that failed, a new gxserver can run as the file that moved out.
+            if (is_inside(&program.image, &root) || is_inside(&program.image, &kept))
                 && program.pid != std::process::id()
                 && program.ends_with_update()
             {
-                let ended = end(program.pid);
+                let ended = end(&program, deadline);
                 log.push(format!(
                     "Ending {} ({}): {ended}",
                     program.image, program.pid
@@ -245,8 +298,8 @@ mod windows {
                 .map_or(0, |time| time.as_millis()),
             std::process::id()
         ));
-        // One program can start another while the files move, so it looks again.
-        for round in 0..3 {
+        // One program can start another while the files move, so it looks until none is left.
+        for round in 0.. {
             let programs = programs();
             let mut images: Vec<&str> = session_programs(&programs, &root)
                 .iter()
@@ -254,17 +307,31 @@ mod windows {
                 .collect();
             images.sort_unstable();
             images.dedup();
-            if images.is_empty() {
+            // An empty list of programs is one that couldn't be read.
+            if images.is_empty() && !programs.is_empty() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                log.push(format!("No time left, these end: {}", images.join(", ")));
                 break;
             }
             for (index, image) in images.into_iter().enumerate() {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
                 let image = Path::new(image);
-                let moved = move_out(image, &folder.join(format!("{round}-{index}")), deadline);
+                let moved = move_out(
+                    image,
+                    &folder.join(format!("{round}-{index}")),
+                    deadline.min(now + FILE_TIME),
+                );
                 log.push(match moved {
                     Ok(to) => format!("Sessions keep {} as {}", image.display(), to.display()),
                     Err(error) => format!("{} could not move: {error}", image.display()),
                 });
             }
+            std::thread::sleep(Duration::from_millis(50));
         }
         log
     }
@@ -279,18 +346,29 @@ mod windows {
             .collect()
     }
 
-    /// Deletes the kept folders no program runs from any more, for the app in `app_dir`. Returns how many went.
+    /// Deletes the kept folders no program runs from any more, for the app in `app_dir`, and what
+    /// Update.exe left of the versions it replaced. Returns how many kept folders went.
     pub fn delete_unused(app_dir: &Path) -> usize {
-        let Some(kept_root) = app_dir.parent().and_then(kept_root) else {
+        let Some(install_root) = app_dir.parent() else {
             return 0;
         };
+        let Some(kept_root) = kept_root(install_root) else {
+            return 0;
+        };
+        let replaced = kept_folders(&install_root.join("packages").join("VelopackTemp"));
         let folders = kept_folders(&kept_root);
-        if folders.is_empty() {
+        if folders.is_empty() && replaced.is_empty() {
             return 0;
         }
         let programs = programs();
-        if programs.is_empty() {
+        let updater = comparable(&install_root.join("Update.exe"));
+        if programs.is_empty() || programs.iter().any(|program| program.image == updater) {
             return 0;
+        }
+        // Update.exe stops deleting a replaced version at the first file it can't delete, and those
+        // are the other names of the files that sessions still run from.
+        for folder in &replaced {
+            delete_what_goes(folder);
         }
         let deleted = folders
             .iter()
@@ -308,8 +386,17 @@ mod windows {
             })
             .filter(|folder| fs::remove_dir_all(folder).is_ok())
             .count();
-        let _ = fs::remove_dir(&kept_root);
+        remove_empty(&kept_root);
         deleted
+    }
+
+    /// Removes an install's folder and the ones above it, each only when nothing is in it.
+    fn remove_empty(kept_root: &Path) {
+        for folder in kept_root.ancestors().take(3) {
+            if fs::remove_dir(folder).is_err() && folder.exists() {
+                break;
+            }
+        }
     }
 
     /// Windows refuses to open a file for writing with no sharing while a program runs from it,
@@ -343,7 +430,7 @@ mod windows {
         for _ in 0..20 {
             for program in programs() {
                 if is_inside(&program.image, &path) {
-                    end(program.pid);
+                    end(&program, Instant::now() + Duration::from_secs(3));
                 }
             }
             if fs::remove_dir_all(&kept_root).is_ok() {
@@ -351,22 +438,28 @@ mod windows {
             }
             std::thread::sleep(Duration::from_millis(250));
         }
-        // Only when nothing else is in it.
-        if let Some(parent) = kept_root.parent() {
-            let _ = fs::remove_dir(parent);
-        }
+        remove_empty(&kept_root);
     }
 
-    fn end(pid: u32) -> bool {
+    /// Ends `program` and waits for that until `deadline`. Windows gives a number out again once its
+    /// program is gone, so the one that has it now must still be the same.
+    fn end(program: &Program, deadline: Instant) -> bool {
         // SAFETY: plain Win32 calls on a handle this function opens and closes itself.
         unsafe {
-            let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+            let process = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
+                0,
+                program.pid,
+            );
             if process.is_null() {
                 return false;
             }
-            let ended = TerminateProcess(process, 1) != 0;
+            let same = created(process) == program.created
+                && path(process).is_some_and(|path| comparable(Path::new(&path)) == program.image);
+            let ended = same && TerminateProcess(process, 1) != 0;
             if ended {
-                WaitForSingleObject(process, 3_000);
+                let left = deadline.saturating_duration_since(Instant::now());
+                WaitForSingleObject(process, left.as_millis().min(3_000) as u32);
             }
             CloseHandle(process);
             ended
@@ -567,5 +660,52 @@ mod tests {
         assert!(move_out(&image, &folder.join("0-1"), Instant::now()).is_err());
         assert_eq!(fs::read_to_string(&image).unwrap(), "program");
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The running file has moved and the old name is free: each way it can get a program again.
+    #[test]
+    fn a_program_that_moved_gets_back_to_its_old_name() {
+        let folder = std::env::temp_dir().join(format!("ghostex-put-back-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (to, spare, image) = (
+            folder.join("to"),
+            folder.join("spare"),
+            folder.join("image"),
+        );
+        fs::write(&to, "program").unwrap();
+
+        // The spare can't be renamed (here: it is gone), the moved file can be read.
+        put_back(&spare, &to, &image, Instant::now()).unwrap();
+        assert_eq!(fs::read_to_string(&image).unwrap(), "program");
+        assert!(to.is_file());
+
+        // The moved file is gone, as when a scanner took it.
+        fs::remove_file(&image).unwrap();
+        fs::rename(&to, &spare).unwrap();
+        put_back(&spare, &to, &image, Instant::now()).unwrap();
+        assert_eq!(fs::read_to_string(&image).unwrap(), "program");
+
+        // Nothing can take the old name: an error, and both files are still there.
+        fs::remove_file(&image).unwrap();
+        fs::create_dir_all(image.join("full")).unwrap();
+        fs::write(&to, "program").unwrap();
+        fs::write(&spare, "program").unwrap();
+        assert!(put_back(&spare, &to, &image, Instant::now()).is_err());
+        assert!(to.is_file() && spare.is_file());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn every_install_has_its_own_folder() {
+        let name = install_name(Path::new(r"C:\Users\a b\AppData\Local\Ghostex"));
+        assert_eq!(
+            name,
+            install_name(Path::new(r"\\?\c:\users\a b\appdata\local\ghostex\"))
+        );
+        assert_ne!(
+            name,
+            install_name(Path::new(r"C:\Users\a b\AppData\Local\Ghostex 2"))
+        );
+        assert_eq!(name.len(), 8);
     }
 }
