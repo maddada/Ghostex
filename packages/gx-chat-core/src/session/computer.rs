@@ -480,6 +480,11 @@ pub(crate) fn keeps_earlier(state: &ChatState) -> bool {
     state.composer.unsent.iter().any(|unsent| unsent.waits)
 }
 
+/// Whether a message sent at `sent_at_ms` still goes by itself from this device.
+pub(crate) fn still_keeps(sent_at_ms: i64, now: i64) -> bool {
+    now - sent_at_ms < KEPT_FOR_MS
+}
+
 /// What a kept message's row says: the same as one held on another computer.
 pub(crate) fn kept_delivery(state: &ChatState, echo_id: &str) -> StartupDelivery {
     StartupDelivery {
@@ -513,8 +518,10 @@ pub(crate) fn cancel_kept(
     Some(crate::composer::delivery::edit_unsent(state, context, &row))
 }
 
-/// A new message is about to leave: what is kept for the computer goes ahead of it.
+/// A new message is about to leave: what is kept for the computer goes ahead of it, and so does
+/// what an earlier run of this chat left on its way.
 pub(crate) fn kept_go_first(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    crate::composer::unsend::keep_left_over(state, context);
     state.session.computer.try_kept_at_ms = 0.0;
     settle_kept(state, context)
 }
@@ -539,7 +546,7 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let now = context.now_millis();
     let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
     let over: Vec<String> = kept
-        .filter(|unsent| now - unsent.echo.sent_at_ms >= KEPT_FOR_MS)
+        .filter(|unsent| !still_keeps(unsent.echo.sent_at_ms, now))
         .map(|unsent| format!("{KEPT_PREFIX}{}", unsent.echo.id))
         .collect();
     if !over.is_empty() {

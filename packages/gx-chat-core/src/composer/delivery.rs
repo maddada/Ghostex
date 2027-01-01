@@ -341,50 +341,83 @@ pub(crate) fn send_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Eff
 
 /// A message still trying to reach a computer that is away, or going there again, as the record
 /// keeps it: the app may be closed before it is given to anybody ([`keep_here`]), and then it is one
-/// this device keeps. One whose pictures are still on their way comes back into the chat box.
-pub(super) fn waiting_as_kept(state: &ChatState, submission: &Submission) -> Option<UnsentSend> {
+/// this device keeps.
+pub(super) fn waiting_as_kept(
+    state: &ChatState,
+    context: &ChatContext,
+    submission: &Submission,
+) -> Option<UnsentSend> {
     // The ones behind the first wait for the same connection.
     let head = state.composer.submitting.as_ref();
-    let waits = (submission.resend
+    let waits = submission.resend
         || head.is_some_and(|head| head.retry.is_some())
-        || crate::session::computer::holds_sends(state))
-        && delivering(submission)
+        || crate::session::computer::holds_sends(state);
+    (waits && delivering(submission))
+        .then(|| as_kept(state, context, submission))
+        .flatten()
+}
+
+/// A message that has not been delivered yet, as one this device keeps ([`keep_here`]). `None` for
+/// one it can't send by itself later: one whose pictures are still on their way, or that was
+/// pressed away.
+pub(super) fn as_kept(
+    state: &ChatState,
+    context: &ChatContext,
+    submission: &Submission,
+) -> Option<UnsentSend> {
+    let sends = !submission.handoff
         && !submission.cancelled
         && matches!(
             submission.mode,
             SubmissionMode::Send | SubmissionMode::Queue
         )
+        && (submission.phases.iter())
+            .any(|phase| matches!(phase, SendPhase::SendText | SendPhase::QueueText))
         && submission.attaching.is_none()
+        && !submission.typed_text().trim().is_empty()
         && crate::composer::side_chat::side_chat_question(&submission.text).is_none();
-    let id = submission.send_request_id.as_deref().filter(|_| waits)?;
+    let id = submission.send_request_id.as_deref().filter(|_| sends)?;
+    if crate::composer::queue_early::holds(state, Some(id))
+        && !crate::composer::queue_early::is_paused(state, submission)
+    {
+        return None;
+    }
     let echo = match submission.pending_id.as_deref() {
         Some(pending_id) => {
             let mut sends = state.pending.sends.iter();
             sends.find(|entry| entry.id == pending_id)?.clone()
         }
         // One that queues has no bubble until it waits here.
-        None => PendingSend {
-            id: format!("queue:{id}"),
-            queued_prompt_id: None,
-            startup_delivery: None,
-            text: submission.typed_text().to_string(),
-            image_paths: submission.image_paths.clone(),
-            sent_at_ms: submission.unanswered_since?,
-            after_message_id: None,
-            after_message_timestamp: submission.unanswered_since,
-            matching_occurrence: None,
-            matching_after_timestamp: None,
-            sent_while_working: false,
-            shell_command: false,
-            left_queue_at_ms: None,
-            awaiting_attachments: false,
-            card: None,
-        },
+        None => queued_echo(
+            id,
+            submission.typed_text(),
+            &submission.image_paths,
+            submission
+                .unanswered_since
+                .unwrap_or_else(|| context.now_millis()),
+        ),
     };
     let mut unsent = as_unsent(state, submission, echo);
     unsent.away = true;
     unsent.waits = crate::session::computer::keeps(state, &unsent);
     unsent.waits.then_some(unsent)
+}
+
+/// The bubble of a message that queues, for when it waits on this device.
+pub(super) fn queued_echo(
+    id: &str,
+    typed: &str,
+    image_paths: &[String],
+    sent_at_ms: i64,
+) -> PendingSend {
+    PendingSend {
+        id: format!("queue:{id}"),
+        text: typed.to_string(),
+        image_paths: image_paths.to_vec(),
+        sent_at_ms,
+        after_message_timestamp: Some(sent_at_ms),
+        ..PendingSend::default()
+    }
 }
 
 /// Moves a permanently refused combined answer resend into `state.composer.unsent` so its sibling
@@ -484,9 +517,22 @@ pub(crate) struct KeptUnsent {
 }
 
 impl KeptUnsent {
-    /// Whether it goes by itself, and whether the agent may have it.
-    pub(crate) fn mark(&self) -> (bool, bool) {
-        (self.waits, self.uncertain)
+    /// What may change of it while it is on the record: whether it goes by itself, whether the agent
+    /// may have it, and whether it is paused there.
+    pub(crate) fn mark(&self) -> (bool, bool, bool) {
+        (self.waits, self.uncertain, self.paused)
+    }
+
+    pub(crate) fn sent_at_ms(&self) -> i64 {
+        self.row.sent_at_ms
+    }
+
+    /// A message of an earlier run that this device sends again. A call with it may have left.
+    pub(crate) fn may_have_arrived(self) -> Self {
+        Self {
+            uncertain: true,
+            ..self
+        }
     }
 
     pub(crate) fn of(unsent: &UnsentSend) -> Self {

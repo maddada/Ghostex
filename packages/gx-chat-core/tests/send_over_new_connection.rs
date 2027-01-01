@@ -2117,12 +2117,12 @@ fn a_message_that_was_refused_everywhere_waits_behind_a_kept_one() {
         if story.last().is_none_or(|(_, last)| *last != now) {
             story.push((second, now));
         }
-        if phone.called(Hold) >= 2 && phone.kept().len() == 2 {
+        // Rows say the same while another computer is still asked to hold them.
+        if phone.out.is_empty() && phone.kept().len() == 2 {
             break;
         }
         phone.wait(1_000.0);
     }
-    phone.lose_all();
     assert_eq!(phone.kept(), ["message 0", "message 1"], "{story:#?}");
     let before = phone.ids(Send).len();
     phone.computer.answered_at_ms = Some(phone.now_ms);
