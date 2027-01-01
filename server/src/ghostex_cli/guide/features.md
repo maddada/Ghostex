@@ -593,8 +593,8 @@ Tamper-evident hash-chained log of every sensitive action on this computer (pair
 Lets any agent apply requested Ghostex changes (settings, features, default models, closing unused projects, Spaces, computer names, wake-on-LAN) with a full undoable history.
 
 - **Open / enable**: Always available. Review or undo in **Settings > Agent Permissions > What agents did** (phone: **Settings > Computer > Agent Permissions**).
-- **Key capabilities**: Three actions always show an **Approve/Deny** card: changing coordinator thread models / low-usage behavior, turning a feature/extension on, and waking a sleeping computer. Other allowed changes apply immediately with one-click **Undo**.
-- **CLI & settings**: `ghostex changes [--since today|30d]`, `ghostex changes undo <n>`, `ghostex features [on|off <name>]`, `ghostex coordinator setup threads|low-usage`, `ghostex agents default|show|hide`, `ghostex projects close|reopen [--dry-run]`, `ghostex spaces`, `ghostex notifications clear`, `ghostex open-page <page>`, `ghostex computers wake|reconnect|rename|icon`, `ghostex phones`.
+- **Key capabilities**: Three actions always show an **Approve/Deny** card: changing coordinator thread models (one or a list in order) / going on with the next model / low-usage behavior, turning a feature/extension on, and waking a sleeping computer. Other allowed changes apply immediately with one-click **Undo**.
+- **CLI & settings**: `ghostex changes [--since today|30d]`, `ghostex changes undo <n>`, `ghostex features [on|off <name>]`, `ghostex coordinator setup threads|case|carry-on|low-usage`, `ghostex agents default|show|hide`, `ghostex projects close|reopen [--dry-run]`, `ghostex spaces`, `ghostex notifications clear`, `ghostex open-page <page>`, `ghostex computers wake|reconnect|rename|icon`, `ghostex phones`.
 - **Gotchas**: Approvals, sign-ins, passwords, pairing, spending limit resets, and thread-location rules remain owner-only; cleared notifications cannot be undone.
 
 ---

@@ -13580,5 +13580,15 @@
   "You can change what it may do, or remove it, on this page at any time.": "できることの変更や削除は、いつでもこのページで行えます。",
   "signed in": "サインイン済み",
   "Next page": "次のページ",
-  "Previous page": "前のページ"
+  "Previous page": "前のページ",
+  "Add another model": "別のモデルを追加",
+  "Add model": "モデルを追加",
+  "Go on with the next model": "次のモデルで続ける",
+  "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.": "コーディネーターが大規模な作業のスレッドを開始するときに使うエージェント、モデル、エフォート。モデルを追加すると、余裕のある最初のモデルが使われます。ghostex coordinator start-thread --work large でも使えます。",
+  "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.": "難しく集中を要する、通常の種類の作業に使うエージェント、モデル、エフォート。モデルを追加すると、余裕のある最初のモデルが使われます。ghostex coordinator start-thread --work focused でも使えます。",
+  "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.": "簡単な作業に使うエージェント、モデル、エフォート。モデルを追加すると、余裕のある最初のモデルが使われます。ghostex coordinator start-thread --work simple でも使えます。",
+  "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "作業の種類ごとに、コーディネーターがスレッドを開始するときに使うもの。余裕のある最初のモデルが使われます。コーディネーターが別のものを使うのは、あなたが頼んだときだけです。",
+  "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "作業中にスレッドのモデルの使用枠がなくなると、スレッドはリストの次のモデルで続けます。オフの場合は待機し、カードで選びます。",
+  "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "1種類の作業に複数のモデルがある場合: 作業中にスレッドのモデルの使用枠がなくなると、スレッドはリストの次のモデルで続けます。オフの場合は待機し、カードで選びます。ghostex coordinator setup carry-on on|off でも使えます。",
+  "then": "次に"
 }

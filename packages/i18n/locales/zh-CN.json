@@ -13582,5 +13582,15 @@
   "You can change what it may do, or remove it, on this page at any time.": "你可以随时在此页面上更改它的权限或将其移除。",
   "signed in": "已登录",
   "Next page": "下一页",
-  "Previous page": "上一页"
+  "Previous page": "上一页",
+  "Add another model": "添加另一个模型",
+  "Add model": "添加模型",
+  "Go on with the next model": "用下一个模型继续",
+  "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.": "协调器为大型工作启动线程时使用的智能体、模型和推理强度。可添加更多模型，由第一个有余量的接手。也可使用 ghostex coordinator start-thread --work large。",
+  "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.": "用于困难、需要专注的工作（最常见的类型）的智能体、模型和推理强度。可添加更多模型，由第一个有余量的接手。也可使用 ghostex coordinator start-thread --work focused。",
+  "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.": "用于简单工作的智能体、模型和推理强度。可添加更多模型，由第一个有余量的接手。也可使用 ghostex coordinator start-thread --work simple。",
+  "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "协调器为每种工作启动线程时使用的模型。由第一个有余量的模型接手。只有在你要求时，协调器才会使用其他模型。",
+  "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "线程的模型在工作中用完额度时，线程会用列表中的下一个模型继续。关闭后，线程会等待，由你在它的卡片上选择。",
+  "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "一种工作有多个模型时：线程的模型在工作中用完额度时，线程会用列表中的下一个模型继续。关闭后，线程会等待，由你在它的卡片上选择。也可使用 ghostex coordinator setup carry-on on|off。",
+  "then": "然后"
 }

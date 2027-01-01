@@ -13575,5 +13575,15 @@
   "You can change what it may do, or remove it, on this page at any time.": "Was sie darf, können Sie jederzeit auf dieser Seite ändern. Dort können Sie sie auch entfernen.",
   "signed in": "angemeldet",
   "Next page": "Nächste Seite",
-  "Previous page": "Vorherige Seite"
+  "Previous page": "Vorherige Seite",
+  "Add another model": "Weiteres Modell hinzufügen",
+  "Add model": "Modell hinzufügen",
+  "Go on with the next model": "Mit dem nächsten Modell weitermachen",
+  "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.": "Der Agent, das Modell und der Aufwand, mit denen ein Koordinator einen Thread für große Arbeit startet. Fügen Sie weitere Modelle hinzu, und das erste mit freiem Kontingent bekommt sie. Auch ghostex coordinator start-thread --work large.",
+  "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.": "Der Agent, das Modell und der Aufwand für schwierige, konzentrierte Arbeit, die übliche Art. Fügen Sie weitere Modelle hinzu, und das erste mit freiem Kontingent bekommt sie. Auch ghostex coordinator start-thread --work focused.",
+  "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.": "Der Agent, das Modell und der Aufwand für einfache Arbeit. Fügen Sie weitere Modelle hinzu, und das erste mit freiem Kontingent bekommt sie. Auch ghostex coordinator start-thread --work simple.",
+  "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "Womit ein Koordinator für jede Art von Arbeit einen Thread startet. Das erste Modell mit freiem Kontingent bekommt ihn. Ein Koordinator verwendet nur dann etwas anderes, wenn Sie ihn darum bitten.",
+  "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "Wenn das Modell eines Threads während der Arbeit aufgebraucht ist, macht der Thread mit dem nächsten Modell seiner Liste weiter. Ausgeschaltet wartet er, und Sie wählen auf seiner Karte.",
+  "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "Bei mehreren Modellen für eine Art von Arbeit: Wenn das Modell eines Threads während der Arbeit aufgebraucht ist, macht der Thread mit dem nächsten Modell seiner Liste weiter. Ausgeschaltet wartet er, und Sie wählen auf seiner Karte. Auch ghostex coordinator setup carry-on on|off.",
+  "then": "dann"
 }

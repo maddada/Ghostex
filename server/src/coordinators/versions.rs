@@ -383,6 +383,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "fa2d91c089c33a1c",
         changes: "- For routine work, use a lighter matching panel case or the simple-work pick. When the user allows a lighter model or effort, you can choose it for that launch. Keep the saved default.\n- Stop asking workers for progress checks while builds or tests run. Their background tools report completion to them. Use typed waits and let Ghostex wake you when the last dependency clears.",
     },
+    CoordinatorRelease {
+        version: "2.63",
+        instructions: "fb7bd76a586c8299",
+        changes: "- **Several models for a kind of work:** each kind in Settings > Coordinators, and each Control panel case, can name up to six models in order. `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one by itself; say either in one line. When the user asks, set a list with `ghostex coordinator setup threads <large|focused|simple> --models \"<agent> <model> <effort>, ...\"` or `ghostex coordinator setup case <number|default> --models \"...\"`, and going on by itself with `ghostex coordinator setup carry-on <on|off>`. Pass `--agent` or `--model` only when the user named one for this work: such a thread stops at its limit and asks.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

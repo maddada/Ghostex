@@ -549,11 +549,12 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 
 ### Thread models
 
-- **Large and complex work** `coordinatorWork-large` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.
-- **Hard, focused work** `coordinatorWork-focused` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.
-- **Simple work** `coordinatorWork-simple` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.
+- **Large and complex work** `coordinatorWork-large` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.
+- **Hard, focused work** `coordinatorWork-focused` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.
+- **Simple work** `coordinatorWork-simple` (Settings UI row without a settings key; use `ghostex settings open`): The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.
 ### When usage runs low
 
+- **Go on with the next model** `coordinatorCarryOn` (Settings UI row without a settings key; use `ghostex settings open`): With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.
 - **When an agent runs low** `coordinatorLowUsage` (Settings UI row without a settings key; use `ghostex settings open`): Switch agent, Ask me or Wait for reset: what new threads do once every account of the agent they use has little room left.
 - **Switch to** `coordinatorLowUsageAgent` (Settings UI row without a settings key; use `ghostex settings open`): With Switch agent: the agent new threads move to, on its model and effort for each kind of work.
 ### Where threads run

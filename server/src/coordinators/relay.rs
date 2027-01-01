@@ -279,7 +279,9 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             }
             // Another agent would take the chat off an account that keeps it apart.
             if kind == "account" && !crate::accounts::store::keeps_apart(current) {
-                if let Some(offer) = switch_agent_offer(provider) {
+                let offer = next_model_offer(&card["notice"]["accountWait"])
+                    .or_else(|| switch_agent_offer(provider));
+                if let Some(offer) = offer {
                     card["switchAgent"] = offer;
                 }
             }
@@ -297,6 +299,12 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             && !answerable_on_screen(&card["notice"])
         {
             return None;
+        }
+    }
+    // An agent without saved accounts offers the next model of the thread's list alone.
+    if kind == "account" && card.get("switchAgent").is_none() {
+        if let Some(offer) = next_model_offer(&card["notice"]["quotaWait"]) {
+            card["switchAgent"] = offer;
         }
     }
     // An Any ACP agent's own name, so the card names it as its chat does. Optional: a client
@@ -334,6 +342,22 @@ fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Valu
         .then(|| json!({ "agentId": agent_id, "label": label, "inPlace": true }))
 }
 
+/// The next model of the thread's own list, from its limit card (accounts/next_model.rs).
+fn next_model_offer(wait: &Value) -> Option<Value> {
+    let next = &wait["nextModel"];
+    Some(json!({
+        "agentId": next["agentId"].as_str()?,
+        "label": next["label"].as_str()?,
+        "inPlace": true,
+    }))
+}
+
+/// "Codex" for `codex`, as a message to a coordinator names an agent.
+fn agent_label(agent_id: &str) -> String {
+    let name = crate::sidebar_hud::default_agent_name(agent_id).unwrap_or(agent_id);
+    name.strip_suffix(" CLI").unwrap_or(name).to_string()
+}
+
 /// A thread's title as its coordinator's cards name it.
 pub fn thread_title_of(session: &Value) -> String {
     super::endpoint::session_title_of(session)
@@ -341,11 +365,7 @@ pub fn thread_title_of(session: &Value) -> String {
 
 /// What the coordinator (or lead) is told once the same thread goes on with the agent picked on its
 /// limit card.
-pub fn switched_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
-    let label = match agent_id {
-        "codex" => "Codex",
-        _ => "Claude",
-    };
+pub fn switched_agent_message(thread_ref: &str, thread_title: &str, label: &str) -> String {
     format!(
         "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts were out of room. The same thread goes on with {label} now, and Ghostex told it to carry on. Its task, folder, branch and work item stay as they are, so there is nothing to do: its next report comes as usual."
     )
@@ -353,10 +373,7 @@ pub fn switched_agent_message(thread_ref: &str, thread_title: &str, agent_id: &s
 
 /// What a lead is told when the user picks Switch to <agent> on a linked worker's limit card.
 pub fn switch_agent_lead_message(worker_ref: &str, worker_title: &str, agent_id: &str) -> String {
-    let label = match agent_id {
-        "codex" => "Codex",
-        _ => "Claude",
-    };
+    let label = agent_label(agent_id);
     format!(
         "The user picked \"Switch to {label}\" on the usage limit card of worker {worker_ref} (\"{worker_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on in a new {label} worker: read what it did (`ghostex read-session-chat {worker_ref}`), then `ghostex lead start {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Close the old one with `ghostex agents close {worker_ref}` when ready."
     )
@@ -364,10 +381,7 @@ pub fn switch_agent_lead_message(worker_ref: &str, worker_title: &str, agent_id:
 
 /// What the coordinator is told when the user picks Switch to <agent> on a thread's limit card.
 pub fn switch_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
-    let label = match agent_id {
-        "codex" => "Codex",
-        _ => "Claude",
-    };
+    let label = agent_label(agent_id);
     format!(
         "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on now in a new {label} thread: read what it did (`ghostex read-session-chat {thread_ref}`), then `ghostex coordinator start-thread --agent {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Move its work item to the new thread, then close the old one with `ghostex agents close {thread_ref}`."
     )

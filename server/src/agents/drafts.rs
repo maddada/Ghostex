@@ -595,6 +595,10 @@ pub(crate) fn switch_draft_agent(
             create_params.insert(key.to_string(), value.clone());
         }
     }
+    let models_key = crate::coordinators::THREAD_MODELS_KEY;
+    if let Some(models) = session.pointer(&format!("/runtimeSettings/{models_key}")) {
+        create_params.insert(models_key.to_string(), models.clone());
+    }
     // CDXC:AgentProviders 2026-09-16 DECISION:
     // User: switching Codex to Claude or Claude to Codex must choose the same account as launching the target agent from the sidebar button.
     // A draft whose Run on row picked a box keeps that box when the new agent can run in one; its

@@ -13577,5 +13577,15 @@
   "You can change what it may do, or remove it, on this page at any time.": "Neler yapabileceğini istediğiniz zaman bu sayfadan değiştirebilir ya da uygulamayı buradan kaldırabilirsiniz.",
   "signed in": "oturum açık",
   "Next page": "Sonraki sayfa",
-  "Previous page": "Önceki sayfa"
+  "Previous page": "Önceki sayfa",
+  "Add another model": "Başka model ekle",
+  "Add model": "Model ekle",
+  "Go on with the next model": "Sonraki modelle devam et",
+  "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.": "Bir koordinatörün büyük işler için iş parçacığı başlattığı ajan, model ve efor. Daha fazla model ekleyin; işi, yeri olan ilk model alır. Ayrıca ghostex coordinator start-thread --work large.",
+  "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.": "Zor, odaklı işler (olağan tür) için ajan, model ve efor. Daha fazla model ekleyin; işi, yeri olan ilk model alır. Ayrıca ghostex coordinator start-thread --work focused.",
+  "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.": "Basit işler için ajan, model ve efor. Daha fazla model ekleyin; işi, yeri olan ilk model alır. Ayrıca ghostex coordinator start-thread --work simple.",
+  "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.": "Koordinatörün her tür iş için bir iş parçacığını neyle başlattığı. İşi, yeri olan ilk model alır. Koordinatör yalnızca siz istediğinizde başkasını kullanır.",
+  "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.": "Bir iş parçacığının modeli çalışırken tükendiğinde, iş parçacığı listesindeki sonraki modelle devam eder. Kapalıyken bekler ve siz kartından seçersiniz.",
+  "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.": "Bir iş türü için birden çok model varsa: bir iş parçacığının modeli çalışırken tükendiğinde, iş parçacığı listesindeki sonraki modelle devam eder. Kapalıyken bekler ve siz kartından seçersiniz. Ayrıca ghostex coordinator setup carry-on on|off.",
+  "then": "sonra"
 }

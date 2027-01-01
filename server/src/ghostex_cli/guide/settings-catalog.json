@@ -12081,7 +12081,7 @@
     {
       "key": "coordinatorWork-large",
       "title": "Large and complex work",
-      "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.",
+      "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work large.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "models",
@@ -12092,7 +12092,7 @@
     {
       "key": "coordinatorWork-focused",
       "title": "Hard, focused work",
-      "subtitle": "The agent, model and effort for hard, focused work, the usual kind. Also ghostex coordinator start-thread --work focused.",
+      "subtitle": "The agent, model and effort for hard, focused work, the usual kind. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work focused.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "models",
@@ -12103,11 +12103,22 @@
     {
       "key": "coordinatorWork-simple",
       "title": "Simple work",
-      "subtitle": "The agent, model and effort for simple work. Also ghostex coordinator start-thread --work simple.",
+      "subtitle": "The agent, model and effort for simple work. Add more models and the first with room gets it. Also ghostex coordinator start-thread --work simple.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "models",
       "sectionTitle": "Thread models",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorCarryOn",
+      "title": "Go on with the next model",
+      "subtitle": "With several models for a kind of work: when a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card. Also ghostex coordinator setup carry-on on|off.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "lowUsage",
+      "sectionTitle": "When usage runs low",
       "type": "ui",
       "agentWritable": false
     },

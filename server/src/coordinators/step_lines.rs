@@ -238,6 +238,28 @@ pub(crate) fn note_answer(db: &Connection, key: &SessionKey, id: &str, title: &s
     note(db, key, id, Some(row));
 }
 
+/// Keeps that `thread` went on with another model of its list (accounts/next_model.rs).
+pub(crate) fn note_next_model(db: &Connection, thread: &Value, text: &str) {
+    let id = |key: &str| thread[key].as_str().unwrap_or_default();
+    let Ok(Some(link)) = super::records::read_thread(db, id("projectId"), id("sessionId")) else {
+        return;
+    };
+    let key = (
+        link.coordinator_project_id.clone(),
+        link.coordinator_session_id.clone(),
+    );
+    let of = format!("model:{}", link.session_id);
+    let row = Pending {
+        kind: Kind::Step,
+        of: of.clone(),
+        title: clip(&clean(&super::thread_title_of(thread)), TITLE_MAX_CHARS),
+        text: clip(text, TEXT_MAX_CHARS),
+        at: now_ms(),
+        threads: vec![link.session_id.clone()],
+    };
+    note(db, &key, &of, Some(row));
+}
+
 /// Puts `row` in the place of what waits for the same item, or takes that away.
 fn note(db: &Connection, key: &SessionKey, of: &str, row: Option<Pending>) {
     if !matches!(read_coordinator(db, &key.0, &key.1), Ok(Some(_))) || !is_on(db, key) {
