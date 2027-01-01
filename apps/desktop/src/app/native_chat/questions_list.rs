@@ -608,7 +608,10 @@ impl NativeChatView {
             state
         });
         // Words kept from last time come back selected, so typing starts a new search.
+        #[cfg(not(ghostex_web))]
         crate::app::native_docs::actions::focus_and_select_all(&input, window);
+        #[cfg(ghostex_web)]
+        input.update(cx, |state, cx| state.focus(window, cx));
         let subscription =
             cx.subscribe_in(&input, window, |chat, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
