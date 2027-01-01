@@ -46,21 +46,9 @@ Get-Process WWAHost,UserOOBEBroker,CloudExperienceHost* -ErrorAction SilentlyCon
 Set-Content "$D\warm.md" 'warm'; for($i=0;$i -lt 8;$i++){ $p=Start-Process notepad.exe -ArgumentList "$D\warm.md" -PassThru; Start-Sleep 4; $new=@(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object Path -like '*WindowsApps*'); if($new){ break }; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force }
 Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 Start-Process explorer.exe "shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"; Start-Sleep 4; Click
-Agent 'g' '1'; Write-In 'hops'; ToConsole '{ENTER}'; State 'g: Enter before saving (expect: waits)'; Click; Keys '^s'; ToConsole '{ENTER}'; State 'g: saved, Enter (expect: hops, goes on)'
-$env:EDITOR_CMD="'C:\Program Files\Git\usr\bin\vim.exe'"; Agent 'h'; $env:EDITOR_CMD=$null; ToConsole 'iyeast {ESC}'; $s=$clock.ElapsedMilliseconds; $w=[W]::All() | Where-Object { $_ -like '*VIM*' -or $_ -like '*harness.exe*' -or $_ -like '*VIM*' } | Select-Object -First 1; "      console: $w"; [void][W]::SetForegroundWindow([IntPtr][long]$w.Split('|')[0]); [Windows.Forms.SendKeys]::SendWait(':wq{ENTER}'); $s=$clock.ElapsedMilliseconds; [void]$runs['h'].WaitForExit(15000); State "h: vim, back $($clock.ElapsedMilliseconds-$s) ms after :wq (expect: yeast, goes on)"
-Agent 'i'; Write-In 'barley'; Keys '^s'; Keys '^w'; Start-Sleep 2; State 'i: as before, tab closed (expect: barley, goes on)'
-Agent 'a'; Write-In 'oat'; State 'a typed'; Keys '^s'; State 'a saved'; Keys '^w'; Start-Sleep 2; State 'a: tab closed (expect: oat, goes on)'
-Agent 'b'; Write-In 'corn'; CloseWindow; State 'b: window closed, not saved (expect: waits)'; ToConsole '^g'; State 'b: Ctrl+G (expect: Notepad is back with *b)'; Click; Keys '^s'; Keys '^w'; Start-Sleep 2; State 'b: saved, tab closed (expect: corn, goes on)'
-Agent 'c'; Write-In 'bean'; CloseWindow; ToConsole '{ESC}'; State 'c: closed, not saved, Esc (expect: old text, goes on)'
-Agent 'd' '1'; State 'd: a start that ends at once (expect: waits)'; Write-In 'rice'; Keys '^s'; State 'd saved (expect: waits)'; CloseWindow; State 'd: window closed (expect: rice, goes on)'
-Agent 'e' '1'; Write-In 'malt'; Keys '^s'; ToConsole '{ENTER}'; State 'e: saved, Enter in the terminal (expect: malt, goes on)'
-Agent 'f' $null 'pwsh.exe'; Write-In 'wheat'; Keys '^s'; State 'f: PowerShell 7, saved (expect: waits)'; Keys '^w'; Start-Sleep 2; State 'f: tab closed (expect: wheat, goes on)'
-function KeysGot($n){ if(Test-Path "$D\$n.md.keys"){ "      $($n): " + (Get-Content -Raw "$D\$n.md.keys") } else { "      $($n): no key list" } }
-Agent 'j' $null $null 'node'; Write-In 'pear'; CloseWindow; State 'j: agent like Claude, window closed unsaved (expect: waits)'; ToConsole '^g'; Say "in front after Ctrl+G: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })"; Click; Keys '^s'; Keys '^w'; Start-Sleep 4; State 'j: saved, tab closed (expect: pear, goes on)'; KeysGot 'j'
-Agent 'k' $null $null 'node'; Write-In 'plum'; CloseWindow; ToConsole '{ESC}'; Start-Sleep 2; State 'k: unsaved, Esc (expect: old text, goes on)'; KeysGot 'k'
-Agent 'l' '1' $null 'raw'; Write-In 'fig'; ToConsole '{UP}'; State 'l: terminal left in key-sequence mode, arrow key (expect: waits)'; Click; Keys '^s'; ToConsole '{ENTER}'; Start-Sleep 2; State 'l: saved, Enter (expect: fig, goes on)'; KeysGot 'l'
-Agent 'n' '1' $null 'raw'; Write-In 'lime'; ToConsole '{ESC}'; Start-Sleep 2; State 'n: same mode, a real Esc (expect: old text, goes on)'
-CloseWindow; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-Agent 'm'; State 'm: FIRST Notepad, old tabs come back'; Write-In 'date'; Keys '^s'; Keys '^w'; Start-Sleep 3; State 'm: saved, only its tab closed (expect: date, goes on)'
-$adv='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Say "HideFileExt was: [$((Get-ItemProperty $adv -ErrorAction SilentlyContinue).HideFileExt)]"; Set-ItemProperty $adv HideFileExt 1 -Type DWord; Get-Process explorer,notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 6
-Agent 'o'; State 'o: endings hidden in Explorer'; Write-In 'kiwi'; CloseWindow; State 'o: window closed unsaved (expect: waits)'; ToConsole '{ESC}'; State 'o: Esc (expect: old text, goes on)'
+function Shot($t){ $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$t.png"); "      in front: $([W]::All() | Where-Object { $_.Split('|')[0] -eq [string][W]::GetForegroundWindow() })" }
+$adv='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Say "HideFileExt: [$((Get-ItemProperty $adv).HideFileExt)]"
+Agent 'p'; Write-In 'kiwi'; State 'p: typed'; Shot 'p-typed'; CloseWindow; State 'p: window closed unsaved (expect: waits)'; ToConsole '{ESC}'; State 'p: Esc (expect: old text, goes on)'
+Get-Process explorer,notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 6
+Agent 'o'; Write-In 'kiwi'; State 'o: after the Explorer restart, typed'; Shot 'o-typed'; CloseWindow; State 'o: window closed unsaved (expect: waits)'; Shot 'o-closed'
+Agent 'q'; Write-In 'kiwi'; State 'q: once more, typed'; Shot 'q-typed'; CloseWindow; State 'q: window closed unsaved (expect: waits)'; ToConsole '{ESC}'; State 'q: Esc (expect: old text, goes on)'
