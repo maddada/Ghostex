@@ -402,6 +402,12 @@ fn dispatch_action(
                 crate::extras::search::close(&mut state.extras.search);
                 Vec::new()
             }
+            // A chat that opens where its reader left off says so once, as its screen appears.
+            ActionKind::ReaderPlace => {
+                let up = action.param("up").and_then(serde_json::Value::as_bool);
+                state.messages.older.reader_up = up == Some(true);
+                Vec::new()
+            }
             // The app tells a chat of an answer still on its way as it opens it, and only then.
             ActionKind::InboxAnswer => {
                 crate::extras::inbox_catch_up::elsewhere::note(state, context, action);

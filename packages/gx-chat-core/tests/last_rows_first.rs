@@ -149,6 +149,11 @@ struct Phone {
 
 impl Phone {
     fn open(first: Option<u32>, saved: Option<String>) -> Self {
+        Self::open_where_left(first, saved, false)
+    }
+
+    /// `up`: the screen says at once that the reader left off further up.
+    fn open_where_left(first: Option<u32>, saved: Option<String>, up: bool) -> Self {
         let mut phone = Self {
             core: ChatCore::new(),
             now: T0,
@@ -164,6 +169,9 @@ impl Phone {
             ..Default::default()
         };
         phone.event(Event::Start(Box::new(start)));
+        if up {
+            phone.act(json!({"type": "readerPlace", "up": true}));
+        }
         phone.event(Event::ComposerBootRead(Box::default()));
         phone.event(Event::RetainedSnapshotLoaded { value: saved });
         phone
@@ -463,9 +471,12 @@ fn a_reader_further_up_keeps_the_saved_rows_until_the_others_are_in() {
     before.wait(60_000.0);
     let there = before.rows();
     let later = Computer::new(&[12; 36]);
-    for up in [false, true] {
-        let mut phone = Phone::open(Some(FIRST as u32), before.saved.clone());
-        phone.act(json!({"type": "readerPlace", "up": up}));
+    for (up, at_once) in [(false, false), (true, false), (true, true)] {
+        let saved = before.saved.clone();
+        let mut phone = Phone::open_where_left(Some(FIRST as u32), saved, at_once);
+        if !at_once {
+            phone.act(json!({"type": "readerPlace", "up": up}));
+        }
         phone.answer(&later);
         assert_eq!(phone.rows().starts_with(&there), up);
         phone.act(json!({"type": "loadOlder"}));
