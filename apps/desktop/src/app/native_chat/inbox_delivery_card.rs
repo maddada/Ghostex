@@ -163,11 +163,12 @@ impl NativeChatView {
         );
         let opens = if !link.is_empty() {
             thread_bubble::Opens::PullRequest
-        } else if page["url"].is_string()
-            || session.is_object()
-            || self.dock_key_of_item(&item).is_some()
-        {
-            thread_bubble::Opens::Here
+        } else if page["url"].is_string() {
+            thread_bubble::Opens::Here(thread_bubble::OPEN_PAGE)
+        } else if self.dock_key_of_item(&item).is_some() {
+            thread_bubble::Opens::Here("Open it in the Inbox")
+        } else if session.is_object() {
+            thread_bubble::Opens::Here(thread_bubble::OPEN_CHAT)
         } else {
             thread_bubble::Opens::Nothing
         };

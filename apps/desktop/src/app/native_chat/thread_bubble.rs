@@ -43,6 +43,8 @@ const UNDER_INSET: f32 = 4.0;
 const ARROW_SIZE: f32 = 15.0;
 /// How far the arrow moves under the pointer.
 const ARROW_MOVES: f32 = 2.0;
+pub(super) const OPEN_CHAT: &str = "Open the chat";
+pub(super) const OPEN_PAGE: &str = "Open the page";
 const BUBBLE_GROUP: &str = "thread-bubble";
 /// Between two bubbles with nothing between them.
 const BUBBLE_GAP: f32 = 9.0;
@@ -68,8 +70,8 @@ fn holds_bubbles(item: &TranscriptItem) -> bool {
 /// What a click on a bubble opens.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Opens {
-    /// Something in Ghostex: a chat, a Live page, a card of the Inbox.
-    Here,
+    /// Something in Ghostex, as its tooltip says: a chat, a Live page, a card of the Inbox.
+    Here(&'static str),
     /// A pull request.
     PullRequest,
     Nothing,
@@ -130,42 +132,49 @@ pub(super) fn words(
     p: &ChatAppearance,
 ) -> AnyElement {
     let s = p.scale;
-    let arrow = match opens {
-        Opens::Here => Some("titlebar/chevron-right.svg"),
-        Opens::PullRequest => Some("titlebar/arrow-up-right.svg"),
-        Opens::Nothing => None,
+    let (arrow, tip) = match opens {
+        Opens::Here(tip) => (Some("titlebar/chevron-right.svg"), tip),
+        Opens::PullRequest => (Some("titlebar/arrow-up-right.svg"), "Open the pull request"),
+        Opens::Nothing => (None, ""),
     };
+    let ink = p.foreground;
     div()
         .flex()
-        .items_center()
+        .items_start()
         .min_w_0()
-        .gap(px(10.0 * s))
+        .gap(px(8.0 * s))
         .px(px(PADDING_X * s))
         .py(px(PADDING_Y * s))
+        // Its own tooltip says what it is, so the rest of the bubble has the one of the click.
+        .children(lead.map(|lead| div().flex_shrink_0().pt(px(2.0 * s)).child(lead)))
         .child(
             div()
+                .id("thread-bubble-opens")
                 .flex()
-                .items_start()
-                .flex_shrink(1.0)
+                .items_center()
+                .flex_grow_1()
                 .min_w_0()
-                .gap(px(8.0 * s))
-                .children(lead.map(|lead| div().flex_shrink_0().pt(px(2.0 * s)).child(lead)))
-                .child(div().min_w_0().child(words)),
-        )
-        .children(arrow.map(|arrow| {
-            let ink = p.foreground;
-            svg()
-                .path(arrow)
-                .size(px(ARROW_SIZE * s))
-                .flex_shrink_0()
-                .ml_auto()
-                .relative()
-                .left(px(0.0))
-                .text_color(p.card_muted)
-                .group_hover(BUBBLE_GROUP, move |style| {
-                    style.text_color(ink).left(px(ARROW_MOVES * s))
+                .gap(px(10.0 * s))
+                .when(!tip.is_empty(), |words| {
+                    words.tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(tip).build(window, cx)
+                    })
                 })
-        }))
+                .child(div().min_w_0().child(words))
+                .children(arrow.map(|arrow| {
+                    svg()
+                        .path(arrow)
+                        .size(px(ARROW_SIZE * s))
+                        .flex_shrink_0()
+                        .ml_auto()
+                        .relative()
+                        .left(px(0.0))
+                        .text_color(p.card_muted)
+                        .group_hover(BUBBLE_GROUP, move |style| {
+                            style.text_color(ink).left(px(ARROW_MOVES * s))
+                        })
+                })),
+        )
         .into_any_element()
 }
 
@@ -302,7 +311,7 @@ impl NativeChatView {
             cx,
         );
         let opens = if session.is_object() {
-            Opens::Here
+            Opens::Here(OPEN_CHAT)
         } else {
             Opens::Nothing
         };
