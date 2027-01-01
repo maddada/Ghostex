@@ -537,6 +537,39 @@ const tapWhileAhead = (
   },
 });
 
+/** Away for 5 min on a slow line, then another chat is tapped 0.1 s behind the first messages that try the line, or 3.3 s after the return. */
+const tapAfterReturn = (dead: boolean): Case => ({
+  title: `400 kbit/s and 300 ms: back in front after 5 min, old connection ${dead ? 'silently dead' : 'still alive'}, a chat tapped about 3 s later`,
+  route: 'tailscale',
+  async run(lab, phone, sent) {
+    slowWay(lab);
+    const other = lab.computer.sessions[1]!;
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('start');
+    phone.tell('ahead', { chats: lab.computer.sessions });
+    await phone.event('list.fresh', LIMIT);
+    await Bun.sleep(1500);
+    await sleep(lab, phone, 300_000, dead);
+    const answer = lab.marker('answer');
+    lab.computer.appendAnswer(other, `Something new: ${answer}`);
+    const told = Date.now();
+    phone.tell('active');
+    const { at: from } = await phone.event('app.resume', 10, told);
+    // 0.1 s behind the first messages that try the line; an app that doesn't try it yet is tapped when the others do.
+    const asked = await phone.maybe('ahead.asks', Math.max(0, from + 3300 - Date.now()) / 1000, from);
+    await Bun.sleep(Math.max(0, (asked === null ? from + 3300 : asked.at + 100) - Date.now()));
+    phone.tell('open', { chat: other, marker: answer });
+    const { at: tap } = await phone.event('chat.open', 10, from);
+    const [listFresh, chatSaved, chatFresh] = await Promise.all([
+      after(phone, 'list.fresh', from),
+      after(phone, 'chat.painted', tap),
+      after(phone, 'chat.live', tap),
+    ]);
+    const sendAccepted = await send(lab, phone, sent);
+    return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted };
+  },
+});
+
 /** Three tabs over a slow line, and a tap on one of the two beside while the last rows of the other are read. */
 const tapWhileBesideReads: Case = {
   title: '400 kbit/s and 300 ms: a tab tapped while the last rows of another are read',
@@ -879,37 +912,8 @@ const cases: Record<string, Case> = {
       return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
     },
   },
-  '4u': {
-    title: '400 kbit/s and 300 ms: back in front after 5 min on a new connection, a chat tapped about 3.3 s later',
-    route: 'tailscale',
-    async run(lab, phone, sent) {
-      slowWay(lab);
-      const other = lab.computer.sessions[1]!;
-      phone.tell('watch', { title: lab.change().title });
-      phone.tell('start');
-      phone.tell('ahead', { chats: lab.computer.sessions });
-      await phone.event('list.fresh', LIMIT);
-      await Bun.sleep(1500);
-      await sleep(lab, phone, 300_000, true);
-      const answer = lab.marker('answer');
-      lab.computer.appendAnswer(other, `Something new: ${answer}`);
-      const told = Date.now();
-      phone.tell('active');
-      const { at: from } = await phone.event('app.resume', 10, told);
-      // 0.1 s behind the first messages that try the line; an app that doesn't try it yet is tapped when the others do.
-      const asked = await phone.maybe('ahead.asks', Math.max(0, from + 3300 - Date.now()) / 1000, from);
-      await Bun.sleep(Math.max(0, (asked === null ? from + 3300 : asked.at + 100) - Date.now()));
-      phone.tell('open', { chat: other, marker: answer });
-      const { at: tap } = await phone.event('chat.open', 10, from);
-      const [listFresh, chatSaved, chatFresh] = await Promise.all([
-        after(phone, 'list.fresh', from),
-        after(phone, 'chat.painted', tap),
-        after(phone, 'chat.live', tap),
-      ]);
-      const sendAccepted = await send(lab, phone, sent);
-      return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted };
-    },
-  },
+  '4u': tapAfterReturn(true),
+  '4v': tapAfterReturn(false),
   '5': {
     title: 'Wi-Fi to mobile data with a chat open, over Tailscale',
     route: 'tailscale',
