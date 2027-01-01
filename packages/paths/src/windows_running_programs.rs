@@ -79,7 +79,8 @@ fn comparable(path: &Path) -> String {
     path.trim_end_matches('\\').to_lowercase()
 }
 
-/// The programs in `root` that sessions need: every wmx, and whatever runs below one.
+/// The programs in `root` that sessions need: every wmx, and whatever runs below one. What lies
+/// right in `root` is Update.exe and the start link, also when a session started them.
 fn session_programs<'a>(programs: &'a [Program], root: &str) -> Vec<&'a Program> {
     let below_wmx = |program: &Program| {
         let mut current = program;
@@ -101,7 +102,13 @@ fn session_programs<'a>(programs: &'a [Program], root: &str) -> Vec<&'a Program>
     programs
         .iter()
         .filter(|program| {
-            is_inside(&program.image, root) && !program.ends_with_update() && below_wmx(program)
+            is_inside(&program.image, root)
+                && program
+                    .image
+                    .rsplit_once('\\')
+                    .is_some_and(|(folder, _)| folder != root)
+                && !program.ends_with_update()
+                && below_wmx(program)
         })
         .collect()
 }
@@ -665,6 +672,8 @@ mod tests {
                 "ROOT\\current\\resources\\native\\gxserver.exe",
             ),
             program(36, 31, r"ROOT\current\ghostex.exe", "ghostex.exe"),
+            // The updater, started from a session.
+            program(37, 31, r"ROOT\update.exe", "ROOT\\Update.exe apply"),
             // A host that an earlier update moved out, and what runs below it.
             program(
                 40,
