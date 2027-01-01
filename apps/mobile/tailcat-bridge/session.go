@@ -58,7 +58,8 @@ func (f *forward) renewSession() {
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
 	answered := make(chan struct{}, 1)
-	for wait := min(sessionAgain(f.roundTrip()), sessionAgainMax); ; wait *= 2 {
+	most := max(sessionAgainMax, f.answerTime()*5/4+100*time.Millisecond)
+	for wait := min(sessionAgain(f.roundTrip()), most); ; wait *= 2 {
 		f.client.RenewSession()
 		asked := time.Now()
 		go func() {

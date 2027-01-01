@@ -37,6 +37,10 @@ import (
 const (
 	labEchoPort   = 22
 	labSecondPort = 58744
+
+	// labAskLarge as the first byte of a message asks the computer for labLargeAnswer bytes; everything else comes back.
+	labAskLarge    = 'L'
+	labLargeAnswer = 90_000
 )
 
 // lab is one computer behind one relay.
@@ -114,7 +118,17 @@ func (l *lab) startServer() {
 			}
 			return func(c net.Conn) {
 				defer c.Close()
-				_, _ = io.Copy(c, c)
+				buf := make([]byte, 32<<10)
+				for {
+					n, err := c.Read(buf)
+					answer := buf[:n]
+					if n > 0 && buf[0] == labAskLarge {
+						answer = make([]byte, labLargeAnswer)
+					}
+					if _, werr := c.Write(answer); err != nil || werr != nil {
+						return
+					}
+				}
 			}
 		},
 	}
@@ -241,8 +255,12 @@ func (c *linkConn) isCut() bool {
 
 func (c *linkConn) pump(from, to net.Conn) {
 	buf := make([]byte, 32<<10)
+	trace := os.Getenv("LAB_TRACE") != ""
 	for {
 		n, err := from.Read(buf)
+		if trace {
+			log.Printf("LINK %s from the phone %v, cut %v: %d bytes, %v", c.a.RemoteAddr(), from == c.a, c.isCut(), n, err)
+		}
 		c.link.waitHeld()
 		if c.isCut() {
 			// Silent: read on so nothing backs up, deliver nothing, close nothing.
@@ -320,7 +338,7 @@ func (l *pausableLink) lose(on bool) {
 	table := fmt.Sprintf("inet lab%d", l.port())
 	rules := "delete table " + table + "\n"
 	if on {
-		rules = fmt.Sprintf("table %s {\nchain gap {\ntype filter hook input priority 0;\ntcp dport %d drop\ntcp sport %d drop\n}\n}\n", table, l.port(), l.port())
+		rules = fmt.Sprintf("table %s {\ncounter tries {\n}\ncounter sent {\n}\nchain gap {\ntype filter hook input priority 0;\ntcp dport %d tcp flags & (syn|ack) == syn counter name tries\ntcp dport %d counter name sent\ntcp dport %d drop\ntcp sport %d drop\n}\n}\n", table, l.port(), l.port(), l.port(), l.port())
 	}
 	nft := exec.Command("nft", "-f", "-")
 	nft.Stdin = strings.NewReader(rules)

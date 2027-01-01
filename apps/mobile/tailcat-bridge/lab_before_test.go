@@ -1,16 +1,22 @@
 package tailcatbridge
 
 import (
+	"expvar"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
 // Times that mean the same on the bridge of 15.1 and on this one; run each on both to compare.
+
+// labFirst is how long the first answer through a new tunnel may take, also at 600 ms a hop.
+const labFirst = 30 * time.Second
 
 func report(t *testing.T, what string, d, rtt time.Duration) {
 	t.Helper()
@@ -27,7 +33,7 @@ func TestLabColdStart(t *testing.T) {
 		port := mustStart(t, l, "cold")
 		ready := time.Since(start)
 		c := dialEcho(t, port)
-		echo(t, c, 10*time.Second)
+		echo(t, c, labFirst)
 		report(t, "cold: tunnel ready", ready, rtt)
 		report(t, "cold: first byte answered", time.Since(start), rtt)
 		c.Close()
@@ -44,7 +50,7 @@ func TestLabRedialOnDeadRelayLink(t *testing.T) {
 	rtt := loopbackRTT(t)
 	time.Sleep(time.Second)
 	port := mustStart(t, l, "redial")
-	echo(t, dialEcho(t, port), 10*time.Second)
+	echo(t, dialEcho(t, port), labFirst)
 	for range 3 {
 		l.link.cut()
 		start := time.Now()
@@ -61,7 +67,7 @@ func TestLabRedialAfterHelperRestart(t *testing.T) {
 	rtt := loopbackRTT(t)
 	time.Sleep(time.Second)
 	port := mustStart(t, l, "restart")
-	echo(t, dialEcho(t, port), 10*time.Second)
+	echo(t, dialEcho(t, port), labFirst)
 	for range 2 {
 		l.restartServer()
 		time.Sleep(time.Second)
@@ -108,6 +114,17 @@ func TestLabSilence(t *testing.T) {
 	usePhoneKey(t)
 	shift, _ := time.ParseDuration(os.Getenv("LAB_SHIFT") + "ms")
 	lengths := []int{3, 5, 8, 10, 12, 14, 17, 20}
+	// LAB_LENGTHS="5 12 20" measures those alone.
+	if only := strings.Fields(os.Getenv("LAB_LENGTHS")); len(only) > 0 {
+		lengths = nil
+		for _, one := range only {
+			seconds, err := strconv.Atoi(one)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lengths = append(lengths, seconds)
+		}
+	}
 	// LAB_STALLS=<seconds> stalls the whole network instead, for a single length.
 	stalls, _ := strconv.Atoi(os.Getenv("LAB_STALLS"))
 	if stalls > 0 {
@@ -118,7 +135,7 @@ func TestLabSilence(t *testing.T) {
 	for i, seconds := range lengths {
 		l, id, lasts := newLab(t, int64(940+i)), fmt.Sprintf("silence%d", i), time.Duration(seconds)*time.Second+shift
 		c := dialEcho(t, mustStart(t, l, id))
-		echo(t, c, 10*time.Second)
+		echo(t, c, labFirst)
 		all.Add(1)
 		go func() {
 			defer all.Done()
@@ -159,4 +176,13 @@ func TestLabSilence(t *testing.T) {
 		}()
 	}
 	all.Wait()
+	var dropped strings.Builder
+	if counts, ok := expvar.Get("derp_packets_dropped").(interface{ WritePrometheus(io.Writer, string) }); ok {
+		counts.WritePrometheus(&dropped, "")
+	}
+	for _, line := range strings.Split(dropped.String(), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasSuffix(line, " 0") {
+			t.Logf("COUNT dropped by the relays: %s", line)
+		}
+	}
 }

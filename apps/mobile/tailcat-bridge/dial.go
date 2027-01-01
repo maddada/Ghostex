@@ -322,6 +322,7 @@ func settle(f *forward) {
 	close(f.ready)
 	if err == nil {
 		go reportLinkPath(f)
+		go f.meetRelay()
 		go rememberRelay(f.token)
 	}
 }

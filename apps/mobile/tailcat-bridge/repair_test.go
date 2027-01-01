@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -52,6 +53,9 @@ func TestEngineFieldsAreThere(t *testing.T) {
 	}
 	if !client.SessionSince(before) {
 		t.Fatal("the session ping was answered in the old session")
+	}
+	if n := dropUnsent(client.system().MagicSock.Get()); n != 1 {
+		t.Fatalf("%d relay connections would end with their close: magicsock.Conn no longer has mu or activeDerp.c, or derphttp.Client no longer mu or netConn", n)
 	}
 	if heard := client.RelayHeard(); heard.IsZero() || time.Since(heard) > 20*time.Second {
 		t.Fatalf("the relay was last heard at %v", heard)
@@ -99,8 +103,91 @@ func TestOfflineStopsDiallingTheRelay(t *testing.T) {
 	if now := l.link.dialCount(); now != dials {
 		t.Fatalf("%d relay dials without a network", now-dials)
 	}
+
+	// A dial may still try; what it began ends with it.
+	t.Cleanup(func() { networkGone.Store(false) })
+	l.link.refuse(true)
+	if got := readCheck(t, "airplane"); got.Alive {
+		t.Fatal("it answers without a network")
+	}
+	time.Sleep(300 * time.Millisecond)
+	dials = l.link.dialCount()
+	time.Sleep(3 * time.Second)
+	if now := l.link.dialCount(); now != dials {
+		t.Fatalf("%d relay dials without a network after a check", now-dials)
+	}
+	l.link.refuse(false)
 	NetworkChanged(true)
 	echo(t, c, 10*time.Second)
+}
+
+func TestKnocksGetFewerWithTheTimeAway(t *testing.T) {
+	tries := 0
+	for at := time.Duration(0); at < time.Minute; tries++ {
+		at += knockPause(time.Now().Add(-at))
+	}
+	if tries < 60 || tries > 110 {
+		t.Fatalf("%d tries in the first minute", tries)
+	}
+	if pause := knockPause(time.Now()); pause != knockEvery {
+		t.Fatalf("the first pause is %v", pause)
+	}
+}
+
+// countedPings is a tunnel nothing comes through, which counts what a check sends into it.
+type countedPings struct {
+	lateRelay
+	pings, hellos atomic.Int32
+}
+
+func (c *countedPings) Ping(ctx context.Context) (tailcat.PingResult, error) {
+	c.hellos.Add(1)
+	return c.lateRelay.Ping(ctx)
+}
+
+func (c *countedPings) SessionPing(ctx context.Context) error {
+	c.pings.Add(1)
+	return c.lateRelay.SessionPing(ctx)
+}
+
+func TestLongCheckSendsFewPings(t *testing.T) {
+	var c *countedPings
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		c = &countedPings{lateRelay: lateRelay{deafTunnel: deafTunnel{tunnel: before(id, token, k)}}}
+		return c
+	}
+	t.Cleanup(func() { newTunnel = before })
+	l := newLab(t, 943)
+	usePhoneKey(t)
+	echo(t, dialEcho(t, mustStart(t, l, "few")), 10*time.Second)
+	f := currentForward(t, "few")
+	keepRelayAway(t, true)
+	f.forgetAnswer()
+	c.deaf.Store(true)
+	c.pings.Store(0)
+	c.hellos.Store(0)
+	start := time.Now()
+	if got := readCheck(t, "few"); got.Alive {
+		t.Fatal("it answers")
+	}
+	pings, hellos, took := c.pings.Load(), c.hellos.Load(), time.Since(start)
+	if most := int32(2*pingsAhead + took/pingLater); pings < pingsAhead || pings > most || hellos > 2*pingsAhead {
+		t.Fatalf("%d pings and %d hellos in %v", pings, hellos, took)
+	}
+}
+
+func TestEveryWaitLeavesTimeForAnAnswer(t *testing.T) {
+	for _, trip := range []time.Duration{30, 300, 900, 1800} {
+		trip *= time.Millisecond
+		f := &forward{}
+		for _, note := range []func(){func() { f.noteHello(3 * trip) }, func() { f.noteRoundTrip(trip) }} {
+			note()
+			if f.checkLimit() <= trip || f.repairWait() <= 2*trip {
+				t.Errorf("an answer takes %v: a check waits %v, a repair %v", trip, f.checkLimit(), f.repairWait())
+			}
+		}
+	}
 }
 
 // heedNetworkDown makes the library go by SetNetworkUp, as on a phone; in a test it takes the network for up. The
@@ -714,7 +801,7 @@ func TestRelayThatJustCameBackIsNotDroppedAgain(t *testing.T) {
 	echo(t, c, 10*time.Second)
 	f := currentForward(t, "late")
 	keepRelayAway(t, true)
-	limit := repairLimit(f.roundTrip())
+	limit := f.repairWait()
 	f.forgetAnswer()
 	f.relinkedAt = time.Now().Add(-5 * time.Second)
 	r.deaf.Store(true)
@@ -733,7 +820,7 @@ func TestRelayThatJustCameBackIsNotDroppedAgain(t *testing.T) {
 func keepRelayAway(t *testing.T, lost bool) (back func()) {
 	t.Helper()
 	before, reached := knockRelay, make(chan struct{})
-	knockRelay = func(ctx context.Context, _ []string, knocks chan<- knocked) {
+	knockRelay = func(ctx context.Context, _ []string, _ *relayGap, knocks chan<- knocked) {
 		k := knocked{lost: lost}
 		select {
 		case <-reached:
@@ -764,6 +851,11 @@ func countedTunnel(t *testing.T, l *lab, id string) (*deafTunnel, *forward) {
 	t.Cleanup(func() { c.Close() })
 	echo(t, c, 10*time.Second)
 	f := currentForward(t, id)
+	for end := time.Now().Add(5 * time.Second); !f.relayMet.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no knock got through to the relay")
+		}
+	}
 	f.forgetAnswer()
 	return d, f
 }
@@ -774,10 +866,98 @@ func TestStalledRelayConnectionIsKept(t *testing.T) {
 	d, f := countedTunnel(t, l, "stall")
 	back := keepRelayAway(t, false)
 	l.link.hold(true)
-	time.AfterFunc(quickCheckLimit(f.roundTrip())+500*time.Millisecond, func() { l.link.hold(false); back() })
+	time.AfterFunc(f.checkLimit()+500*time.Millisecond, func() { l.link.hold(false); back() })
 	if got := readCheck(t, "stall"); !got.Alive || got.Repaired || d.relinks.Load() != 0 {
 		t.Fatalf("after a stall: %+v, %d repairs", got, d.relinks.Load())
 	}
+}
+
+func TestRelayConnectionIsKeptWhileOnlyTheRelayStalls(t *testing.T) {
+	l := newLab(t, 944)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "busy")
+	l.link.hold(true)
+	// Long enough for a second check: one waits for its own limit and two repairs.
+	lasts := f.checkLimit() + 2*f.repairWait() + time.Second
+	time.AfterFunc(lasts, func() { l.link.hold(false) })
+	start := time.Now()
+	if _, err := f.check(f.ctx, false, 1); !errors.Is(err, errSilent) {
+		t.Fatalf("the first check ended with %v", err)
+	}
+	if _, err := f.check(f.ctx, false, 1); err != nil {
+		t.Fatalf("the second check: %v", err)
+	}
+	if took, n := time.Since(start), d.relinks.Load(); n != 0 || took > lasts+500*time.Millisecond {
+		t.Fatalf("%d repairs, answered %v after a stall of %v began", n, took, lasts)
+	}
+}
+
+func TestUnwatchedGapLeavesTheLibraryTrying(t *testing.T) {
+	l := newLab(t, 948)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "left")
+	keepRelayAway(t, true)
+	l.link.cut()
+	began := time.Now()
+	if _, err := f.check(f.ctx, false, 1); !errors.Is(err, errSilent) || d.relinks.Load() != 0 {
+		t.Fatalf("the check ended with %v after %d repairs", err, d.relinks.Load())
+	}
+	for end := time.Now().Add(gapUnwatched + 3*time.Second); d.relinks.Load() == 0 || !d.RelayHeard().After(began); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("still dead after %d repairs", d.relinks.Load())
+		}
+	}
+}
+
+func TestLinksAreMadeAgainWhereNoKnockEverGotThrough(t *testing.T) {
+	l := newLab(t, 947)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "unmet")
+	keepRelayAway(t, true)
+	f.relayMet.Store(false)
+	l.link.cut()
+	if got := readCheck(t, "unmet"); !got.Alive || d.relinks.Load() != 1 {
+		t.Fatalf("%+v after %d repairs", got, d.relinks.Load())
+	}
+}
+
+func TestDialGoesOutWithTheRepairNotAfterIt(t *testing.T) {
+	l := newLab(t, 946)
+	usePhoneKey(t)
+	d, f := countedTunnel(t, l, "beside")
+	// No check ever gets its answer, so only a dial that does not wait for one comes through.
+	d.deaf.Store(true)
+	l.link.cut()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	conn, err := f.dial(ctx, labEchoPort)
+	if err != nil {
+		t.Fatalf("%v after %d repairs", err, d.relinks.Load())
+	}
+	defer conn.Close()
+	echo(t, conn, 5*time.Second)
+	if n := d.relinks.Load(); n != 1 {
+		t.Fatalf("%d repairs", n)
+	}
+}
+
+func TestGreetTellsWhetherTheRelaySpeaks(t *testing.T) {
+	l := newLab(t, 945)
+	relay := relayAddresses(l.address)[0]
+	for _, silent := range []bool{false, true} {
+		l.link.hold(silent)
+		conn, err := net.Dial("tcp", relay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		if got := greet(ctx, conn, relay); got == silent {
+			t.Errorf("silent %v: greeted %v", silent, got)
+		}
+		cancel()
+		conn.Close()
+	}
+	l.link.hold(false)
 }
 
 func TestDeadRelayConnectionIsMadeAgainOnceTheRelayIsBack(t *testing.T) {
@@ -788,7 +968,7 @@ func TestDeadRelayConnectionIsMadeAgainOnceTheRelayIsBack(t *testing.T) {
 	l.link.cut()
 	checked := make(chan tunnelCheck, 1)
 	go func() { checked <- readCheck(t, "gone") }()
-	time.Sleep(quickCheckLimit(f.roundTrip()) + 500*time.Millisecond)
+	time.Sleep(f.checkLimit() + 500*time.Millisecond)
 	if n := d.relinks.Load(); n != 0 {
 		t.Fatalf("repaired %d times without a relay", n)
 	}
@@ -836,19 +1016,18 @@ func TestKnockTellsAStallFromALoss(t *testing.T) {
 	}{
 		{"always there", 0, false, knocked{}},
 		{"a loss", gap, false, knocked{lost: true}},
-		{"a stall", gap, true, knocked{}},
+		{"a stall", gap, true, knocked{held: true}},
+		{"only the relay stalls", gap, true, knocked{held: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			back := time.Now().Add(c.gap)
-			dial := func(ctx context.Context, address string) error {
-				if address == "unreachable" {
-					return errors.New("no route")
-				}
+			relayOnly := strings.HasPrefix(c.name, "only")
+			waits := func(ctx context.Context, stalls bool) error {
 				ctx, cancel := context.WithTimeout(ctx, knockWait)
 				defer cancel()
 				answer := time.After(trip)
-				if gone := time.Until(back); gone > 0 {
+				if gone := time.Until(back); gone > 0 && stalls {
 					answer = nil
 					if c.held {
 						answer = time.After(gone + trip)
@@ -861,19 +1040,34 @@ func TestKnockTellsAStallFromALoss(t *testing.T) {
 					return ctx.Err()
 				}
 			}
+			dial := func(ctx context.Context, address string) (net.Conn, error) {
+				if address == "unreachable" {
+					return nil, errors.New("no route")
+				}
+				if err := waits(ctx, !relayOnly); err != nil {
+					return nil, err
+				}
+				conn, _ := net.Pipe()
+				return conn, nil
+			}
+			greet := func(ctx context.Context, _ net.Conn, _ string) bool { return waits(ctx, true) == nil }
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			knocks := make(chan knocked, 1)
-			knock(ctx, []string{"relay", "unreachable"}, knocks, dial)
+			knock(ctx, []string{"relay", "unreachable"}, &relayGap{since: time.Now(), usual: trip}, knocks, dial, greet)
 			select {
 			case got := <-knocks:
+				if got.sent.IsZero() {
+					t.Fatal("it does not say when it was sent")
+				}
+				got.sent = time.Time{}
 				if got != c.want {
 					t.Fatalf("%+v instead of %+v", got, c.want)
 				}
 			default:
 				t.Fatal("it gave up")
 			}
-			if took := time.Since(back); took > trip+2*knockEvery+knockLook+100*time.Millisecond {
+			if took := time.Since(back); took > 2*trip+2*knockEvery+knockLook+100*time.Millisecond {
 				t.Fatalf("noticed %v after the relay was back", took)
 			}
 		})

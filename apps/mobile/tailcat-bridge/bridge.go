@@ -132,10 +132,16 @@ type forward struct {
 	// checking is the check of this tunnel that runs now (repair.go).
 	checkMu  sync.Mutex
 	checking *checkRun
+	// checks counts them. Guarded by checkMu.
+	checks int
+	// relinked is closed when a check makes the links again. Guarded by checkMu.
+	relinked chan struct{}
 	// relinkedAt is when a check last made the links again. Only the check that runs touches it.
 	relinkedAt time.Time
-	// relayAway is whether the last check ended with the relay out of reach. Only the check that runs touches it.
-	relayAway bool
+	// relayAway is the gap the last check ended in, nil when the relay could be reached. Only the check that runs touches it.
+	relayAway *relayGap
+	// relayMet is whether a knock got through to the relay on this network before (meetRelay).
+	relayMet atomic.Bool
 
 	// lastDialErr is the most recent per-connection dial failure, cleared on the
 	// next successful dial. It has its own mutex so a dial never waits behind a
@@ -148,6 +154,8 @@ type forward struct {
 	// it came.
 	rtt        time.Duration
 	answeredAt time.Time
+	// onlyHello is whether rtt is still the hello's, which holds the way to the relay too.
+	onlyHello bool
 	// heardAt is when the computer last sent something through one of conns.
 	heardAt time.Time
 }
@@ -184,8 +192,35 @@ func (f *forward) noteRoundTrip(d time.Duration) {
 	if f.rtt > 0 {
 		d = min(d, max(2*f.rtt, 200*time.Millisecond))
 	}
-	f.rtt = d
+	f.rtt, f.onlyHello = d, false
 	f.answeredAt = time.Now()
+}
+
+// noteSlowly keeps an answer that took at most d, the way to the relay included.
+func (f *forward) noteSlowly(d time.Duration) {
+	if known := f.answerTime(); known > 0 {
+		d = min(d, known)
+	}
+	f.noteRoundTrip(d)
+}
+
+// noteHello keeps how long the first hello of a new tunnel took.
+func (f *forward) noteHello(d time.Duration) {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	f.rtt, f.onlyHello = d, true
+	f.answeredAt = time.Now()
+}
+
+// answerTime is how long an answer through the tunnel takes on this line at least, as far as known. Connecting to the
+// relay takes at least twice as long as the answer after it.
+func (f *forward) answerTime() time.Duration {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	if f.onlyHello {
+		return f.rtt / 3
+	}
+	return f.rtt
 }
 
 // justAnswered reports whether the tunnel proved itself so recently that asking
@@ -520,7 +555,7 @@ func rendezvous(f *forward) error {
 		case a := <-answers:
 			running--
 			if a.err == nil {
-				f.noteRoundTrip(a.took)
+				f.noteHello(a.took)
 				f.awaitSession()
 				log.Printf("tailcat[%s]: peer reachable in %v", f.id, elapsed(start))
 				return nil
