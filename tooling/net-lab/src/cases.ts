@@ -452,6 +452,38 @@ async function noNetworkFor(lab: Lab, phone: Phone, ms: number): Promise<number>
   return lab.wifi(phone, true);
 }
 
+/**
+ * The app starts on a slow line, and a chat that wasn't open before is tapped this long after the fresh list: about when
+ * an app that reads chats ahead does so. The run goes on until 25 s after the list, for what is read ahead later.
+ */
+const tapAfterList = (title: string, laterMs: number, slow: (lab: Lab) => void): Case => ({
+  title,
+  route: 'tailscale',
+  async run(lab, phone, sent) {
+    slow(lab);
+    const other = lab.computer.sessions[1]!;
+    const answer = lab.marker('answer');
+    lab.computer.appendAnswer(other, `Something new: ${answer}`);
+    phone.tell('watch', { title: lab.change().title });
+    phone.tell('start');
+    phone.tell('ahead', { chats: lab.computer.sessions });
+    const { at: from } = await phone.event('app.start', 30);
+    const listSaved = await after(phone, 'list.painted', from);
+    const listFresh = await after(phone, 'list.fresh', from);
+    if (listFresh === null) return { listSaved, listFresh };
+    await Bun.sleep(Math.max(0, from + listFresh + laterMs - Date.now()));
+    phone.tell('open', { chat: other, marker: answer });
+    const { at: tap } = await phone.event('chat.open', 10, from);
+    const [chatSaved, chatFresh] = await Promise.all([
+      after(phone, 'chat.painted', tap),
+      after(phone, 'chat.live', tap),
+    ]);
+    const sendAccepted = await send(lab, phone, sent);
+    await Bun.sleep(Math.max(0, from + listFresh + 25_000 - Date.now()));
+    return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
+  },
+});
+
 /** The same steps with this round trip to the computer from the start of the app on, over the Wi-Fi at home and over mobile data. */
 const onSlowLine = (one: Case, roundTrip: number): Case => ({
   ...one,
@@ -1076,6 +1108,14 @@ const cases: Record<string, Case> = {
   ),
   '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) =>
     lab.network.cable('wifi', { delay: 25, mbit: 0.4 })
+  ),
+  '9a': tapAfterList(
+    'Cold start and a chat tapped 3.4 s after the list, everything at 400 kbit/s and 300 ms',
+    3400,
+    slowWay
+  ),
+  '7a6': tapAfterList('Cold start and a chat tapped 3.4 s after the list, 600 ms round trip', 3400, (lab) =>
+    lab.slowLine(600)
   ),
   '9t': startWith('Cold start, Tailscale alone at 100 kbit/s, Easy Connect fast', 'tailscale', (lab) =>
     lab.slowTailscale(0.1)

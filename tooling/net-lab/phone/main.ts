@@ -153,6 +153,27 @@ const commands: Record<string, (args: any) => unknown> = {
     lookAtList();
     lookAtChat();
   },
+  /** Says what the app reads of these chats before anybody opens one: their rows, or a whole chat that runs hidden. */
+  async ahead({ chats }: { chats: Chat[] }) {
+    while (!app.useMachinesStore.getState().hydrated) await Bun.sleep(5);
+    const machine = app.useMachinesStore.getState().machines[0];
+    const rowsOfChat = (chat: Chat) => app.readPaintedChat(machine.id, app.rustChatKey({ machine, ...chat }));
+    const before = new Set(chats.filter((chat) => rowsOfChat(chat) !== null));
+    const whole = new Set<Chat>();
+    bun.setInterval(() => {
+      for (const chat of chats) {
+        if (open?.chat.sessionId === chat.sessionId) continue;
+        if (!before.has(chat) && rowsOfChat(chat) !== null) {
+          before.add(chat);
+          say('ahead.rows', { title: chat.title });
+        }
+        const runs = (app.chatHosts.runningRustChatHost?.({ machine, ...chat }) ?? null) !== null;
+        if (runs && !whole.has(chat)) say('ahead.whole', { title: chat.title });
+        if (runs) whole.add(chat);
+        else whole.delete(chat);
+      }
+    }, 20);
+  },
   /** Adds the computer with an SSH key, as after typing its details; `route` adds the paired Easy Connect to it. */
   async addComputer({ machine, key }: { machine: object; key: string }) {
     while (!app.useMachinesStore.getState().hydrated) await Bun.sleep(5);
@@ -415,6 +436,7 @@ const commands: Record<string, (args: any) => unknown> = {
 };
 
 leaving.add((method) => method === 'sendSessionChatMessage' && say('message.leaves'));
+leaving.add((method) => method === 'readSessionChat' && open === null && say('ahead.asks'));
 await loadApp();
 const pids = await prepareNative();
 await startNative();
