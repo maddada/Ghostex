@@ -22,6 +22,8 @@ use serde_json::{json, Value};
 
 const T0: f64 = 1_798_700_400_000.0;
 const SECOND: f64 = 1_000.0;
+/// `SEND_WAIT_MS` in apps/mobile/app/src/chat/rust/computer.ts.
+const SEND_WAIT: f64 = 15.0 * SECOND;
 const MINUTE: f64 = 60.0 * SECOND;
 const HOUR: f64 = 60.0 * MINUTE;
 const SESSION_KEY: &str = "remote-pc:project-1:session-1";
@@ -474,7 +476,7 @@ impl World {
             version: (format!("new-{}", self.run), 1),
         };
         if known {
-            app.computer.send_wait_ms = Some(self.send_wait());
+            app.computer.send_wait_ms = Some(SEND_WAIT);
             app.computer.offline = !self.there();
         }
         let computer = app.computer.clone();
@@ -492,21 +494,12 @@ impl World {
         self.soon(0.3 * SECOND, 10.0 * SECOND, What::Look(run, true));
     }
 
-    fn send_wait(&self) -> f64 {
-        if self.holder.is_some() && self.network {
-            15.0 * SECOND
-        } else {
-            75.0 * SECOND
-        }
-    }
-
     fn look(&mut self) {
         let there = self.there();
-        let wait = self.send_wait();
         if let Some(app) = &mut self.app {
             app.computer.offline = !there;
             if there || app.computer.send_wait_ms.is_some() {
-                app.computer.send_wait_ms = Some(wait);
+                app.computer.send_wait_ms = Some(SEND_WAIT);
             }
         }
         self.tell_computer();
