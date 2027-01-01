@@ -27,6 +27,7 @@ printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $out/host" "PidFil
 /usr/sbin/sshd -D -f "$out/sshd.conf" -p $((port + 1)) -o "RekeyLimit 64K" -E "$out/sshd.log" & rekeys=$!
 sleep 1; kill -0 "$server" "$rekeys" 2>/dev/null || { cat sshd.log; exit 3; }
 ./ghostex-wait-checks "$port" "$out/phone" "$(id -un)" "$server" $((port + 1)) & checks=$!
-( sleep 90; kill -9 "$checks" 2>/dev/null ) & limit=$!
-wait "$checks"; result=$?; kill "$limit" 2>/dev/null
+# At most 90 s, counted here so that no sleep stays behind.
+for ((i = 0; i < 900; i++)); do kill -0 "$checks" 2>/dev/null || break; sleep 0.1; done
+kill -9 "$checks" 2>/dev/null; wait "$checks"; result=$?
 echo "exit $result"; exit $result
