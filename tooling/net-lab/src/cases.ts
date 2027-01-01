@@ -527,8 +527,7 @@ const tapWhileBesideReads: Case = {
     slowWay(lab);
     const [beside, other] = lab.computer.sessions as [Session, Session];
     const first = lab.computer.longestAsleep();
-    const [seen, answer] = [lab.marker('answer'), lab.marker('answer')];
-    lab.computer.appendAnswer(first, `Something new: ${seen}`);
+    const answer = lab.marker('answer');
     lab.computer.appendAnswer(other, `Something new: ${answer}`);
     const { title } = lab.change();
     // A whole turn while nobody looked: only a chat with news has its last rows read.
@@ -539,13 +538,12 @@ const tapWhileBesideReads: Case = {
     const listFresh = await after(phone, 'list.fresh', from);
     if (listFresh === null) return { listFresh };
     await Bun.sleep(Math.max(0, from + listFresh + 7500 - Date.now()));
-    phone.tell('open', { chat: first, marker: seen });
+    phone.tell('open', { chat: first });
     phone.tell('beside', { chats: [other, beside] });
     const { at: opened } = await phone.event('chat.open', 10, from);
-    await after(phone, 'chat.live', opened);
     // An app that reads nothing there is tapped when the others usually do.
     const never = (await phone.maybe('beside.never', 1, from)) !== null;
-    const until = opened + (never ? 10_000 : 30_000);
+    const until = opened + (never ? 2900 : 30_000);
     const began = await phone.maybe('beside.reads', Math.max(0, until - Date.now()) / 1000, opened);
     await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
     const told = Date.now();
