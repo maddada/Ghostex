@@ -525,10 +525,13 @@ const tapWhileBesideReads: Case = {
   route: 'tailscale',
   async run(lab, phone, sent) {
     slowWay(lab);
-    const [beside, first, asleep] = lab.computer.sessions as [Session, Session, Session];
-    const seen = lab.marker('answer');
+    const [beside, other, first] = lab.computer.sessions as [Session, Session, Session];
+    const [seen, answer] = [lab.marker('answer'), lab.marker('answer')];
     lab.computer.appendAnswer(first, `Something new: ${seen}`);
-    const { title, answer } = lab.change();
+    lab.computer.appendAnswer(other, `Something new: ${answer}`);
+    const { title } = lab.change();
+    // A whole turn while nobody looked: only a chat with news has its last rows read.
+    await lab.computer.turn(beside);
     phone.tell('watch', { title });
     phone.tell('start');
     const { at: from } = await phone.event('app.start', 30);
@@ -536,7 +539,7 @@ const tapWhileBesideReads: Case = {
     if (listFresh === null) return { listFresh };
     await Bun.sleep(Math.max(0, from + listFresh + 7500 - Date.now()));
     phone.tell('open', { chat: first, marker: seen });
-    phone.tell('beside', { chats: [asleep, beside] });
+    phone.tell('beside', { chats: [other, beside] });
     const { at: opened } = await phone.event('chat.open', 10, from);
     await after(phone, 'chat.live', opened);
     // An app that reads nothing there is tapped when the others usually do.
@@ -545,7 +548,7 @@ const tapWhileBesideReads: Case = {
     const began = await phone.maybe('beside.reads', Math.max(0, until - Date.now()) / 1000, opened);
     await Bun.sleep(Math.max(0, (began === null ? until : began.at + 100) - Date.now()));
     const told = Date.now();
-    phone.tell('open', { chat: beside, marker: answer });
+    phone.tell('open', { chat: other, marker: answer });
     const { at: tap } = await phone.event('chat.open', 10, told);
     const [chatSaved, chatFresh] = await Promise.all([
       after(phone, 'chat.painted', tap),

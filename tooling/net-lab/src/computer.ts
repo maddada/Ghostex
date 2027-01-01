@@ -1,4 +1,5 @@
 /** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
@@ -308,6 +309,18 @@ export class Computer {
   appendAnswer(session: Session, text: string): void {
     const [file] = this.do(['sh', '-c', `ls ${STATE}/acp-mirror/*-${session.sessionId}.jsonl`]).split('\n');
     this.do(['python3', '/mnt/lab/append.py', file!, text]);
+  }
+
+  /** A whole turn in this chat, asked for on the computer itself: a message, and its agent's answer. */
+  async turn({ projectId, sessionId }: Session): Promise<void> {
+    const text = `On the computer: ${randomBytes(6).toString('hex')}`;
+    this.api('sendSessionChatMessage', { projectId, sessionId, text });
+    for (let waited = 0; !this.received().some((one) => one.text.includes(text)); waited += 100) {
+      if (waited > 15_000) throw new Error('net-lab: the agent did not get the message from the computer.');
+      await Bun.sleep(100);
+    }
+    // Its answer, and the server's look at it.
+    await Bun.sleep(2000);
   }
 
   /** While on, the agent does not finish the turn it is in, so what is queued behind it waits. */

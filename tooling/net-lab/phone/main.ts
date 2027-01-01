@@ -196,14 +196,16 @@ const commands: Record<string, (args: any) => unknown> = {
     const shownAt = clock();
     const look = async (left: Chat[]): Promise<void> => {
       while (left.length > 0) {
-        await Bun.sleep(250);
-        const { projectId, sessionId, title } = left[0]!;
-        const target = { machine, projectId, sessionId };
+        const targetOf = ({ projectId, sessionId }: Chat) => ({ machine, projectId, sessionId });
+        // Over a line known to be slow newer apps look once a second.
+        await Bun.sleep(app.besideAhead?.lineIsSlow?.(targetOf(left[0]!)) ? 1000 : 250);
         if (clock() - shownAt < 700 || anyRustChatOpening()) continue;
-        if (app.besideAhead !== undefined && !app.besideAhead.besideMayLoad(target)) continue;
-        left.shift();
-        say('beside.starts', { title });
-        acquireRustChatHost(target, true).host.setShown(false);
+        // Each of them is asked about: over a slow line that reads the last rows of the one with news.
+        const next = left.findIndex((chat) => app.besideAhead?.besideMayLoad(targetOf(chat)) ?? true);
+        if (next === -1) continue;
+        const [chat] = left.splice(next, 1);
+        say('beside.starts', { title: chat!.title });
+        acquireRustChatHost(targetOf(chat!), true).host.setShown(false);
       }
     };
     // The next commands don't wait for it.
