@@ -13658,6 +13658,6 @@
   "{count} resets left": "Noch {count} Zurücksetzungen",
   "{first} and {last}": "{first} und {last}",
   "{limit} ({used}% used)": "{limit} ({used} % verbraucht)",
-  "{model}'s week": "Woche von {model}",
+  "{model}'s week": "die Woche von {model}",
   "{used}, on {computer}": "{used}, auf {computer}"
 }

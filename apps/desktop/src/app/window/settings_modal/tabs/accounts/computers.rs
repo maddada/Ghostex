@@ -297,44 +297,61 @@ impl AccountsTab {
                 .account
                 .as_ref()
                 .is_some_and(Account::sign_in_ends_soon);
-        let sign_in = |words: &'static str| {
-            let (id, there) = (id.clone(), computer.clone());
-            MenuRow::action(words, move |page: &mut Self, cx| {
-                page.sign_in_on(&id, &there, cx)
-            })
-            .off(busy)
+        // A computer that needs the user has the button on its row; on one that works, signing in
+        // again is in its menu.
+        let words = match (computer.standing, computer.here) {
+            (Standing::SignedOut, true) => "Sign in",
+            (Standing::SignedOut, false) => "Sign in there",
+            (_, true) => "Sign in again",
+            (_, false) => "Sign in again there",
         };
+        let (sign_in_id, there) = (id.clone(), computer.clone());
+        let sign_in =
+            move |page: &mut Self, cx: &mut Context<Self>| page.sign_in_on(&sign_in_id, &there, cx);
         let end = match computer.standing {
-            Standing::SignedIn => Some(self.render_more_menu(
+            Standing::SignedIn if !asks => Some(self.render_more_menu(
                 p,
                 &format!("sign-in-{key}"),
                 "More",
-                vec![sign_in(if computer.here {
-                    "Sign in again"
-                } else {
-                    "Sign in again there"
-                })],
+                vec![MenuRow::action(words, sign_in).off(busy)],
                 cx,
             )),
-            Standing::SignedOut => {
-                let (not_used, machine) = (id.clone(), computer.machine.clone());
-                let words = if computer.machine.is_none() {
-                    "Don't use here"
-                } else {
-                    "Don't use there"
-                };
-                let rows = vec![
-                    sign_in(if computer.here {
-                        "Sign in"
+            Standing::SignedIn | Standing::SignedOut => {
+                let button = settings_sized_button(
+                    p,
+                    SharedString::from(format!("account-{id}-sign-in-{key}")),
+                    words,
+                    None,
+                    None,
+                    SizedButtonVariant::Primary,
+                    SizedButtonSize::Sm,
+                    busy,
+                    None,
+                    move |page: &mut Self, _window, cx| sign_in(page, cx),
+                    cx,
+                );
+                let menu = (computer.standing == Standing::SignedOut).then(|| {
+                    let (not_used, machine) = (id.clone(), computer.machine.clone());
+                    let words = if computer.machine.is_none() {
+                        "Don't use here"
                     } else {
-                        "Sign in there"
-                    }),
-                    MenuRow::action(words, move |page: &mut Self, cx| {
-                        page.set_not_used_on(not_used.clone(), machine.clone(), true, cx)
-                    })
-                    .off(busy),
-                ];
-                Some(self.render_more_menu(p, &format!("sign-in-{key}"), "More", rows, cx))
+                        "Don't use there"
+                    };
+                    let rows = vec![
+                        MenuRow::action(words, move |page: &mut Self, cx| {
+                            page.set_not_used_on(not_used.clone(), machine.clone(), true, cx)
+                        })
+                        .off(busy),
+                    ];
+                    self.render_more_menu(p, &format!("sign-in-{key}"), "More", rows, cx)
+                });
+                Some(
+                    h_flex()
+                        .gap(px(8.0))
+                        .child(button)
+                        .children(menu)
+                        .into_any_element(),
+                )
             }
             Standing::NotUsed => {
                 let (id, there) = (id.clone(), computer.clone());
