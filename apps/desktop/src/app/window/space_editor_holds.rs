@@ -353,7 +353,7 @@ impl GpuiSpaceEditorModalWindow {
         let about = match pages.page {
             SpacePage::General => String::new(),
             _ if home => tr("What its chats can use").to_string(),
-            _ => crate::app::screenshot_mode::masked_string(&self.trimmed_name(cx)),
+            _ => crate::app::screenshot_mode::masked_string(self.trimmed_name(cx)),
         };
         h_flex()
             .flex_shrink_0()
@@ -403,7 +403,7 @@ impl GpuiSpaceEditorModalWindow {
         let general = self.mode != SpaceEditorMode::Home;
         let connectors = pages.shown.connectors.as_ref();
         let rows = [
-            general.then(|| (SpacePage::General, "General", ICON_GENERAL, None)),
+            general.then_some((SpacePage::General, "General", ICON_GENERAL, None)),
             Some((
                 SpacePage::Accounts,
                 "Accounts",
